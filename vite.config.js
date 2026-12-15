@@ -1,6 +1,8 @@
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  // Relative asset URLs so the build runs from any folder or host.
+  base: './',
   server: { host: true, port: 5173 },
   build: {
     target: 'es2022',
