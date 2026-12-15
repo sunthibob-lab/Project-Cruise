@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Project Cruise</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <div id="ui">
+      <!-- Top-left indicators -->
+      <div id="indicators">
+        <div id="camera-chip" class="chip">CAM · Chase</div>
+        <div id="chip-abs" class="chip small">ABS</div>
+        <div id="chip-tcs" class="chip small">TCS</div>
+        <div id="chip-surface" class="chip small dim">ASPHALT</div>
+      </div>
+
+      <div id="hint">H — controls · C — camera · Esc — menu</div>
+
+      <!-- Gauge cluster -->
+      <div id="cluster">
+        <div id="shift-light"></div>
+        <div id="gauge"></div>
+      </div>
+
+      <div id="toast"></div>
+
+      <!-- Telemetry (F3) -->
+      <div id="telemetry">
+        <div class="ttitle">TELEMETRY</div>
+        <div class="tbody">
+          <div class="wheels"></div>
+          <div class="gmeter"><div class="gring"></div><div class="gdot"></div></div>
+        </div>
+        <div class="ttext"></div>
+      </div>
+
+      <!-- Help -->
+      <div id="help" class="overlay-panel">
+        <h2>Controls</h2>
+        <table>
+          <tr><td><kbd>W</kbd> / <kbd>↑</kbd></td><td>Throttle</td><td class="pad">RT</td></tr>
+          <tr><td><kbd>S</kbd> / <kbd>↓</kbd></td><td>Brake · reverse when stopped</td><td class="pad">LT</td></tr>
+          <tr><td><kbd>A</kbd> <kbd>D</kbd> / <kbd>←</kbd> <kbd>→</kbd></td><td>Steer</td><td class="pad">Left stick</td></tr>
+          <tr><td><kbd>Space</kbd></td><td>Handbrake</td><td class="pad">A</td></tr>
+          <tr><td><kbd>C</kbd></td><td>Change camera</td><td class="pad">Y</td></tr>
+          <tr><td><kbd>B</kbd></td><td>Look back</td><td class="pad">B</td></tr>
+          <tr><td><kbd>Q</kbd> <kbd>E</kbd></td><td>Shift down / up (manual gearbox)</td><td class="pad">LB / RB</td></tr>
+          <tr><td><kbd>R</kbd></td><td>Recover car (flip upright)</td><td class="pad">Back</td></tr>
+          <tr><td><kbd>Esc</kbd></td><td>Pause menu</td><td class="pad">Start</td></tr>
+          <tr><td><kbd>F3</kbd></td><td>Telemetry overlay</td><td class="pad"></td></tr>
+        </table>
+        <p class="tip">Tip: brake before the corner, then roll on the throttle at the apex. Tap the handbrake and steer to start a slide, then use the throttle to hold it.</p>
+        <button id="btn-help-close" class="btn">Close</button>
+      </div>
+
+      <!-- Pause -->
+      <div id="pause" class="overlay">
+        <div class="panel">
+          <h1>PAUSED</h1>
+          <button id="btn-resume" class="btn primary">Resume</button>
+          <button id="btn-settings" class="btn">Settings</button>
+          <button id="btn-help" class="btn">Controls</button>
+          <button id="btn-reset" class="btn">Reset to start</button>
+        </div>
+        <div id="settings" class="panel">
+          <h1>SETTINGS</h1>
+          <h3>Driving assists</h3>
+          <label class="row"><span>ABS</span><input type="checkbox" data-setting="abs" /></label>
+          <label class="row"><span>Traction control</span><input type="checkbox" data-setting="tcs" /></label>
+          <label class="row"><span>Countersteer assist</span><input type="checkbox" data-setting="steeringAssist" /></label>
+          <label class="row"><span>Automatic gearbox</span><input type="checkbox" data-setting="autoGearbox" /></label>
+          <h3>Display</h3>
+          <label class="row"><span>Units</span>
+            <select data-setting="units"><option value="kmh">km/h</option><option value="mph">mph</option></select></label>
+          <label class="row"><span>Field of view</span><span class="rng"><input type="range" min="55" max="90" step="1" data-setting="fov" /><output></output></span></label>
+          <label class="row"><span>Shadows</span><input type="checkbox" data-setting="shadows" /></label>
+          <label class="row"><span>Render scale</span><span class="rng"><input type="range" min="0.5" max="1.5" step="0.1" data-setting="renderScale" /><output></output></span></label>
+          <label class="row"><span>Telemetry overlay</span><input type="checkbox" data-setting="telemetry" /></label>
+          <h3>Audio</h3>
+          <label class="row"><span>Volume</span><span class="rng"><input type="range" min="0" max="1" step="0.05" data-setting="volume" /><output></output></span></label>
+          <button id="btn-settings-back" class="btn">Back</button>
+        </div>
+      </div>
+
+      <!-- Start screen -->
+      <div id="start" class="overlay show">
+        <div class="title">
+          <div class="logo">PROJECT <span>CRUISE</span></div>
+          <div class="sub">City driving sandbox</div>
+          <div id="loading">Loading physics…</div>
+          <button id="btn-start" class="btn primary big" disabled>Drive</button>
+          <div class="keys"><kbd>W A S D</kbd> drive · <kbd>Space</kbd> handbrake · <kbd>C</kbd> camera · <kbd>H</kbd> help</div>
+        </div>
+      </div>
+
+      <div id="error" class="overlay"></div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,233 @@
+import * as THREE from 'three';
+import { PhysicsWorld } from '../physics/PhysicsWorld.js';
+import { Vehicle } from '../vehicle/Vehicle.js';
+import { CarVisual } from '../vehicle/CarVisual.js';
+import { SPORT_COUPE } from '../vehicle/VehicleConfig.js';
+import { City } from '../world/City.js';
+import { CameraRig } from '../camera/CameraRig.js';
+import { Input } from './Input.js';
+import { HUD } from '../ui/HUD.js';
+import { Menu } from '../ui/Menu.js';
+import { Settings } from '../ui/Settings.js';
+import { EngineAudio } from '../audio/EngineAudio.js';
+
+const MAX_STEPS_PER_FRAME = 8;
+
+function makeSky() {
+  const geo = new THREE.SphereGeometry(1500, 24, 12);
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      top: { value: new THREE.Color(0x3f8fd8) },
+      horizon: { value: new THREE.Color(0xd6e7f2) },
+      ground: { value: new THREE.Color(0x9fb0a0) },
+    },
+    vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+    fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 ground; varying vec3 vDir;
+      void main(){ float h = vDir.y; vec3 c = h > 0.0 ? mix(horizon, top, pow(min(1.0, h * 1.6), 0.7)) : mix(horizon, ground, min(1.0, -h * 6.0));
+      gl_FragColor = vec4(c, 1.0); }`,
+  });
+  const sky = new THREE.Mesh(geo, mat);
+  sky.frustumCulled = false;
+  return sky;
+}
+
+export class Game {
+  constructor(canvas, uiRoot) {
+    this.canvas = canvas;
+    this.ui = uiRoot;
+    this.settings = new Settings();
+    this.paused = true;
+    this.started = false;
+    this.accumulator = 0;
+    this.fps = 60;
+    this.lastTime = performance.now();
+    this.stuckTimer = 0;
+  }
+
+  async init() {
+    // ---- Renderer ----
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' }));
+    r.outputColorSpace = THREE.SRGBColorSpace;
+    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMappingExposure = 1.05;
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFShadowMap;
+
+    this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.Fog(0xc9dcea, 180, 820);
+    this.scene.add(makeSky());
+
+    this.camera = new THREE.PerspectiveCamera(68, 1, 0.08, 2000);
+
+    const hemi = new THREE.HemisphereLight(0xd6ecff, 0x7a8a62, 1.1);
+    this.scene.add(hemi);
+    const sun = (this.sun = new THREE.DirectionalLight(0xfff0dc, 2.6));
+    this.sunOffset = new THREE.Vector3(-60, 110, 45);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const sc = sun.shadow.camera;
+    sc.left = -70; sc.right = 70; sc.top = 70; sc.bottom = -70; sc.near = 10; sc.far = 320;
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.04;
+    this.scene.add(sun, sun.target);
+
+    // ---- Physics + world ----
+    this.physics = await PhysicsWorld.create();
+    this.city = new City(this.scene, this.physics);
+    const spawn = (this.spawn = this.city.spawnPoint());
+    this.vehicle = new Vehicle(this.physics, SPORT_COUPE, spawn.position, spawn.yaw);
+    this.carVisual = new CarVisual(this.vehicle);
+    this.scene.add(this.carVisual.group);
+
+    // ---- Systems ----
+    this.cameraRig = new CameraRig(this.camera, this.physics);
+    this.input = new Input();
+    this.audio = new EngineAudio();
+    this.hud = new HUD(this.ui, this.settings, SPORT_COUPE.redlineRpm);
+    this.menu = new Menu(this.ui, this.settings, {
+      onPause: (p) => this.setPaused(p),
+      onReset: () => this.resetToSpawn(),
+    });
+    this.settings.onChange((k, v, all) => this.applySettings(all));
+
+    window.addEventListener('resize', () => this.resize());
+    this.resize();
+    // Settle the car on its suspension before the player takes control.
+    for (let i = 0; i < 120; i++) this.fixedStep(this.physics.dt);
+    this.loop = this.loop.bind(this);
+    requestAnimationFrame(this.loop);
+  }
+
+  start() {
+    this.started = true;
+    this.audio.start();
+    this.audio.setVolume(this.settings.get('volume'));
+    this.setPaused(false);
+  }
+
+  setPaused(p) {
+    this.paused = p;
+    if (!this.started) return;
+    if (p) this.audio.suspend();
+    else this.audio.resume();
+  }
+
+  applySettings(s) {
+    const a = this.vehicle.assists;
+    a.abs = s.abs;
+    a.tcs = s.tcs;
+    a.steering = s.steeringAssist;
+    a.autoGearbox = s.autoGearbox;
+    this.cameraRig.baseFov = s.fov;
+    this.sun.castShadow = s.shadows;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * s.renderScale);
+    this.audio.setVolume(s.volume);
+    this.resize();
+  }
+
+  resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  resetToSpawn() {
+    this.vehicle.reset(this.spawn.position, this.spawn.yaw);
+    this.cameraRig.initialized = false;
+  }
+
+  fixedStep(dt) {
+    this.vehicle.step(dt);
+    this.physics.step();
+    this.vehicle.postStep();
+  }
+
+  handleActions() {
+    const inp = this.input;
+    if (inp.consume('pause')) {
+      if (this.started) this.menu.back();
+    }
+    if (inp.consume('help')) this.menu.toggleHelp();
+    if (inp.consume('telemetry')) this.settings.set('telemetry', !this.settings.get('telemetry'));
+    if (this.paused) {
+      inp.pressed.clear();
+      return;
+    }
+    if (inp.consume('camera')) {
+      this.cameraRig.next();
+      this.hud.showToast(`Camera: ${this.cameraRig.label}`);
+    }
+    if (inp.consume('reset')) {
+      this.vehicle.recover();
+      this.cameraRig.initialized = false;
+    }
+    if (inp.consume('shiftUp')) {
+      if (this.vehicle.assists.autoGearbox) this.hud.showToast('Manual shifting: disable Automatic gearbox in Settings');
+      else this.vehicle.input.shiftUp = true;
+    }
+    if (inp.consume('shiftDown')) {
+      if (!this.vehicle.assists.autoGearbox) this.vehicle.input.shiftDown = true;
+    }
+    this.cameraRig.lookBack = inp.isHeld('lookBack');
+  }
+
+  loop(now) {
+    requestAnimationFrame(this.loop);
+    let frameDt = (now - this.lastTime) / 1000;
+    this.lastTime = now;
+    if (!(frameDt > 0)) frameDt = 1 / 60;
+    frameDt = Math.min(frameDt, 0.1);
+    this.fps += (1 / frameDt - this.fps) * 0.05;
+
+    const axes = this.input.poll();
+    this.handleActions();
+    const vi = this.vehicle.input;
+    if (!this.paused) {
+      vi.throttle = axes.throttle;
+      vi.brake = axes.brake;
+      vi.steer = axes.steer;
+      vi.handbrake = axes.handbrake;
+
+      const dt = this.physics.dt;
+      this.accumulator += frameDt;
+      let steps = 0;
+      while (this.accumulator >= dt && steps < MAX_STEPS_PER_FRAME) {
+        this.fixedStep(dt);
+        this.accumulator -= dt;
+        steps++;
+      }
+      if (steps === MAX_STEPS_PER_FRAME) this.accumulator = 0; // drop time instead of spiraling
+      this.city.update(frameDt);
+      this.checkStuck(frameDt);
+    }
+    const alpha = this.paused ? 1 : this.accumulator / this.physics.dt;
+
+    this.carVisual.update(alpha);
+    this.carVisual.setCockpitMode(this.cameraRig.mode === 'cockpit');
+    this.cameraRig.update(frameDt, this.vehicle, this.carVisual);
+
+    // Shadow camera follows the car.
+    const p = this.carVisual.group.position;
+    this.sun.target.position.copy(p);
+    this.sun.position.copy(p).add(this.sunOffset);
+
+    this.hud.update(frameDt, this.vehicle, this.cameraRig.label, this.fps);
+    if (!this.paused) this.audio.update(this.vehicle);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  checkStuck(dt) {
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.vehicle.quaternion);
+    if (up.y < 0.3 && this.vehicle.speed < 2) {
+      this.stuckTimer += dt;
+      if (this.stuckTimer > 1.5) {
+        this.hud.showToast('Upside down — press R to recover');
+        this.stuckTimer = -2;
+      }
+    } else if (this.stuckTimer > 0) this.stuckTimer = 0;
+  }
+}
