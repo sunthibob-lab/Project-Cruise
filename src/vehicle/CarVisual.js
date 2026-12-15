@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-function extrudeProfile(points, width, bevel = 0.04) {
+export function extrudeProfile(points, width, bevel = 0.04) {
   const shape = new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y)));
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: width - bevel * 2,

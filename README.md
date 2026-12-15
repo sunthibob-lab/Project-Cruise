@@ -7,6 +7,7 @@ npm install
 npm run dev            # http://localhost:5173
 npm run build          # production build in dist/
 npm run test:physics   # headless vehicle-dynamics test bench (Node)
+npm run test:traffic   # headless traffic simulation (CARS=30 MINUTES=3 SEED=1)
 npm run test:smoke     # browser smoke test (needs `npm run dev` running and Playwright)
 ```
 
@@ -39,10 +40,15 @@ src/
   vehicle/CarVisual.js    low-poly car + interior, driven only by the physics state
   camera/CameraRig.js     chase / far chase / cockpit / hood cameras
   world/City.js           procedural city (merged meshes + static colliders)
-  world/TrafficLights.js  signal cycle (state is exposed for future traffic AI)
+  world/TrafficLights.js  signal cycle, read by the traffic AI
+  traffic/Route.js        lane-level route planner (turns, lane changes, stop lines)
+  traffic/TrafficDriver.js AI driver: steering, speed control, signals, yielding, overtaking
+  traffic/TrafficSystem.js spawning, density, recycling, horn events
+  traffic/TrafficRenderer.js instanced meshes for all traffic cars
   ui/                     HUD gauge cluster, pause/settings menus, persisted settings
   audio/EngineAudio.js    synthesized engine, tire squeal, wind, rough-surface rumble
 tests/physics-test.mjs    vehicle test bench
+tests/traffic-test.mjs    traffic simulation: crashes, red-light runs, lane keeping, blocking scenario
 ```
 
 ### Vehicle physics
@@ -57,3 +63,16 @@ The car is a single Rapier rigid body with realistic mass (1350 kg), a low cente
 6. **Assists** (all can be toggled): ABS (per-wheel pressure modulation), traction control, and countersteer assist (front wheels follow the rear axle's slip angle during a slide).
 
 Current bench results: 0–100 km/h in 6.3 s, 100–0 km/h in 35.8 m, about 1.08 g peak lateral grip, about 2.8° body roll at 1 g.
+
+### Traffic
+
+Traffic cars are real physics vehicles. They use the same `Vehicle` controller and tire model as the player's car, with sedan (FWD) and van configs and a cheaper single-ray suspension. The AI only operates pedals and a steering angle; it never moves a car directly.
+
+- **Routes**: right-hand traffic with two lanes each way. Cars pick a move at each intersection and change lanes ahead of it: right turns are taken from the outer lane, left turns (map corners only) from the inner lane. Lane changes are cancelled, or wait if the turn needs them, when the target lane is occupied.
+- **Driving**: pure-pursuit steering from the rear axle, Intelligent Driver Model speed control, and speed limits based on curvature.
+- **Rules**: cars stop for red lights and commit to or stop for yellow lights. They don't enter an intersection they can't clear. At T-junctions they yield to cross traffic.
+- **Obstacles**: cars follow the vehicle ahead in their lane corridor, including the player's car. They honk at a player who blocks them. After a few seconds behind a stationary car, they pull around it at a crawl when the next lane is clear.
+- **Upkeep**: wrecked, flipped or stuck cars are recycled out of the player's sight. New cars spawn 90–220 m away.
+- **Settings**: Pause → Settings → World → Traffic density (off / light 12 / normal 24 / heavy 40).
+
+Collisions with traffic trigger crash sounds through Rapier contact-force events.

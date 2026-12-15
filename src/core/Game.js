@@ -3,7 +3,9 @@ import { PhysicsWorld } from '../physics/PhysicsWorld.js';
 import { Vehicle } from '../vehicle/Vehicle.js';
 import { CarVisual } from '../vehicle/CarVisual.js';
 import { SPORT_COUPE } from '../vehicle/VehicleConfig.js';
-import { City } from '../world/City.js';
+import { City, GRID } from '../world/City.js';
+import { TrafficSystem } from '../traffic/TrafficSystem.js';
+import { TrafficRenderer } from '../traffic/TrafficRenderer.js';
 import { CameraRig } from '../camera/CameraRig.js';
 import { Input } from './Input.js';
 import { HUD } from '../ui/HUD.js';
@@ -12,6 +14,7 @@ import { Settings } from '../ui/Settings.js';
 import { EngineAudio } from '../audio/EngineAudio.js';
 
 const MAX_STEPS_PER_FRAME = 8;
+const TRAFFIC_DENSITY = { off: 0, light: 12, normal: 24, heavy: 40 };
 
 function makeSky() {
   const geo = new THREE.SphereGeometry(1500, 24, 12);
@@ -82,6 +85,12 @@ export class Game {
     this.carVisual = new CarVisual(this.vehicle);
     this.scene.add(this.carVisual.group);
 
+    // ---- Traffic ----
+    this.traffic = new TrafficSystem(this.physics, { roadLines: this.city.roadLines, grid: GRID }, this.city.trafficLights, this.vehicle);
+    this.trafficRenderer = new TrafficRenderer(this.scene);
+    this.traffic.setDensity(TRAFFIC_DENSITY[this.settings.get('traffic')] ?? 24);
+    this.traffic.fill();
+
     // ---- Systems ----
     this.cameraRig = new CameraRig(this.camera, this.physics);
     this.input = new Input();
@@ -92,6 +101,10 @@ export class Game {
       onReset: () => this.resetToSpawn(),
     });
     this.settings.onChange((k, v, all) => this.applySettings(all));
+    this.traffic.onHorn = (dist) => this.audio.horn(dist);
+    this.physics.onContactForce((c1, c2, force) => {
+      if (c1 === this.vehicle.collider || c2 === this.vehicle.collider) this.audio.crash(force);
+    });
 
     window.addEventListener('resize', () => this.resize());
     this.resize();
@@ -125,6 +138,7 @@ export class Game {
     this.sun.castShadow = s.shadows;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * s.renderScale);
     this.audio.setVolume(s.volume);
+    this.traffic?.setDensity(TRAFFIC_DENSITY[s.traffic] ?? 24);
     this.resize();
   }
 
@@ -141,9 +155,11 @@ export class Game {
   }
 
   fixedStep(dt) {
+    this.traffic.preStep(dt);
     this.vehicle.step(dt);
     this.physics.step();
     this.vehicle.postStep();
+    this.traffic.postStep();
   }
 
   handleActions() {
@@ -192,6 +208,7 @@ export class Game {
       vi.steer = axes.steer;
       vi.handbrake = axes.handbrake;
 
+      this.traffic.update(frameDt);
       const dt = this.physics.dt;
       this.accumulator += frameDt;
       let steps = 0;
@@ -207,6 +224,7 @@ export class Game {
     const alpha = this.paused ? 1 : this.accumulator / this.physics.dt;
 
     this.carVisual.update(alpha);
+    this.trafficRenderer.update(this.traffic.cars, alpha);
     this.carVisual.setCockpitMode(this.cameraRig.mode === 'cockpit');
     this.cameraRig.update(frameDt, this.vehicle, this.carVisual);
 

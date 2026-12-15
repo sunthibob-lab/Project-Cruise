@@ -33,6 +33,8 @@ export class PhysicsWorld {
     this.world.timestep = this.dt;
     this.surfaceByCollider = new Map();
     this.staticBody = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    this.eventQueue = new RAPIER.EventQueue(true);
+    this.contactListeners = [];
   }
 
   setSurface(collider, surface) {
@@ -79,7 +81,23 @@ export class PhysicsWorld {
     return col;
   }
 
+  /** fn(collider1, collider2, forceMagnitude) for contact force events above a collider's threshold. */
+  onContactForce(fn) {
+    this.contactListeners.push(fn);
+  }
+
   step() {
-    this.world.step();
+    this.world.step(this.eventQueue);
+    this.eventQueue.drainContactForceEvents((e) => {
+      const c1 = this.world.getCollider(e.collider1());
+      const c2 = this.world.getCollider(e.collider2());
+      const f = e.totalForceMagnitude();
+      for (const fn of this.contactListeners) fn(c1, c2, f);
+    });
+  }
+
+  removeBody(body) {
+    for (let i = 0; i < body.numColliders(); i++) this.surfaceByCollider.delete(body.collider(i).handle);
+    this.world.removeRigidBody(body);
   }
 }

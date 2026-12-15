@@ -105,3 +105,51 @@ export const SPORT_COUPE = {
   dragCoefficient: 0.42, // 0.5 * rho * Cd * A
   downforceCoefficient: 0.35, // N per (m/s)^2
 };
+
+// ---- Traffic vehicles (same physics model, different tuning) ----
+const derive = (base, over) => ({ ...base, ...over, tire: { ...base.tire, ...(over.tire || {}) } });
+
+export const SEDAN = derive(SPORT_COUPE, {
+  name: 'City sedan',
+  mass: 1320,
+  centerOfMass: [0, -0.12, 0],
+  springRate: [30000, 30000, 28000, 28000],
+  damperBump: [2300, 2300, 2100, 2100],
+  damperRebound: [3100, 3100, 2900, 2900],
+  antiRollFront: 9000,
+  antiRollRear: 4000,
+  tire: { mu: 0.98 },
+  frontGripScale: 1.0,
+  rearGripScale: 1.1,
+  drive: 'FWD',
+  torqueCurve: [[0, 110], [1000, 140], [2000, 170], [3000, 185], [4000, 190], [5000, 180], [6000, 160], [7000, 130], [7600, 100]],
+  autoUpshiftRpm: 5200,
+  lsdLockTorque: 20,
+  rayOffsets: [0], // one suspension ray per wheel is enough for AI cars
+});
+
+export const VAN = derive(SEDAN, {
+  name: 'Delivery van',
+  mass: 1900,
+  chassisHalfExtents: [0.98, 0.62, 2.45],
+  chassisOffset: [0, 0.42, 0.05],
+  centerOfMass: [0, 0.05, 0.1],
+  wheelRadius: 0.36,
+  wheelMounts: [
+    [-0.84, -0.05, -1.55],
+    [0.84, -0.05, -1.55],
+    [-0.84, -0.05, 1.55],
+    [0.84, -0.05, 1.55],
+  ],
+  wheelBase: 3.1,
+  trackWidth: 1.68,
+  springRate: [46000, 46000, 52000, 52000],
+  damperBump: [3200, 3200, 3400, 3400],
+  damperRebound: [4300, 4300, 4600, 4600],
+  antiRollFront: 16000,
+  antiRollRear: 9000,
+  torqueCurve: [[0, 170], [1000, 220], [2000, 260], [3000, 270], [4000, 260], [5000, 230], [6000, 190], [7000, 150], [7600, 110]],
+  autoUpshiftRpm: 4600,
+  finalDrive: 4.1,
+  dragCoefficient: 0.6,
+});

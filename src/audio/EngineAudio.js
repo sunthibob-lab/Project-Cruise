@@ -88,6 +88,69 @@ export class EngineAudio {
     this.roughGain.connect(this.master);
   }
 
+  /** One-shot impact sound scaled by contact force (N). */
+  crash(force) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime;
+    if (this.lastCrash && t - this.lastCrash < 0.18) return;
+    this.lastCrash = t;
+    const k = Math.min(1, force / 120000);
+    if (k < 0.04) return;
+    const ctx = this.ctx;
+    const len = Math.floor(ctx.sampleRate * 0.4);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 500 + 2500 * k;
+    const g = ctx.createGain();
+    g.gain.value = 0.25 + 0.75 * k;
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(this.master);
+    // Low thump
+    const osc = ctx.createOscillator();
+    osc.frequency.setValueAtTime(90, t);
+    osc.frequency.exponentialRampToValueAtTime(35, t + 0.25);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.6 * k, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+    osc.connect(og);
+    og.connect(this.master);
+    src.start(t);
+    osc.start(t);
+    osc.stop(t + 0.32);
+  }
+
+  /** Car horn from a traffic car `distance` meters away. */
+  horn(distance) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const vol = 0.22 / (1 + distance / 12);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.02);
+    g.gain.setValueAtTime(vol, t + 0.45);
+    g.gain.linearRampToValueAtTime(0, t + 0.5);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 1800;
+    lp.connect(g);
+    g.connect(this.master);
+    for (const f of [370, 466]) {
+      const o = ctx.createOscillator();
+      o.type = 'square';
+      o.frequency.value = f;
+      o.connect(lp);
+      o.start(t);
+      o.stop(t + 0.52);
+    }
+  }
+
   setVolume(v) {
     this.volume = v;
     if (this.master) this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05);

@@ -8,7 +8,7 @@ const _v2 = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _qSteer = new THREE.Quaternion();
 const AXIS_Y = new THREE.Vector3(0, 1, 0);
-const RAY_OFFSETS = [0, 0.6, -0.6];
+const DEFAULT_RAY_OFFSETS = [0, 0.6, -0.6];
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 const moveToward = (x, target, maxDelta) =>
@@ -61,8 +61,8 @@ export class Vehicle {
       .setFriction(0.35)
       .setRestitution(0.1)
       .setCollisionGroups(groups(GROUP.VEHICLE, 0xffff))
-      .setActiveEvents(R.ActiveEvents.COLLISION_EVENTS)
-      .setContactForceEventThreshold(5000);
+      .setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS)
+      .setContactForceEventThreshold(8000);
     this.collider = physics.world.createCollider(colDesc, this.body);
 
     this.tire = new TireModel(cfg.tire);
@@ -105,8 +105,11 @@ export class Vehicle {
     }));
 
     // ---- Controls (set by the game each frame) ----
-    this.input = { throttle: 0, brake: 0, steer: 0, handbrake: 0, shiftUp: false, shiftDown: false };
-    this.assists = { abs: true, tcs: true, steering: true, autoGearbox: true };
+    this.input = { throttle: 0, brake: 0, steer: 0, steerAngle: null, handbrake: 0, shiftUp: false, shiftDown: false };
+    // autoReverse: brake pedal selects reverse when stopped (player convenience; AI turns it off).
+    this.assists = { abs: true, tcs: true, steering: true, autoGearbox: true, autoReverse: true };
+    // Fewer suspension rays is cheaper (used for AI traffic).
+    this.rayOffsets = cfg.rayOffsets || DEFAULT_RAY_OFFSETS;
     this.throttle = 0;
     this.brake = 0;
     this.handbrake = 0;
@@ -183,7 +186,7 @@ export class Vehicle {
     let throttleIn = inp.throttle;
     let brakeIn = inp.brake;
 
-    if (dtr.automatic) {
+    if (dtr.automatic && this.assists.autoReverse) {
       // GTA-style: brake pedal becomes reverse when stopped, and vice versa.
       const g = dtr.isShifting ? dtr.targetGear : dtr.gear;
       if (g >= 1) {
@@ -221,10 +224,14 @@ export class Vehicle {
     const gripLimited = Math.atan((c.wheelBase * c.steerLatAccelTarget) / v2) + c.tire.peakSlipAngle * 0.55;
     const maxSteer = Math.min(c.maxSteerAngle, gripLimited);
     let angle = -this.steerInput * maxSteer; // +input = right = negative yaw
+    // Direct steering-angle command (AI drivers): goes through the same rack-speed
+    // limit and Ackermann geometry, just bypasses the keyboard smoothing.
+    const directSteer = typeof inp.steerAngle === 'number';
+    if (directSteer) angle = inp.steerAngle;
 
     // Countersteer assist: point the front wheels along the rear axle's travel
     // when the car is sliding, like a driver's instinctive correction.
-    if (this.assists.steering && fs > 3) {
+    if (this.assists.steering && fs > 3 && !directSteer) {
       const slip = this.rearSlipAngle;
       const assist = clamp(-slip * 0.85, -c.maxSteerAngle, c.maxSteerAngle);
       // Only blend in once the slide is meaningful, fade in smoothly.
@@ -313,7 +320,7 @@ export class Vehicle {
       const wf = this._wf || (this._wf = new THREE.Vector3());
       wf.set(0, 0, -1).applyQuaternion(_qSteer).applyQuaternion(q);
       let bestLen = Infinity, bestHit = null, bestDx = 0;
-      for (const k of RAY_OFFSETS) {
+      for (const k of this.rayOffsets) {
         const dx = k * rad;
         ray.origin = { x: mountW.x + wf.x * dx, y: mountW.y + wf.y * dx, z: mountW.z + wf.z * dx };
         const hit = world.castRayAndGetNormal(ray, maxDist, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, body);

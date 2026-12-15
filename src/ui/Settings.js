@@ -11,6 +11,7 @@ export const DEFAULTS = {
   renderScale: 1,
   volume: 0.6,
   telemetry: false,
+  traffic: 'normal',
 };
 
 /** Persistent settings with change listeners. */
