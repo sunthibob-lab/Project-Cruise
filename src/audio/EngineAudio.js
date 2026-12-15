@@ -6,6 +6,22 @@ export class EngineAudio {
   constructor() {
     this.ctx = null;
     this.volume = 0.6;
+    this.profile = { cylinders: 4, tone: 1, gain: 1, sub: 0.45, bright: 0.06, rumble: 0 };
+    this.wasBoosting = false;
+  }
+
+  /** Engine character for the current car (cylinder count sets the firing frequency). */
+  setProfile(p = {}) {
+    this.profile = { cylinders: 4, tone: 1, gain: 1, sub: 0.45, bright: 0.06, rumble: 0, ...p };
+    this.applyProfile();
+  }
+
+  applyProfile() {
+    if (!this.ctx) return;
+    const p = this.profile, t = this.ctx.currentTime;
+    const gains = [0.35, 0.3, p.bright, p.sub * 1.1];
+    this.oscs.forEach((o, i) => o.gain.gain.setTargetAtTime(gains[i], t, 0.05));
+    this.lfoDepth.gain.setTargetAtTime(p.rumble * 0.08, t, 0.05);
   }
 
   start() {
@@ -42,8 +58,15 @@ export class EngineAudio {
       osc.connect(g);
       g.connect(this.engineFilter);
       osc.start();
-      return { osc, mult: o.mult };
+      return { osc, mult: o.mult, gain: g };
     });
+    // V8-style burble: slow amplitude wobble of the engine note.
+    this.lfo = ctx.createOscillator();
+    this.lfoDepth = ctx.createGain();
+    this.lfoDepth.gain.value = 0;
+    this.lfo.connect(this.lfoDepth);
+    this.lfoDepth.connect(this.engineGain.gain);
+    this.lfo.start();
 
     // Noise source shared by tire squeal and wind.
     const len = ctx.sampleRate * 2;
@@ -86,6 +109,69 @@ export class EngineAudio {
     makeNoise().connect(this.roughFilter);
     this.roughFilter.connect(this.roughGain);
     this.roughGain.connect(this.master);
+
+    // Nitro: high hiss + low roar, faded by boost level.
+    this.noiseBuf = buf;
+    this.boostHissFilter = ctx.createBiquadFilter();
+    this.boostHissFilter.type = 'bandpass';
+    this.boostHissFilter.frequency.value = 3200;
+    this.boostHissFilter.Q.value = 0.9;
+    this.boostRoarFilter = ctx.createBiquadFilter();
+    this.boostRoarFilter.type = 'lowpass';
+    this.boostRoarFilter.frequency.value = 260;
+    this.boostGain = ctx.createGain();
+    this.boostGain.gain.value = 0;
+    const hiss = makeNoise();
+    hiss.connect(this.boostHissFilter);
+    this.boostHissFilter.connect(this.boostGain);
+    const roarGain = ctx.createGain();
+    roarGain.gain.value = 2.2;
+    makeNoise().connect(this.boostRoarFilter);
+    this.boostRoarFilter.connect(roarGain);
+    roarGain.connect(this.boostGain);
+    this.boostGain.connect(this.master);
+    this.applyProfile();
+  }
+
+  /** Short filtered noise burst: `from`..`to` Hz sweep (nitro kick / blow-off). */
+  noiseSweep(from, to, dur, vol, type = 'bandpass') {
+    const ctx = this.ctx, t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.Q.value = type === 'bandpass' ? 1.4 : 0.7;
+    f.frequency.setValueAtTime(from, t);
+    f.frequency.exponentialRampToValueAtTime(to, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f);
+    f.connect(g);
+    g.connect(this.master);
+    src.start(t, Math.random());
+    src.stop(t + dur + 0.05);
+  }
+
+  boostStart() {
+    this.noiseSweep(350, 2600, 0.45, 0.45);
+    // Low thump as the extra fuel lights up.
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.frequency.setValueAtTime(120, t);
+    o.frequency.exponentialRampToValueAtTime(45, t + 0.3);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.5, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+    o.connect(g);
+    g.connect(this.master);
+    o.start(t);
+    o.stop(t + 0.4);
+  }
+
+  boostEnd() {
+    this.noiseSweep(5000, 1500, 0.3, 0.2, 'highpass'); // "pssh" blow-off
   }
 
   /** One-shot impact sound scaled by contact force (N). */
@@ -169,11 +255,21 @@ export class EngineAudio {
     const rpm = vehicle.rpm;
     const thr = vehicle.drivetrain.throttleOut;
     // 4-cylinder four-stroke firing frequency = rpm / 60 * 2.
-    const fire = (rpm / 60) * 2;
+    const p = this.profile;
+    const fire = (rpm / 60) * (p.cylinders / 2); // four-stroke: cylinders/2 firings per rev
     for (const o of this.oscs) o.osc.frequency.setTargetAtTime(fire * o.mult, t, 0.015);
-    const load = 0.35 + 0.65 * thr;
-    this.engineFilter.frequency.setTargetAtTime(300 + rpm * 0.35 * load + thr * 600, t, 0.03);
-    this.engineGain.gain.setTargetAtTime(0.1 + 0.16 * load + (rpm / 7000) * 0.06, t, 0.04);
+    this.lfo.frequency.setTargetAtTime(Math.max(4, fire / 8), t, 0.05);
+    const nitro = vehicle.nitro ? vehicle.nitro.level : 0;
+    const load = Math.min(1.3, 0.35 + 0.65 * thr + nitro * 0.3);
+    this.engineFilter.frequency.setTargetAtTime((300 + rpm * 0.35 * load + thr * 600) * p.tone * (4 / p.cylinders) ** 0.35, t, 0.03);
+    this.engineGain.gain.setTargetAtTime((0.1 + 0.16 * load + (rpm / 7000) * 0.06) * p.gain, t, 0.04);
+
+    // Nitro sounds
+    const boosting = !!vehicle.nitro?.active;
+    if (boosting && !this.wasBoosting) this.boostStart();
+    if (!boosting && this.wasBoosting) this.boostEnd();
+    this.wasBoosting = boosting;
+    this.boostGain.gain.setTargetAtTime(nitro * 0.16, t, 0.06);
 
     let slide = 0, rough = 0, grounded = 0;
     for (const w of vehicle.wheels) {

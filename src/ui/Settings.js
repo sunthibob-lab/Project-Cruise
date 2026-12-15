@@ -12,6 +12,8 @@ export const DEFAULTS = {
   volume: 0.6,
   telemetry: false,
   traffic: 'normal',
+  car: 'starter',
+  carColors: {},
 };
 
 /** Persistent settings with change listeners. */

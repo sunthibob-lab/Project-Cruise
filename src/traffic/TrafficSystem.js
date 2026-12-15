@@ -60,6 +60,22 @@ export class TrafficSystem {
     return STYLES[0];
   }
 
+  /** The player switched cars. */
+  setPlayer(vehicle) {
+    this.player = vehicle;
+    this.playerAgent.vehicle = vehicle;
+    this.playerAgent.halfLength = vehicle.cfg.chassisHalfExtents[2];
+    this.playerAgent.halfWidth = vehicle.cfg.chassisHalfExtents[0];
+  }
+
+  /** Move traffic cars out of an area (e.g. where the player is being placed). */
+  clearArea(pos, radius) {
+    for (const car of [...this.cars]) {
+      const p = car.vehicle.position;
+      if (Math.hypot(p.x - pos.x, p.z - pos.z) < radius) this.respawn(car, 'cleared');
+    }
+  }
+
   /** Random lane position away from the player and other cars. */
   findSpawn(minPlayerDist, maxPlayerDist = Infinity) {
     const { roadLines: L, grid } = this.net;
@@ -128,7 +144,7 @@ export class TrafficSystem {
   respawn(car, reason) {
     const spawn = this.findSpawn(90, 220);
     if (!spawn) return;
-    this.stats.recycled[reason]++;
+    this.stats.recycled[reason] = (this.stats.recycled[reason] || 0) + 1;
     car.vehicle.reset(new THREE.Vector3(spawn.x, 0.7, spawn.z), spawn.yaw);
     car.driver = this.makeDriver(car.vehicle, spawn);
   }

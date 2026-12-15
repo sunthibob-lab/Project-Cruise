@@ -7,6 +7,7 @@ const BINDINGS = {
   left: ['KeyA', 'ArrowLeft'],
   right: ['KeyD', 'ArrowRight'],
   handbrake: ['Space'],
+  boost: ['ShiftLeft', 'ShiftRight'],
 };
 const ACTIONS = {
   camera: ['KeyC'],
@@ -25,6 +26,7 @@ export class Input {
     this.pressed = new Set(); // actions triggered since last poll
     this.usingGamepad = false;
     this.prevPad = {};
+    this.uiBoost = false; // held via the on-screen BOOST button
 
     window.addEventListener('keydown', (e) => {
       if (e.code === 'F3' || e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
@@ -60,6 +62,7 @@ export class Input {
     let brake = this.key('brake');
     let steer = this.key('right') - this.key('left');
     let handbrake = this.key('handbrake');
+    let boost = !!this.key('boost') || this.uiBoost;
 
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     const pad = pads && Array.from(pads).find((p) => p && p.connected);
@@ -78,6 +81,7 @@ export class Input {
         brake = Math.max(brake, lt);
         handbrake = Math.max(handbrake, a ? 1 : 0);
       }
+      if (pad.buttons[2]?.pressed) boost = true; // X / Square
       const edge = (i, action) => {
         const p = !!pad.buttons[i]?.pressed;
         if (p && !this.prevPad[i]) this.pressed.add(action);
@@ -90,6 +94,6 @@ export class Input {
       edge(8, 'reset');
       this.padHeld.lookBack = !!pad.buttons[1]?.pressed;
     }
-    return { throttle, brake, steer, handbrake, analog: this.usingGamepad };
+    return { throttle, brake, steer, handbrake, boost, analog: this.usingGamepad };
   }
 }

@@ -16,6 +16,11 @@ export class Menu {
       this.close();
     };
     root.querySelector('#btn-help').onclick = () => this.toggleHelp(true);
+    root.querySelector('#btn-garage').onclick = () => {
+      // Stay paused; the garage takes over the screen.
+      this.pauseEl.classList.remove('show');
+      handlers.onGarage();
+    };
     root.querySelector('#btn-settings-back').onclick = () => this.showSettings(false);
     root.querySelector('#btn-help-close').onclick = () => this.toggleHelp(false);
 
@@ -47,6 +52,12 @@ export class Menu {
   toggle() {
     if (this.open) this.close();
     else this.show();
+  }
+
+  /** Back from the garage to the pause menu. */
+  reshow() {
+    this.pauseEl.classList.add('show');
+    this.showSettings(false);
   }
 
   show() {

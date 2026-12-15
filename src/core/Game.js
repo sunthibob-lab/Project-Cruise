@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { PhysicsWorld } from '../physics/PhysicsWorld.js';
 import { Vehicle } from '../vehicle/Vehicle.js';
 import { CarVisual } from '../vehicle/CarVisual.js';
-import { SPORT_COUPE } from '../vehicle/VehicleConfig.js';
+import { CAR_BY_ID, DEFAULT_CAR, restHeight } from '../vehicle/Cars.js';
 import { City, GRID } from '../world/City.js';
 import { TrafficSystem } from '../traffic/TrafficSystem.js';
 import { TrafficRenderer } from '../traffic/TrafficRenderer.js';
@@ -12,6 +12,8 @@ import { HUD } from '../ui/HUD.js';
 import { Menu } from '../ui/Menu.js';
 import { Settings } from '../ui/Settings.js';
 import { EngineAudio } from '../audio/EngineAudio.js';
+import { Garage } from '../ui/Garage.js';
+import { ScreenFX } from '../fx/ScreenFX.js';
 
 const MAX_STEPS_PER_FRAME = 8;
 const TRAFFIC_DENSITY = { off: 0, light: 12, normal: 24, heavy: 40 };
@@ -80,10 +82,9 @@ export class Game {
     // ---- Physics + world ----
     this.physics = await PhysicsWorld.create();
     this.city = new City(this.scene, this.physics);
-    const spawn = (this.spawn = this.city.spawnPoint());
-    this.vehicle = new Vehicle(this.physics, SPORT_COUPE, spawn.position, spawn.yaw);
-    this.carVisual = new CarVisual(this.vehicle);
-    this.scene.add(this.carVisual.group);
+    this.spawn = this.city.spawnPoint();
+    const carId = CAR_BY_ID[this.settings.get('car')] ? this.settings.get('car') : DEFAULT_CAR;
+    this.setPlayerCar(carId, this.carColor(carId));
 
     // ---- Traffic ----
     this.traffic = new TrafficSystem(this.physics, { roadLines: this.city.roadLines, grid: GRID }, this.city.trafficLights, this.vehicle);
@@ -95,12 +96,28 @@ export class Game {
     this.cameraRig = new CameraRig(this.camera, this.physics);
     this.input = new Input();
     this.audio = new EngineAudio();
-    this.hud = new HUD(this.ui, this.settings, SPORT_COUPE.redlineRpm);
+    this.hud = new HUD(this.ui, this.settings, this.vehicle.cfg.redlineRpm);
+    this.hud.setRedline(this.vehicle.cfg.redlineRpm, this.vehicle.cfg.limiterRpm);
+    this.audio.setProfile(this.vehicle.cfg.sound);
+    this.screenFX = new ScreenFX(document.getElementById('fx'), document.getElementById('boost-vignette'));
     this.menu = new Menu(this.ui, this.settings, {
       onPause: (p) => this.setPaused(p),
       onReset: () => this.resetToSpawn(),
+      onGarage: () => this.garage.open('pause'),
     });
-    this.settings.onChange((k, v, all) => this.applySettings(all));
+    this.garage = new Garage(this.ui, this.settings, {
+      onDrive: (id, color, mode) => this.driveFromGarage(id, color, mode),
+      onBack: (mode) => { if (mode === 'pause') this.menu.reshow(); },
+    });
+    // On-screen BOOST button (hold).
+    const boostBtn = this.ui.querySelector('#boost');
+    const setUiBoost = (on) => (e) => { this.input.uiBoost = on; if (on) e.preventDefault(); };
+    boostBtn.addEventListener('pointerdown', setUiBoost(true));
+    for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) boostBtn.addEventListener(ev, setUiBoost(false));
+    this.settings.onChange((k, v, all) => {
+      if (k === 'car' || k === 'carColors') return;
+      this.applySettings(all);
+    });
     this.traffic.onHorn = (dist) => this.audio.horn(dist);
     this.physics.onContactForce((c1, c2, force) => {
       if (c1 === this.vehicle.collider || c2 === this.vehicle.collider) this.audio.crash(force);
@@ -112,6 +129,91 @@ export class Game {
     for (let i = 0; i < 120; i++) this.fixedStep(this.physics.dt);
     this.loop = this.loop.bind(this);
     requestAnimationFrame(this.loop);
+  }
+
+  carColor(id) {
+    return (this.settings.get('carColors') || {})[id] ?? CAR_BY_ID[id].colors[0];
+  }
+
+  /** Spawn point with the right height for a car's ride height. */
+  spawnPose(cfg) {
+    const position = this.spawn.position.clone();
+    position.y = restHeight(cfg) + 0.1;
+    return { position, yaw: this.spawn.yaw };
+  }
+
+  /** Height of the static ground under (x, z), ignoring cars. */
+  groundHeightAt(x, z, fromY) {
+    const R = this.physics.RAPIER;
+    const ray = new R.Ray({ x, y: fromY + 2, z }, { x: 0, y: -1, z: 0 });
+    const hit = this.physics.world.castRay(ray, 40, true, R.QueryFilterFlags.EXCLUDE_DYNAMIC | R.QueryFilterFlags.EXCLUDE_SENSORS);
+    return hit ? fromY + 2 - hit.timeOfImpact : null;
+  }
+
+  /** Would a car with this config fit at this pose without touching anything? */
+  isClear(cfg, pos, yaw, excludeBody) {
+    const R = this.physics.RAPIER;
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+    const [hx, hy, hz] = cfg.chassisHalfExtents;
+    const off = new THREE.Vector3(...cfg.chassisOffset).applyQuaternion(q).add(pos);
+    let hit = false;
+    this.physics.world.intersectionsWithShape(
+      { x: off.x, y: off.y, z: off.z }, { x: q.x, y: q.y, z: q.z, w: q.w }, new R.Cuboid(hx + 0.15, hy, hz + 0.3),
+      () => { hit = true; return false; }, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, excludeBody,
+    );
+    return !hit;
+  }
+
+  /**
+   * Replace the player's car. Keeps the car where it is (upright, on the ground
+   * below it) when the new car fits there; otherwise uses the spawn point and
+   * clears traffic from it.
+   */
+  setPlayerCar(id, color) {
+    const cfg = CAR_BY_ID[id] || CAR_BY_ID[DEFAULT_CAR];
+    const old = this.vehicle;
+    let pose = null;
+    if (old && this.started) {
+      const f = new THREE.Vector3(0, 0, -1).applyQuaternion(old.quaternion);
+      const yaw = Math.atan2(-f.x, -f.z);
+      const p = old.position;
+      const ground = this.groundHeightAt(p.x, p.z, p.y);
+      if (ground !== null) {
+        const pos = new THREE.Vector3(p.x, ground + restHeight(cfg) + 0.08, p.z);
+        if (this.isClear(cfg, pos, yaw, old.body)) pose = { position: pos, yaw };
+      }
+    }
+    if (!pose) {
+      pose = this.spawnPose(cfg);
+      this.traffic?.clearArea(pose.position, 16);
+    }
+    if (old) {
+      this.physics.removeBody(old.body);
+      this.scene.remove(this.carVisual.group);
+      this.carVisual.dispose();
+    }
+    const v = (this.vehicle = new Vehicle(this.physics, cfg, pose.position, pose.yaw));
+    this.carVisual = new CarVisual(v, color);
+    this.scene.add(this.carVisual.group);
+    this.traffic?.setPlayer(v);
+    if (this.hud) {
+      this.hud.setRedline(cfg.redlineRpm, cfg.limiterRpm);
+      this.audio.setProfile(cfg.sound);
+      this.applySettings(this.settings.values);
+    }
+    if (this.cameraRig) this.cameraRig.initialized = false;
+    this.accumulator = 0;
+  }
+
+  driveFromGarage(id, color, mode) {
+    if (id !== this.vehicle.cfg.id) this.setPlayerCar(id, color);
+    else this.carVisual.setColor(color);
+    this.settings.set('car', id);
+    if (mode === 'start') this.onStartRequested?.();
+    else {
+      this.hud.showToast(`${this.vehicle.cfg.name} ready`);
+      this.menu.close();
+    }
   }
 
   start() {
@@ -150,7 +252,10 @@ export class Game {
   }
 
   resetToSpawn() {
-    this.vehicle.reset(this.spawn.position, this.spawn.yaw);
+    const { position, yaw } = this.spawnPose(this.vehicle.cfg);
+    this.traffic.clearArea(position, 16);
+    this.vehicle.reset(position, yaw);
+    this.vehicle.nitro.refill();
     this.cameraRig.initialized = false;
   }
 
@@ -164,6 +269,11 @@ export class Game {
 
   handleActions() {
     const inp = this.input;
+    if (this.garage.isOpen) {
+      if (inp.consume('pause')) this.garage.back();
+      inp.pressed.clear();
+      return;
+    }
     if (inp.consume('pause')) {
       if (this.started) this.menu.back();
     }
@@ -207,6 +317,7 @@ export class Game {
       vi.brake = axes.brake;
       vi.steer = axes.steer;
       vi.handbrake = axes.handbrake;
+      vi.boost = axes.boost;
 
       this.traffic.update(frameDt);
       const dt = this.physics.dt;
@@ -221,6 +332,11 @@ export class Game {
       this.city.update(frameDt);
       this.checkStuck(frameDt);
     }
+    if (this.garage.isOpen) {
+      this.screenFX.update(frameDt, 0, 0, false);
+      this.garage.render(this.renderer, frameDt);
+      return;
+    }
     const alpha = this.paused ? 1 : this.accumulator / this.physics.dt;
 
     this.carVisual.update(alpha);
@@ -234,6 +350,7 @@ export class Game {
     this.sun.position.copy(p).add(this.sunOffset);
 
     this.hud.update(frameDt, this.vehicle, this.cameraRig.label, this.fps);
+    this.screenFX.update(frameDt, this.vehicle.kmh, this.paused ? 0 : this.vehicle.nitro.level, this.started && !this.paused);
     if (!this.paused) this.audio.update(this.vehicle);
     this.renderer.render(this.scene, this.camera);
   }

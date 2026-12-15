@@ -1,5 +1,4 @@
 const SVGNS = 'http://www.w3.org/2000/svg';
-const MAX_RPM = 8000;
 const START = 135; // degrees (SVG, 0 = +x, clockwise)
 const SWEEP = 270;
 
@@ -35,10 +34,53 @@ export class HUD {
     this.toastTimer = 0;
     this.buildTelemetry();
     this.frame = 0;
+    // Nitro meter
+    const bt = root.querySelector('#boost');
+    this.boost = {
+      root: bt,
+      fill: bt.querySelector('.boost-fill'),
+      pct: bt.querySelector('.boost-pct'),
+      status: bt.querySelector('.boost-status'),
+      lastPct: -1,
+      lastStatus: '',
+    };
+  }
+
+  updateBoost(nitro) {
+    const b = this.boost;
+    const pct = nitro.percent;
+    if (pct !== b.lastPct) {
+      b.fill.style.transform = `scaleX(${nitro.tank.toFixed(3)})`;
+      b.pct.textContent = `${pct}%`;
+      b.lastPct = pct;
+    }
+    const st = nitro.status;
+    let text;
+    if (st === 'active') text = 'BOOSTING';
+    else if (st === 'cooldown') text = `OVERHEATED ${nitro.cooldown.toFixed(1)}s`;
+    else if (nitro.overheated) text = 'RECHARGING';
+    else if (st === 'full') text = 'READY · HOLD SHIFT';
+    else if (st === 'recharging') text = 'RECHARGING';
+    else text = 'READY';
+    if (text !== b.lastStatus) {
+      b.status.textContent = text;
+      b.lastStatus = text;
+    }
+    b.root.classList.toggle('active', st === 'active');
+    b.root.classList.toggle('locked', nitro.overheated);
+    b.root.classList.toggle('low', !nitro.overheated && nitro.tank < 0.25);
+  }
+
+  /** Rebuild the tachometer for a car's rev range. */
+  setRedline(redline, limiter = redline + 300) {
+    this.maxRpm = Math.ceil((limiter + 200) / 1000) * 1000;
+    this.buildGauge(redline);
   }
 
   buildGauge(redline) {
+    const MAX_RPM = (this.maxRpm ||= 8000);
     const host = this.root.querySelector('#gauge');
+    host.replaceChildren();
     const svg = el('svg', { viewBox: '0 0 240 240', width: '100%', height: '100%' }, host);
     const cx = 120, cy = 120;
     el('circle', { cx, cy, r: 112, fill: 'rgba(10,14,20,0.55)', stroke: 'rgba(255,255,255,0.08)', 'stroke-width': 2 }, svg);
@@ -103,7 +145,7 @@ export class HUD {
     const mph = this.settings.get('units') === 'mph';
     const speed = Math.abs(vehicle.forwardSpeed) * (mph ? 2.23694 : 3.6);
     const rpm = vehicle.rpm;
-    const a = START + Math.min(1, rpm / MAX_RPM) * SWEEP;
+    const a = START + Math.min(1, rpm / this.maxRpm) * SWEEP;
     this.rpmArc.setAttribute('d', arcPath(this.cx, this.cy, 100, START, Math.max(START + 0.5, a)));
     this.rpmArc.setAttribute('stroke', rpm > this.redline - 400 ? '#ff4d4d' : '#4fd1ff');
     this.needle.setAttribute('transform', `rotate(${a + 90} ${this.cx} ${this.cy})`);
@@ -114,6 +156,7 @@ export class HUD {
     this.shiftLight.classList.toggle('on', rpm > this.redline - 350 && dtr.gear > 0);
 
     this.cameraChip.textContent = `CAM · ${cameraLabel}`;
+    this.updateBoost(vehicle.nitro);
     this.absChip.classList.toggle('active', vehicle.absActive);
     this.absChip.classList.toggle('off', !vehicle.assists.abs);
     this.tcsChip.classList.toggle('active', vehicle.tcsActive);

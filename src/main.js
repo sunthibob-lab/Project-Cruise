@@ -18,19 +18,20 @@ game
   .init()
   .then(() => {
     const btn = document.getElementById('btn-start');
+    const garageBtn = document.getElementById('btn-start-garage');
     document.getElementById('loading').textContent = '';
-    btn.disabled = false;
+    btn.disabled = garageBtn.disabled = false;
     btn.focus();
     const go = () => {
+      if (game.started) return;
       document.getElementById('start').classList.remove('show');
       game.start();
     };
+    game.onStartRequested = go;
     btn.addEventListener('click', go);
-    window.addEventListener('keydown', function onKey(e) {
-      if (e.code === 'Enter' && !game.started) {
-        window.removeEventListener('keydown', onKey);
-        go();
-      }
+    garageBtn.addEventListener('click', () => game.garage.open('start'));
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Enter' && !game.started && !game.garage.isOpen) go();
     });
   })
   .catch(showError);

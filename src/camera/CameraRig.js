@@ -59,9 +59,11 @@ export class CameraRig {
     const carYaw = Math.atan2(-fwd.x, -fwd.z);
 
     if (this.isFirstPerson) this.updateFirstPerson(dt, vehicle, visual, carPos, carQuat, speed);
-    else this.updateChase(dt, vehicle, carPos, carYaw, speed);
+    else this.updateChase(dt, vehicle, visual, carPos, carYaw, speed);
 
-    const targetFov = this.baseFov + Math.min(16, speed * 0.22) + (this.isFirstPerson ? 4 : 0);
+    // Nitro widens the view a little (the sense of speed), smoothly.
+    const boost = vehicle.nitro ? vehicle.nitro.level : 0;
+    const targetFov = this.baseFov + Math.min(16, speed * 0.22) + (this.isFirstPerson ? 4 : 0) + boost * 8;
     this.fov += (targetFov - this.fov) * damp(3, dt);
     if (Math.abs(this.camera.fov - this.fov) > 0.01) {
       this.camera.fov = this.fov;
@@ -69,7 +71,7 @@ export class CameraRig {
     }
   }
 
-  updateChase(dt, vehicle, carPos, carYaw, speed) {
+  updateChase(dt, vehicle, visual, carPos, carYaw, speed) {
     const far = this.mode === 'far';
     // Look a little into the direction of travel when sliding.
     let targetHeading = carYaw;
@@ -83,8 +85,13 @@ export class CameraRig {
     if (vehicle.forwardSpeed < -3) targetHeading = carYaw; // reversing: stay behind
     if (this.lookBack) targetHeading += Math.PI;
 
-    const dist = (far ? 8.2 : 5.4) + Math.min(speed, 60) * (far ? 0.03 : 0.022);
-    const h = (far ? 2.9 : 1.75) + Math.min(speed, 60) * 0.004;
+    // Frame the car by its size: tuned for a 4.4 m, 1.27 m tall coupe.
+    const dims = visual.dims || { length: 4.38, roofY: 0.665, groundY: -0.6 };
+    const roofH = dims.roofY - dims.groundY;
+    const sizeK = dims.length - 4.38;
+    const dist = (far ? 8.2 : 5.4) + sizeK * (far ? 1.1 : 0.9) + (roofH - 1.27) * 0.6 + Math.min(speed, 60) * (far ? 0.03 : 0.022);
+    const h = dims.groundY + roofH + (far ? 2.235 : 1.085) + sizeK * 0.1 + Math.min(speed, 60) * 0.004;
+    const lookH = dims.groundY + roofH + 0.185;
 
     if (!this.initialized) {
       this.heading = targetHeading;
@@ -102,7 +109,7 @@ export class CameraRig {
       this.height,
       carPos.z + Math.cos(this.heading) * dist,
     );
-    const look = this._v.set(carPos.x, carPos.y + 0.85, carPos.z);
+    const look = this._v.set(carPos.x, carPos.y + lookH, carPos.z);
 
     // Keep the camera out of buildings.
     const R = this.physics.RAPIER;
@@ -118,9 +125,10 @@ export class CameraRig {
     }
 
     this.camera.position.copy(desired);
-    // Subtle high-speed shake.
-    if (speed > 25) {
-      const s = (speed - 25) * 0.00025;
+    // Subtle high-speed shake, a touch more under nitro.
+    const boostShake = vehicle.nitro ? vehicle.nitro.level * 0.012 : 0;
+    if (speed > 25 || boostShake > 0) {
+      const s = Math.max(0, speed - 25) * 0.00025 + boostShake;
       this.camera.position.x += (Math.random() - 0.5) * s;
       this.camera.position.y += (Math.random() - 0.5) * s;
     }
@@ -129,7 +137,7 @@ export class CameraRig {
   }
 
   updateFirstPerson(dt, vehicle, visual, carPos, carQuat, speed) {
-    const eye = this.mode === 'cockpit' ? visual.driverEye : this._target.set(0, 0.42, -0.6);
+    const eye = this.mode === 'cockpit' ? visual.driverEye : visual.hoodEye || this._target.set(0, 0.42, -0.6);
     // Head reacts to g-forces (spring-like lag), body motion comes from the real chassis.
     const a = vehicle.localAccel;
     const targetOffset = new THREE.Vector3(

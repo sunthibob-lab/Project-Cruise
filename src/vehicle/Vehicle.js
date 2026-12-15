@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { TireModel } from './TireModel.js';
 import { Drivetrain } from './Drivetrain.js';
+import { Nitro } from './Nitro.js';
 import { GROUP, groups } from '../physics/PhysicsWorld.js';
 
 const _v = new THREE.Vector3();
@@ -67,6 +68,7 @@ export class Vehicle {
 
     this.tire = new TireModel(cfg.tire);
     this.drivetrain = new Drivetrain(cfg);
+    this.nitro = new Nitro(cfg.boost);
 
     // Static load per wheel for load sensitivity reference.
     const nominalLoad = (m * 9.81) / 4;
@@ -105,7 +107,7 @@ export class Vehicle {
     }));
 
     // ---- Controls (set by the game each frame) ----
-    this.input = { throttle: 0, brake: 0, steer: 0, steerAngle: null, handbrake: 0, shiftUp: false, shiftDown: false };
+    this.input = { throttle: 0, brake: 0, steer: 0, steerAngle: null, handbrake: 0, boost: false, shiftUp: false, shiftDown: false };
     // autoReverse: brake pedal selects reverse when stopped (player convenience; AI turns it off).
     this.assists = { abs: true, tcs: true, steering: true, autoGearbox: true, autoReverse: true };
     // Fewer suspension rays is cheaper (used for AI traffic).
@@ -160,6 +162,10 @@ export class Vehicle {
     }
     this.drivetrain.gear = this.drivetrain.targetGear = 1;
     this.drivetrain.shiftTimer = 0;
+    this.drivetrain.boost = 0;
+    this.nitro.level = 0;
+    this.nitro.active = false;
+    this.throttle = this.brake = 0;
     this.prevPosition.copy(position);
     this.position.copy(position);
     this.prevQuaternion.copy(q);
@@ -399,6 +405,18 @@ export class Vehicle {
       this.tcsActive = false;
     }
 
+    // ---- Nitrous: only injects while the engine is pulling forward in gear ----
+    const dtr = this.drivetrain;
+    const wantBoost = !!this.input.boost && this.throttle > 0.3 && dtr.gear > 0 && this.handbrake < 0.3;
+    const boostLevel = this.nitro.update(dt, wantBoost);
+    dtr.boost = boostLevel * (this.nitro.cfg.torque - 1);
+
+    // Electronic speed limiter (each car's top speed). Nitro lifts it a little.
+    if (c.topSpeedKmh) {
+      const limit = (c.topSpeedKmh * (1 + boostLevel * this.nitro.cfg.topSpeedBonus)) / 3.6;
+      thr *= clamp((limit + 0.3 - this.forwardSpeed) / 1.0, 0, 1);
+    }
+
     const clutchOverride = this.handbrake > 0.3 ? 0 : 1;
     const axleTorque = this.drivetrain.update(dt, thr, avgOmega, this.forwardSpeed, clutchOverride, maxSlip, this.brake > 0.1);
     const coupledInertia = this.drivetrain.coupledInertia / driven.length;
@@ -456,7 +474,9 @@ export class Vehicle {
       const vRef = Math.max(Math.abs(vLong), cfgT.lowSpeedRef);
 
       const surf = w.surface;
-      const muLat = this.tire.frictionCoefficient(w.load, w.nominalLoad, surf.grip) * w.gripScale;
+      // Tire compound vs. surface (e.g. all-terrain tires bite better on grass and dirt).
+      const surfGrip = surf.grip * (cfgT.surfaceGrip?.[surf.name] ?? 1);
+      const muLat = this.tire.frictionCoefficient(w.load, w.nominalLoad, surfGrip) * w.gripScale;
       const muLong = muLat * cfgT.muLongScale;
       const fzLat = muLat * w.load;
       const fzLong = muLong * w.load;
@@ -501,7 +521,7 @@ export class Vehicle {
       let fy = fySum / SUB;
 
       // Rolling resistance.
-      fx -= cfgT.rollingResistance * surf.rolling * w.load * clamp(vLong / 0.2, -1, 1);
+      fx -= cfgT.rollingResistance * surf.rolling * (cfgT.surfaceRolling?.[surf.name] ?? 1) * w.load * clamp(vLong / 0.2, -1, 1);
 
       w.fx = fx;
       w.fy = fy;

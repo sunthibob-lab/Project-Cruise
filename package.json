@@ -9,7 +9,10 @@
     "preview": "vite preview",
     "test:physics": "node tests/physics-test.mjs",
     "test:smoke": "node tests/browser-smoke.mjs",
-    "test:traffic": "node tests/traffic-test.mjs"
+    "test:traffic": "node tests/traffic-test.mjs",
+    "test:cars": "node tests/car-test.mjs",
+    "bench:cars": "node tests/car-test.mjs --write",
+    "test:garage": "node tests/garage-smoke.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

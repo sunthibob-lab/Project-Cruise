@@ -9,6 +9,8 @@
   </head>
   <body>
     <canvas id="game"></canvas>
+    <canvas id="fx"></canvas>
+    <div id="boost-vignette"></div>
 
     <div id="ui">
       <!-- Top-left indicators -->
@@ -20,6 +22,13 @@
       </div>
 
       <div id="hint">H — controls · C — camera · Esc — menu</div>
+
+      <!-- Nitro -->
+      <button id="boost" type="button" aria-label="Boost: hold this button or hold Shift">
+        <span class="boost-top"><span class="boost-label">BOOST</span><span class="boost-pct">100%</span></span>
+        <span class="boost-bar"><span class="boost-fill"></span><span class="boost-ticks"></span></span>
+        <span class="boost-status">READY · HOLD SHIFT</span>
+      </button>
 
       <!-- Gauge cluster -->
       <div id="cluster">
@@ -47,6 +56,7 @@
           <tr><td><kbd>S</kbd> / <kbd>↓</kbd></td><td>Brake · reverse when stopped</td><td class="pad">LT</td></tr>
           <tr><td><kbd>A</kbd> <kbd>D</kbd> / <kbd>←</kbd> <kbd>→</kbd></td><td>Steer</td><td class="pad">Left stick</td></tr>
           <tr><td><kbd>Space</kbd></td><td>Handbrake</td><td class="pad">A</td></tr>
+          <tr><td><kbd>Shift</kbd></td><td>Nitro boost (hold, with throttle)</td><td class="pad">X</td></tr>
           <tr><td><kbd>C</kbd></td><td>Change camera</td><td class="pad">Y</td></tr>
           <tr><td><kbd>B</kbd></td><td>Look back</td><td class="pad">B</td></tr>
           <tr><td><kbd>Q</kbd> <kbd>E</kbd></td><td>Shift down / up (manual gearbox)</td><td class="pad">LB / RB</td></tr>
@@ -63,6 +73,7 @@
         <div class="panel">
           <h1>PAUSED</h1>
           <button id="btn-resume" class="btn primary">Resume</button>
+          <button id="btn-garage" class="btn">Garage</button>
           <button id="btn-settings" class="btn">Settings</button>
           <button id="btn-help" class="btn">Controls</button>
           <button id="btn-reset" class="btn">Reset to start</button>
@@ -96,9 +107,38 @@
           <div class="logo">PROJECT <span>CRUISE</span></div>
           <div class="sub">City driving sandbox</div>
           <div id="loading">Loading physics…</div>
-          <button id="btn-start" class="btn primary big" disabled>Drive</button>
-          <div class="keys"><kbd>W A S D</kbd> drive · <kbd>Space</kbd> handbrake · <kbd>C</kbd> camera · <kbd>H</kbd> help</div>
+          <div class="start-buttons">
+            <button id="btn-start" class="btn primary big" disabled>Drive</button>
+            <button id="btn-start-garage" class="btn big" disabled>Garage</button>
+          </div>
+          <div class="keys"><kbd>W A S D</kbd> drive · <kbd>Shift</kbd> boost · <kbd>Space</kbd> handbrake · <kbd>C</kbd> camera · <kbd>H</kbd> help</div>
         </div>
+      </div>
+
+      <!-- Garage -->
+      <div id="garage">
+        <div class="g-stage"></div>
+        <div class="g-top">
+          <button id="g-back" class="btn">← Back</button>
+          <div class="g-title">GARAGE</div>
+          <div class="g-count"></div>
+        </div>
+        <button id="g-prev" class="g-arrow left" aria-label="Previous car">‹</button>
+        <button id="g-next" class="g-arrow right" aria-label="Next car">›</button>
+        <div class="g-panel">
+          <div class="g-info">
+            <div class="g-name"></div>
+            <div class="g-tagline"></div>
+            <div class="g-stats"></div>
+          </div>
+          <div class="g-bottom">
+            <div class="g-label">Paint</div>
+            <div class="g-colors"></div>
+            <div class="g-dots"></div>
+            <button id="g-drive" class="btn primary big">Drive</button>
+          </div>
+        </div>
+        <div class="g-hint">Drag to rotate · <kbd>←</kbd> <kbd>→</kbd> browse · <kbd>Enter</kbd> drive · <kbd>Esc</kbd> back</div>
       </div>
 
       <div id="error" class="overlay"></div>

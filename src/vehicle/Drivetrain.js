@@ -17,6 +17,7 @@ export class Drivetrain {
     this.limiterActive = false;
     this.throttleOut = 0;
     this.torqueOut = 0;
+    this.boost = 0; // extra engine torque fraction from nitrous (0 = none)
   }
 
   get gearCount() {
@@ -150,7 +151,7 @@ export class Drivetrain {
       const launchRpm = c.idleRpm + thr * (4200 - c.idleRpm);
       const target = Math.max(launchRpm, wheelSideRpm);
       this.rpm += (target - this.rpm) * Math.min(1, dt * 8);
-      const engTorque = this.engineTorqueAt(this.rpm) * thr;
+      const engTorque = this.engineTorqueAt(this.rpm) * (1 + this.boost) * thr;
       torque = engTorque * ratio * c.drivetrainEfficiency * clutch;
       // Partially engaged clutch still drags a bit of engine inertia.
       const engagement = against ? 0.2 : wheelSideRpm / c.clutchEngageRpm;
@@ -159,7 +160,7 @@ export class Drivetrain {
     } else {
       // Locked clutch: engine speed is dictated by the wheels.
       this.rpm = wheelSideRpm;
-      const full = this.engineTorqueAt(this.rpm);
+      const full = this.engineTorqueAt(this.rpm) * (1 + this.boost);
       const brake = (c.engineBrakeTorque * this.rpm) / c.redlineRpm + c.engineFriction;
       const engTorque = full * thr - brake * (1 - thr);
       torque = engTorque * ratio * (engTorque > 0 ? c.drivetrainEfficiency : 1) * clutch;
