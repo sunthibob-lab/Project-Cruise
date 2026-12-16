@@ -11,6 +11,9 @@ npm run test:traffic   # headless traffic simulation (CARS=30 MINUTES=3 SEED=1)
 npm run test:cars      # drives all five garage cars: top speed, 0-100, braking, grip, nitro
 npm run bench:cars     # same, and rewrites src/vehicle/car-stats.json (the garage's numbers)
 npm run test:garage    # browser test of the garage, car swapping and nitro (needs `npm run dev`)
+npm run test:damage    # headless crash & damage physics test (Node)
+npm run test:damage-browser # crashes into a real building: HUD, visuals, failure, repairs (needs `npm run dev`)
+npm run shots:damage   # close-up screenshots of damage on all five cars -> tests/tmp/ (needs `npm run dev`)
 npm run test:smoke     # browser smoke test (needs `npm run dev` running and Playwright)
 ```
 
@@ -29,6 +32,7 @@ npm run test:smoke     # browser smoke test (needs `npm run dev` running and Pla
 | Recover car | R | Back |
 | Pause menu | Esc | Start |
 | Telemetry | F3 | |
+| Repair a disabled car | Enter (or the REPAIR VEHICLE button) | |
 
 ## Architecture
 
@@ -45,8 +49,12 @@ src/
   vehicle/CarDesigns.js   body designs (shell profiles, lights, wheels, details) for each car
   vehicle/CarVisual.js    builds a car from its design, driven only by the physics state
   vehicle/Nitro.js        nitro tank, regeneration, overheat lockout
+  vehicle/Damage.js       crash detection from real momentum change, location-based damage, effects on driving
+  vehicle/DamageVisual.js dents/crumples, scuffed paint, broken lights, cracked glass, loose & detached parts, bent wheels
   vehicle/ratings.js      garage ratings, computed from the measured car-stats.json
   fx/ScreenFX.js          speed lines and nitro vignette (2D overlay)
+  fx/Particles.js         pooled sparks, dust, glass, paint chunks, engine smoke (2 draw calls)
+  fx/Debris.js            detached parts as Rapier rigid bodies
   ui/Garage.js            garage screen: turntable preview, stats, colours, car swap
   camera/CameraRig.js     chase / far chase / cockpit / hood cameras
   world/City.js           procedural city (merged meshes + static colliders)
@@ -59,6 +67,8 @@ src/
   audio/EngineAudio.js    synthesized engine, tire squeal, wind, rough-surface rumble
 tests/physics-test.mjs    vehicle test bench
 tests/traffic-test.mjs    traffic simulation: crashes, red-light runs, lane keeping, blocking scenario
+tests/damage-test.mjs     crash & damage physics (headless)
+tests/damage-smoke.mjs    crash & damage in the browser
 ```
 
 ### Vehicle physics
@@ -104,3 +114,40 @@ Top speeds come from each car's gearing plus an electronic limiter. Everything e
 ### Nitro
 
 Hold Shift (or the on-screen BOOST button, or X on a gamepad) with the throttle on. Nitro multiplies engine torque (×1.45–1.65 depending on the car), and that extra torque goes through the gearbox and tires like any other. While boosting, the car's limiter is raised by 8%, so the extra speed is earned, not added. A full tank lasts 3.6–5 s depending on the car. It refills over ~15 s, starting 1.2 s after you let go. Running it completely empty overheats the system: no recharge for 2.5 s, and no boost until the tank is back to 25%. Effects: exhaust flames, speed lines, a wider camera FOV, a light edge vignette, and whoosh, hiss and blow-off sounds.
+
+### Crashes & damage
+
+**Detection (real physics, no scripted crashes).** The car's own forces (suspension, tires, drag) are applied as impulses before each physics step, so the velocity the body should have afterwards is known. The difference after Rapier's step is the contact impulse from whatever was hit, divided by the car's mass. That is the real momentum transfer. Hitting the same car, a heavy SUV feels a smaller velocity change, takes less damage and shoves the other car harder. The change is summed over an 83 ms window:
+- Below 1.6 m/s nothing happens.
+- Up to 3 m/s (about a 10 km/h tap) you only hear it.
+- Above that, damage grows with the velocity change to the power 1.35.
+
+Damage is dealt only when an impact's peak grows, so pushing or scraping along a wall can't keep re-damaging the car. Rapier's contact manifold gives the contact point and normal. That decides where the damage lands and what was hit: wall, pole, vehicle or ground. Each car has a toughness, and the supercar's engine is in the middle, so nose hits spare it.
+
+**What damage does to the driving.**
+
+| Part | Effect |
+|---|---|
+| Engine | Less torque and top speed, random misfires (the sound stumbles and pops), then failure. |
+| Wheels near the hit | Bent toe, so the car pulls to one side. A bent rim wobbles: a real vertical force once per revolution, so the body shakes and the camera judders. |
+| Suspension | A softer spring, weaker dampers and a sagging corner. |
+| Front suspension | Slower, smaller steering response. |
+| Tires | Less grip. A flat tire (under 20%) has a smaller rolling radius, much less grip and lots of drag. |
+| Body | More aerodynamic drag. |
+
+Condition levels: Good ≥ 75%, Moderate ≥ 50%, Severe ≥ 25%, Critical below that. At 0% engine, or under 20% overall, the car is disabled:
+- No drive.
+- The engine winds down.
+- It stays a normal physics body that rolls and can be pushed.
+- A VEHICLE DISABLED banner offers REPAIR VEHICLE.
+
+**What you see.** Every body mesh is subdivided and dented at the real impact points, with crumple noise. Dents build up in place, and the hood buckles. You also get:
+- Scuffed paint.
+- Dead headlights and taillights per side.
+- A cracked windshield, also visible from the cockpit.
+- Mirrors and bumpers that hang loose, then fly off as rigid-body debris.
+- Cambered, wobbling wheels and squashed flat tires.
+
+Impacts give sparks, dust, glass and paint chunks, a crunch and metal-ring sound scaled to severity, glass tinkle, camera shake in every view, and gamepad rumble. A damaged engine smokes: white steam first, then black. Traffic cars take damage the same way, without the contact query. Wrecked ones are recycled out of sight.
+
+**Repairs** are in three places: the failure banner (or Enter), the pause menu (Repair vehicle, which shows the current %), and the garage (each car's condition and a Repair button). Damage is kept per car for the session. Swap cars and come back, and the dents are still there.

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DamageVisual } from './DamageVisual.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DESIGNS } from './CarDesigns.js';
 import { restHeight } from './Cars.js';
@@ -185,16 +186,24 @@ export class CarVisual {
       this.body.add(mesh);
       return mesh;
     };
+    // Parts the damage visuals need to find again.
+    const parts = (this.parts = { details: [], mirrors: [], heads: [], tails: [], windshield: null });
+    let inDetails = false;
     // Helper API used by the designs' detail functions.
     const b = {
       box: (w, h, dd, mat, x, y, z, rx = 0) => {
         const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, dd), m[mat]);
         mesh.position.set(x, y, z);
         mesh.rotation.x = rx;
+        if (inDetails) parts.details.push(mesh);
         return add(mesh, w * dd > 0.05);
       },
       mirror: (x, y, z, s = 1) => {
-        for (const sx of [-1, 1]) b.box(0.16 * s, 0.09 * s, 0.1 * s, 'paint', sx * x, y, z);
+        for (const sx of [-1, 1]) {
+          const mesh = b.box(0.16 * s, 0.09 * s, 0.1 * s, 'paint', sx * x, y, z);
+          parts.details.pop();
+          parts.mirrors.push({ mesh, side: sx });
+        }
       },
       spareWheel: (x, y, z, r, w) => {
         const g = wheelGeometry('steel', r, w);
@@ -213,7 +222,8 @@ export class CarVisual {
     const lower = add(new THREE.Mesh(extrudeProfile(d.lower, d.lowerWidth, 0.05), m.paint));
     lower.receiveShadow = true;
     this.cabin = add(new THREE.Mesh(extrudeProfile(d.cabin, d.cabinWidth, 0.03), m.glass));
-    b.box(d.roof.w, 0.05, d.roof.len, 'paint', 0, d.roof.y, d.roof.z);
+    // Roof panel sits just above the glass cabin's top (they used to be coplanar and flickered).
+    b.box(d.roof.w, 0.05, d.roof.len, 'paint', 0, d.roof.y + 0.008, d.roof.z);
     if (d.fenders) {
       const f = d.fenders;
       const arch = [[f.len / 2, f.y], [f.len * 0.36, f.top], [-f.len * 0.36, f.top], [-f.len / 2, f.y]];
@@ -241,7 +251,18 @@ export class CarVisual {
       const h = d.roof.y - p0[1];
       for (const sx of [-1, 1]) b.box(0.06, h, 0.08, 'paint', sx * px, p0[1] + h / 2, z);
     }
+    inDetails = true;
     d.details(b);
+    inDetails = false;
+    {
+      // Windshield plane (for the crack overlay): A-pillar line, just outside the glass.
+      const a = new THREE.Vector3(0, p0[1], -p0[0]), c = new THREE.Vector3(0, p1[1], -p1[0]);
+      const dir = c.clone().sub(a);
+      const h = dir.length();
+      const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+      const normal = new THREE.Vector3(0, 0, -1).applyQuaternion(quat);
+      parts.windshield = { center: a.add(c).multiplyScalar(0.5).addScaledVector(normal, 0.012), quat, w: d.cabinWidth - 0.16, h: h * 0.92 };
+    }
 
     // ---- Lights ----
     this.headMat = std({ color: 0xffffff, emissive: 0xfff3d0, emissiveIntensity: 1.2 });
@@ -258,6 +279,7 @@ export class CarVisual {
         }
         mesh.position.set(sx * l.x, l.y, l.z);
         this.body.add(mesh);
+        parts.heads.push(mesh);
       }
     }
     for (const l of d.taillights) {
@@ -265,6 +287,7 @@ export class CarVisual {
         const mesh = new THREE.Mesh(new THREE.BoxGeometry(l.w, l.h, 0.05), this.tailMat);
         mesh.position.set(sx * l.x, l.y, l.z);
         this.body.add(mesh);
+        if (!l.center) parts.tails.push(mesh);
       }
     }
     for (const l of d.reverse) {
@@ -354,6 +377,9 @@ export class CarVisual {
     });
     this.staticPose();
     this._q = new THREE.Quaternion();
+    this.damage = new DamageVisual(this, parts);
+    const dmg = vehicle?.damage;
+    if (dmg) this.damage.apply(dmg, dmg.revision);
   }
 
   setColor(hex) {
@@ -392,6 +418,8 @@ export class CarVisual {
     this.tailMat.emissiveIntensity = braking ? 3.0 : 0.5;
     this.reverseMat.emissiveIntensity = v.drivetrain.gear === -1 ? 2.0 : 0;
     this.flames.update(v.nitro.level);
+    if (v.damage) this.damage.apply(v.damage, v.damage.revision);
+    this.damage.update();
   }
 
   dispose() {

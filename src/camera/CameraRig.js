@@ -50,6 +50,11 @@ export class CameraRig {
     return this.mode === 'cockpit' || this.mode === 'hood';
   }
 
+  /** Crash shake, 0..1 severity. Adds up across hits and decays. */
+  addShake(severity) {
+    this.trauma = Math.min(1, (this.trauma || 0) + severity);
+  }
+
   update(dt, vehicle, visual) {
     const carPos = this._carPos.copy(visual.group.position);
     const carQuat = this._carQuat.copy(visual.group.quaternion);
@@ -60,6 +65,22 @@ export class CameraRig {
 
     if (this.isFirstPerson) this.updateFirstPerson(dt, vehicle, visual, carPos, carQuat, speed);
     else this.updateChase(dt, vehicle, visual, carPos, carYaw, speed);
+
+    // Crash shake (all camera modes): trauma^2 so small hits stay subtle.
+    // Bent wheels add a faint continuous judder that grows with speed.
+    const tr = this.trauma || 0;
+    const judder = (this.vibration || 0) * Math.min(1, speed / 20);
+    if (tr > 0.001 || judder > 0.001) {
+      const k = tr * tr;
+      const amp = (this.isFirstPerson ? 0.05 : 0.22) * k + judder * 0.012;
+      const t = performance.now() / 1000;
+      const n = (f, o) => Math.sin(t * f + o) * 0.6 + Math.sin(t * f * 2.3 + o * 1.7) * 0.4;
+      this.camera.position.x += n(37, 0) * amp;
+      this.camera.position.y += n(41, 2) * amp;
+      this.camera.position.z += n(31, 4) * amp * 0.6;
+      this.camera.rotateZ(n(29, 6) * (0.05 * k + judder * 0.002));
+      this.trauma = Math.max(0, tr - dt * 1.4);
+    }
 
     // Nitro widens the view a little (the sense of speed), smoothly.
     const boost = vehicle.nitro ? vehicle.nitro.level : 0;

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { conditionOf } from '../vehicle/Damage.js';
 import { CarVisual } from '../vehicle/CarVisual.js';
 import { CARS, CAR_BY_ID, restHeight } from '../vehicle/Cars.js';
 import { carRatings } from '../vehicle/ratings.js';
@@ -18,7 +19,7 @@ export class Garage {
     this.root = root;
     this.el = root.querySelector('#garage');
     this.settings = settings;
-    this.handlers = handlers; // { onDrive(id, color), onBack() }
+    this.handlers = handlers; // { onDrive(id, color), onBack(), getDamage(id), onRepair(id) }
     this.isOpen = false;
     this.index = Math.max(0, CARS.findIndex((c) => c.id === settings.get('car')));
     this.visuals = new Map();
@@ -108,6 +109,11 @@ export class Garage {
     this.ui = {
       name: q('.g-name'), tagline: q('.g-tagline'), count: q('.g-count'), stats: q('.g-stats'),
       colors: q('.g-colors'), info: q('.g-info'), drive: q('#g-drive'), dots: q('.g-dots'),
+      cond: q('.g-cond'), condText: q('.g-cond-text'), repair: q('#g-repair'),
+    };
+    this.ui.repair.onclick = () => {
+      this.handlers.onRepair?.(this.car.id);
+      this.renderInfo();
     };
     q('#g-prev').onclick = () => this.browse(-1);
     q('#g-next').onclick = () => this.browse(1);
@@ -163,6 +169,14 @@ export class Garage {
         <div class="g-stat-top"><span>${label}</span><b>${value}</b></div>
         <div class="g-bar"><i style="width:${rating * 10}%"></i></div>
       </div>`).join('');
+    // Condition (damage carried over from driving) and the preview car's dents.
+    const state = this.handlers.getDamage?.(car.id) || null;
+    const cond = conditionOf(state);
+    ui.cond.className = `g-cond ${cond.level.key}${cond.overall > 0.999 ? ' intact' : ''}`;
+    ui.condText.innerHTML = `Condition <b>${Math.round(cond.overall * 100)}%</b> · ${cond.failed ? 'Disabled' : cond.level.label}`;
+    const vis = this.visualFor(car.id);
+    vis.damage.apply(state);
+    vis.damage.update();
     const current = this.colorFor(car.id);
     ui.colors.innerHTML = car.colors.map((c) => `<button class="g-swatch${c === current ? ' on' : ''}" data-c="${c}" style="--c:${hex(c)}" aria-label="Colour ${hex(c)}"></button>`).join('');
     ui.colors.onclick = (e) => {

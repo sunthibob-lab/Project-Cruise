@@ -19,6 +19,9 @@ function el(tag, attrs, parent) {
   return e;
 }
 
+/** good / moderate / severe / critical for a 0..1 health value. */
+const condClass = (x) => (x >= 0.75 ? 'good' : x >= 0.5 ? 'moderate' : x >= 0.25 ? 'severe' : 'critical');
+
 /** Speedometer / tachometer cluster, indicators and telemetry overlay. */
 export class HUD {
   constructor(root, settings, redline = 7000) {
@@ -44,6 +47,55 @@ export class HUD {
       lastPct: -1,
       lastStatus: '',
     };
+    // Vehicle condition
+    const ce = root.querySelector('#condition');
+    this.cond = {
+      root: ce,
+      pct: ce.querySelector('.cond-pct'),
+      status: ce.querySelector('.cond-status'),
+      rows: Object.fromEntries([...ce.querySelectorAll('.cond-row')].map((r) => [r.dataset.k, { root: r, bar: r.querySelector('i'), val: r.querySelector('b') }])),
+      revision: -1,
+    };
+    this.failureEl = root.querySelector('#failure');
+  }
+
+  /** Condition panel: overall %, status, and engine / tires / suspension / body bars. */
+  updateCondition(damage) {
+    const c = this.cond;
+    if (damage.revision === c.revision) return;
+    c.revision = damage.revision;
+    const overall = damage.overall;
+    const cls = damage.failed ? 'critical' : condClass(overall);
+    c.root.className = cls;
+    c.pct.textContent = `${Math.round(overall * 100)}%`;
+    c.status.textContent = damage.failed ? `DISABLED · ${damage.failReason}` : damage.level.label;
+    const vals = { engine: damage.engine, tires: damage.tireHealth, suspension: damage.suspHealth, body: damage.bodyHealth };
+    for (const [k, v] of Object.entries(vals)) {
+      const r = c.rows[k];
+      r.root.className = `cond-row ${condClass(v)}`;
+      r.bar.style.transform = `scaleX(${Math.max(0, v).toFixed(3)})`;
+      r.val.textContent = Math.round(v * 100);
+    }
+  }
+
+  flashCondition() {
+    const el = this.cond.root;
+    el.classList.remove('hit');
+    void el.offsetWidth;
+    el.classList.add('hit');
+  }
+
+  showFailure(reason) {
+    this.failureEl.querySelector('.fail-reason').textContent = reason;
+    this.failureEl.classList.add('show');
+  }
+
+  hideFailure() {
+    this.failureEl.classList.remove('show');
+  }
+
+  get failureShown() {
+    return this.failureEl.classList.contains('show');
   }
 
   updateBoost(nitro) {
@@ -157,6 +209,7 @@ export class HUD {
 
     this.cameraChip.textContent = `CAM · ${cameraLabel}`;
     this.updateBoost(vehicle.nitro);
+    if (vehicle.damage) this.updateCondition(vehicle.damage);
     this.absChip.classList.toggle('active', vehicle.absActive);
     this.absChip.classList.toggle('off', !vehicle.assists.abs);
     this.tcsChip.classList.toggle('active', vehicle.tcsActive);

@@ -57,6 +57,15 @@ export class Input {
   }
 
   /** Returns the current driving axes (keyboard and gamepad merged). */
+  /** Gamepad rumble (if the pad supports it). strength 0..1. */
+  rumble(strength, ms = 180) {
+    if (!this.usingGamepad || !navigator.getGamepads) return;
+    const pad = Array.from(navigator.getGamepads()).find((p) => p && p.connected);
+    pad?.vibrationActuator?.playEffect?.('dual-rumble', {
+      duration: ms, strongMagnitude: Math.min(1, strength), weakMagnitude: Math.min(1, strength * 0.6),
+    }).catch?.(() => {});
+  }
+
   poll() {
     let throttle = this.key('throttle');
     let brake = this.key('brake');

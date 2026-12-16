@@ -12,7 +12,10 @@
     "test:traffic": "node tests/traffic-test.mjs",
     "test:cars": "node tests/car-test.mjs",
     "bench:cars": "node tests/car-test.mjs --write",
-    "test:garage": "node tests/garage-smoke.mjs"
+    "test:garage": "node tests/garage-smoke.mjs",
+    "test:damage": "node tests/damage-test.mjs",
+    "test:damage-browser": "node tests/damage-smoke.mjs",
+    "shots:damage": "node tests/damage-closeup.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

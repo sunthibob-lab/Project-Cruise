@@ -45,6 +45,7 @@ function car(base, over) {
 // ---------------------------------------------------------------------------
 const STARTER = car(SPORT_COUPE, {
   id: 'starter',
+  toughness: 1,
   name: 'Starter Coupe',
   tagline: 'Balanced, forgiving front-drive coupe',
   mass: 1260,
@@ -80,6 +81,7 @@ const STARTER = car(SPORT_COUPE, {
 // ---------------------------------------------------------------------------
 const STREET = car(SPORT_COUPE, {
   id: 'street',
+  toughness: 0.9,
   name: 'Street Racer',
   tagline: 'Light, high-revving tuner with a sharp front end',
   mass: 1120,
@@ -128,6 +130,7 @@ const STREET = car(SPORT_COUPE, {
 // ---------------------------------------------------------------------------
 const MUSCLE = car(SPORT_COUPE, {
   id: 'muscle',
+  toughness: 1.15,
   name: 'Muscle Car',
   tagline: 'Huge V8 torque, heavy nose, loose rear',
   mass: 1680,
@@ -182,6 +185,8 @@ const MUSCLE = car(SPORT_COUPE, {
 // ---------------------------------------------------------------------------
 const SUPER = car(SPORT_COUPE, {
   id: 'super',
+  toughness: 0.85,
+  engineLayout: 'mid',
   name: 'Supercar',
   tagline: 'Mid-engine AWD missile with downforce and carbon brakes',
   mass: 1450,
@@ -233,6 +238,7 @@ const SUPER = car(SPORT_COUPE, {
 // ---------------------------------------------------------------------------
 const SUV = car(SPORT_COUPE, {
   id: 'suv',
+  toughness: 1.3,
   name: 'Off-Road SUV',
   tagline: 'Long-travel suspension and all-terrain grip',
   mass: 1980,

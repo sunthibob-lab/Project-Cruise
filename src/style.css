@@ -218,3 +218,64 @@ kbd {
   .g-arrow.left { left: 12px; }
   .g-hint { display: none; }
 }
+
+/* ---------- Vehicle condition ---------- */
+#condition {
+  --c: #3ddc84;
+  position: absolute; left: 18px; bottom: 44px; width: 214px; padding: 10px 14px 11px;
+  background: var(--panel); border: 1px solid rgba(255,255,255,0.1); border-radius: 14px; backdrop-filter: blur(6px);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+#condition .cond-top { display: flex; justify-content: space-between; align-items: baseline; }
+#condition .cond-label { font-weight: 900; letter-spacing: 3px; font-size: 13px; }
+#condition .cond-pct { font-weight: 800; font-size: 18px; font-variant-numeric: tabular-nums; color: var(--c); }
+#condition .cond-status { font-size: 11px; font-weight: 700; letter-spacing: 1.5px; color: var(--c); margin: 1px 0 7px; text-transform: uppercase; }
+.cond-rows { display: flex; flex-direction: column; gap: 4px; }
+.cond-row { --c: #3ddc84; display: grid; grid-template-columns: 78px 1fr 26px; align-items: center; gap: 8px; font-size: 10px; letter-spacing: 1px; color: rgba(255,255,255,0.7); }
+.cond-row b { text-align: right; font-variant-numeric: tabular-nums; color: var(--c); font-size: 11px; }
+.cond-bar { position: relative; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.1); overflow: hidden; display: block; }
+.cond-bar i { position: absolute; inset: 0; background: var(--c); transform-origin: left center; transition: transform 0.25s, background 0.25s; }
+#condition.good, .cond-row.good { --c: #3ddc84; }
+#condition.moderate, .cond-row.moderate { --c: #ffd23d; }
+#condition.severe, .cond-row.severe { --c: #ff8a3d; }
+#condition.critical, .cond-row.critical { --c: #ff4d4d; }
+#condition.critical { border-color: rgba(255, 77, 77, 0.6); }
+#condition.hit { animation: condHit 0.5s ease-out; }
+@keyframes condHit { 0% { box-shadow: 0 0 0 2px var(--c), 0 0 26px var(--c); transform: translateX(-3px); } 30% { transform: translateX(3px); } 100% { box-shadow: none; transform: none; } }
+#hint { bottom: 16px; }
+
+#failure {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -60%); display: none; pointer-events: auto;
+  text-align: center; padding: 22px 34px 18px; min-width: 330px; border-radius: 18px;
+  background: rgba(30, 8, 10, 0.88); border: 1px solid rgba(255, 77, 77, 0.55);
+  box-shadow: 0 0 40px rgba(255, 60, 60, 0.35), 0 20px 60px rgba(0,0,0,0.5); backdrop-filter: blur(6px);
+}
+#failure.show { display: block; animation: failIn 0.35s ease-out; }
+@keyframes failIn { from { opacity: 0; transform: translate(-50%, -50%) scale(0.92); } }
+.fail-icon {
+  width: 38px; height: 38px; margin: 0 auto 8px; border-radius: 50%; background: #ff4d4d; color: #1a0506;
+  font-weight: 900; font-size: 24px; line-height: 38px; animation: failPulse 1s infinite alternate;
+}
+@keyframes failPulse { to { box-shadow: 0 0 18px #ff4d4d; } }
+.fail-title { font-weight: 900; letter-spacing: 5px; font-size: 22px; color: #ff6b6b; }
+.fail-reason { font-weight: 700; font-size: 15px; margin-top: 4px; letter-spacing: 1px; }
+.fail-text { font-size: 13px; color: rgba(255,255,255,0.65); margin: 8px 0 14px; }
+#failure .btn.primary { background: #ff4d4d; color: #1a0506; padding: 12px 34px; font-weight: 800; letter-spacing: 2px; }
+#failure .btn.primary:hover { background: #ff7373; }
+.fail-hint { font-size: 11px; color: rgba(255,255,255,0.5); margin-top: 8px; }
+.btn-sub { font-size: 12px; font-weight: 600; opacity: 0.7; margin-left: 4px; }
+#btn-repair.damaged { border-color: rgba(255, 138, 61, 0.6); }
+
+/* Garage condition */
+.g-cond { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 9px 12px; border-radius: 10px; background: rgba(255,255,255,0.05); font-size: 12px; letter-spacing: 1px; }
+.g-cond .g-cond-text { flex: 1; }
+.g-cond b { font-variant-numeric: tabular-nums; }
+.g-cond.good b { color: #3ddc84; } .g-cond.moderate b { color: #ffd23d; } .g-cond.severe b { color: #ff8a3d; } .g-cond.critical b { color: #ff4d4d; }
+.g-cond .btn { padding: 6px 12px; font-size: 12px; }
+.g-cond.intact .btn { display: none; }
+
+@media (max-width: 700px) {
+  #condition { width: 170px; bottom: 40px; padding: 8px 10px; }
+  .cond-row { grid-template-columns: 62px 1fr 22px; font-size: 9px; }
+}
+#btn-repair:disabled { cursor: default; opacity: 0.45; }

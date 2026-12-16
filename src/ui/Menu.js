@@ -1,5 +1,13 @@
 /** Pause menu, settings panel and help overlay. */
 export class Menu {
+  /** Show the car's condition on the pause menu's repair button. */
+  updateRepair(overall) {
+    const pct = Math.round(overall * 100);
+    this.repairBtn.querySelector('.btn-sub').textContent = `· ${pct}%`;
+    this.repairBtn.classList.toggle('damaged', pct < 100);
+    this.repairBtn.disabled = pct >= 100;
+  }
+
   constructor(root, settings, handlers) {
     this.root = root;
     this.settings = settings;
@@ -16,6 +24,11 @@ export class Menu {
       this.close();
     };
     root.querySelector('#btn-help').onclick = () => this.toggleHelp(true);
+    this.repairBtn = root.querySelector('#btn-repair');
+    this.repairBtn.onclick = () => {
+      handlers.onRepair();
+      this.updateRepair(1);
+    };
     root.querySelector('#btn-garage').onclick = () => {
       // Stay paused; the garage takes over the screen.
       this.pauseEl.classList.remove('show');

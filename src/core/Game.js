@@ -14,6 +14,8 @@ import { Settings } from '../ui/Settings.js';
 import { EngineAudio } from '../audio/EngineAudio.js';
 import { Garage } from '../ui/Garage.js';
 import { ScreenFX } from '../fx/ScreenFX.js';
+import { Particles } from '../fx/Particles.js';
+import { Debris } from '../fx/Debris.js';
 
 const MAX_STEPS_PER_FRAME = 8;
 const TRAFFIC_DENSITY = { off: 0, light: 12, normal: 24, heavy: 40 };
@@ -50,6 +52,7 @@ export class Game {
     this.fps = 60;
     this.lastTime = performance.now();
     this.stuckTimer = 0;
+    this.damageStates = {}; // car id -> saved damage, so swapping cars keeps each car's damage
   }
 
   async init() {
@@ -82,6 +85,8 @@ export class Game {
     // ---- Physics + world ----
     this.physics = await PhysicsWorld.create();
     this.city = new City(this.scene, this.physics);
+    this.particles = new Particles(this.scene);
+    this.debris = new Debris(this.scene, this.physics);
     this.spawn = this.city.spawnPoint();
     const carId = CAR_BY_ID[this.settings.get('car')] ? this.settings.get('car') : DEFAULT_CAR;
     this.setPlayerCar(carId, this.carColor(carId));
@@ -101,13 +106,31 @@ export class Game {
     this.audio.setProfile(this.vehicle.cfg.sound);
     this.screenFX = new ScreenFX(document.getElementById('fx'), document.getElementById('boost-vignette'));
     this.menu = new Menu(this.ui, this.settings, {
-      onPause: (p) => this.setPaused(p),
+      onPause: (p) => {
+        this.setPaused(p);
+        if (p) this.menu.updateRepair(this.vehicle.damage.overall);
+      },
+      onRepair: () => this.repairVehicle(),
       onReset: () => this.resetToSpawn(),
       onGarage: () => this.garage.open('pause'),
     });
     this.garage = new Garage(this.ui, this.settings, {
       onDrive: (id, color, mode) => this.driveFromGarage(id, color, mode),
-      onBack: (mode) => { if (mode === 'pause') this.menu.reshow(); },
+      onBack: (mode) => {
+        if (mode === 'pause') {
+          this.menu.reshow();
+          this.menu.updateRepair(this.vehicle.damage.overall);
+        }
+      },
+      getDamage: (id) => (id === this.vehicle.cfg.id ? this.vehicle.damage.serialize() : this.damageStates[id]),
+      onRepair: (id) => this.repairVehicle(id),
+    });
+    this.ui.querySelector('#btn-repair-now').onclick = () => this.repairVehicle();
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Enter' && this.hud.failureShown && !this.paused && !this.garage.isOpen) {
+        e.preventDefault();
+        this.repairVehicle();
+      }
     });
     // On-screen BOOST button (hold).
     const boostBtn = this.ui.querySelector('#boost');
@@ -119,9 +142,6 @@ export class Game {
       this.applySettings(all);
     });
     this.traffic.onHorn = (dist) => this.audio.horn(dist);
-    this.physics.onContactForce((c1, c2, force) => {
-      if (c1 === this.vehicle.collider || c2 === this.vehicle.collider) this.audio.crash(force);
-    });
 
     window.addEventListener('resize', () => this.resize());
     this.resize();
@@ -188,11 +208,15 @@ export class Game {
       this.traffic?.clearArea(pose.position, 16);
     }
     if (old) {
+      this.damageStates[old.cfg.id] = old.damage.serialize();
       this.physics.removeBody(old.body);
       this.scene.remove(this.carVisual.group);
       this.carVisual.dispose();
     }
     const v = (this.vehicle = new Vehicle(this.physics, cfg, pose.position, pose.yaw));
+    if (this.damageStates[cfg.id]) v.damage.load(this.damageStates[cfg.id]);
+    v.damage.onImpact((ev) => this.onPlayerImpact(ev));
+    this.lastLevel = v.damage.level.key;
     this.carVisual = new CarVisual(v, color);
     this.scene.add(this.carVisual.group);
     this.traffic?.setPlayer(v);
@@ -203,6 +227,71 @@ export class Game {
     }
     if (this.cameraRig) this.cameraRig.initialized = false;
     this.accumulator = 0;
+    if (this.hud) {
+      if (v.damage.failed) this.hud.showFailure(v.damage.failReason);
+      else this.hud.hideFailure();
+    }
+  }
+
+  /** Repair the player's car (id omitted) or a stored car from the garage. */
+  repairVehicle(id = this.vehicle.cfg.id) {
+    if (id !== this.vehicle.cfg.id) {
+      delete this.damageStates[id];
+      return;
+    }
+    const d = this.vehicle.damage;
+    d.reset();
+    delete this.damageStates[id];
+    this.lastLevel = 'good';
+    this.hud.hideFailure();
+    this.hud.updateCondition(d);
+    this.menu.updateRepair(1);
+    this.hud.showToast('Vehicle repaired');
+    // A wreck may be on its side: put it back on its wheels where it is.
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.vehicle.quaternion);
+    if (up.y < 0.5) this.vehicle.recover();
+  }
+
+  /** A crash the player's car felt (from VehicleDamage, during the physics step). */
+  onPlayerImpact(ev) {
+    const v = this.vehicle;
+    const severity = Math.min(1, Math.max(0, (ev.dv - 1.6) / 16));
+    const lv = v.body.linvel();
+    const base = { x: lv.x, y: lv.y, z: lv.z };
+    const away = ev.worldNormal.clone().negate(); // from the obstacle back toward the car
+    const p = ev.worldPoint;
+    if (ev.first || ev.amount > 0.02) {
+      this.audio.impact(severity, ev.kind);
+      this.cameraRig.addShake(0.12 + severity * 0.9);
+      this.input.rumble(0.2 + severity * 0.8, 120 + severity * 300);
+    }
+    if (ev.kind !== 'ground' && ev.dv > 3.5) this.particles.sparks(p, away, base, severity);
+    if (ev.kind === 'wall' || ev.kind === 'ground' || ev.kind === 'pole') this.particles.dust(p, base, severity);
+    if (ev.amount > 0.03) this.particles.chunks(p, away, base, this.carVisual.paint.color, Math.round(4 + severity * 14));
+    const glass = ev.broken.filter((b) => /light|windshield|mirror/.test(b));
+    if (glass.length) {
+      this.particles.glass(p, away, base, 14 + glass.length * 8);
+      this.audio.glass(Math.min(1, 0.5 + glass.length * 0.25));
+    }
+    if (ev.amount > 0) this.hud.flashCondition();
+    // Parts that came off become real debris.
+    for (const name of ev.detached) {
+      const meshes = this.carVisual.damage.detachedMeshes(name);
+      const push = name.startsWith('mirror') ? new THREE.Vector3(name === 'mirrorL' ? -1 : 1, 0, 0).applyQuaternion(v.quaternion) : away;
+      this.debris.spawn(meshes, base, push, severity);
+    }
+    // Status changes
+    const d = v.damage;
+    const key = d.level.key;
+    const order = ['good', 'moderate', 'severe', 'critical'];
+    if (d.failed && !this.hud.failureShown) {
+      this.hud.showFailure(d.failReason);
+      this.audio.engineDie();
+    } else if (order.indexOf(key) > order.indexOf(this.lastLevel)) {
+      const msg = { moderate: 'Moderate damage — handling affected', severe: 'Severe damage — performance reduced', critical: 'Critical damage — car barely drivable' }[key];
+      if (msg) this.hud.showToast(msg);
+    }
+    this.lastLevel = key;
   }
 
   driveFromGarage(id, color, mode) {
@@ -249,6 +338,7 @@ export class Game {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.particles?.setPixelScale(h * this.renderer.getPixelRatio(), this.camera.fov);
   }
 
   resetToSpawn() {
@@ -331,6 +421,9 @@ export class Game {
       if (steps === MAX_STEPS_PER_FRAME) this.accumulator = 0; // drop time instead of spiraling
       this.city.update(frameDt);
       this.checkStuck(frameDt);
+      this.debris.update(frameDt);
+      this.updateDamageFX(frameDt);
+      this.particles.update(frameDt);
     }
     if (this.garage.isOpen) {
       this.screenFX.update(frameDt, 0, 0, false);
@@ -353,6 +446,18 @@ export class Game {
     this.screenFX.update(frameDt, this.vehicle.kmh, this.paused ? 0 : this.vehicle.nitro.level, this.started && !this.paused);
     if (!this.paused) this.audio.update(this.vehicle);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Continuous damage effects: engine smoke and bent-wheel judder. */
+  updateDamageFX(dt) {
+    const v = this.vehicle, d = v.damage;
+    if (d.engine < 0.45 || d.failed) {
+      const level = d.failed ? 1 : (0.45 - d.engine) / 0.45;
+      const p = this.carVisual.damage.engineAnchor.clone().applyQuaternion(v.quaternion).add(v.position);
+      const lv = v.body.linvel();
+      this.particles.smoke(p, lv, level, dt);
+    }
+    this.cameraRig.vibration = Math.max(...d.bend) + (1 - Math.min(...d.tires)) * 0.3;
   }
 
   checkStuck(dt) {

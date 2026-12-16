@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { TireModel } from './TireModel.js';
 import { Drivetrain } from './Drivetrain.js';
 import { Nitro } from './Nitro.js';
+import { VehicleDamage } from './Damage.js';
 import { GROUP, groups } from '../physics/PhysicsWorld.js';
 
 const _v = new THREE.Vector3();
@@ -10,6 +11,8 @@ const _q = new THREE.Quaternion();
 const _qSteer = new THREE.Quaternion();
 const AXIS_Y = new THREE.Vector3(0, 1, 0);
 const DEFAULT_RAY_OFFSETS = [0, 0.6, -0.6];
+// Suspension rays see the ground and other cars, never loose debris.
+const RAY_GROUPS = groups(GROUP.VEHICLE, GROUP.STATIC | GROUP.VEHICLE);
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 const moveToward = (x, target, maxDelta) =>
@@ -28,7 +31,7 @@ const moveToward = (x, target, maxDelta) =>
  * drifting all emerge from this; nothing is animated or faked.
  */
 export class Vehicle {
-  constructor(physics, cfg, position = new THREE.Vector3(), yaw = 0) {
+  constructor(physics, cfg, position = new THREE.Vector3(), yaw = 0, { liteDamage = false } = {}) {
     this.physics = physics;
     this.cfg = cfg;
     const R = physics.RAPIER;
@@ -82,6 +85,13 @@ export class Vehicle {
       damperBump: cfg.damperBump[i],
       damperRebound: cfg.damperRebound[i],
       gripScale: i < 2 ? cfg.frontGripScale : cfg.rearGripScale,
+      baseGripScale: i < 2 ? cfg.frontGripScale : cfg.rearGripScale,
+      // Damage-adjusted per-wheel values (see Damage.applyToVehicle).
+      radius: cfg.wheelRadius,
+      restLength: cfg.suspensionRestLength,
+      rollMult: 1,
+      toe: 0,
+      wobble: 0,
       steer: 0,
       omega: 0,
       spin: 0, // visual rotation angle
@@ -147,6 +157,13 @@ export class Vehicle {
     this._wheelRight = new THREE.Vector3();
     this._force = new THREE.Vector3();
     this.rearSlipAngle = 0;
+
+    // ---- Damage ----
+    this.steerFactor = 1;
+    this.dragFactor = 1;
+    this.engineFactor = 1;
+    this.topSpeedFactor = 1;
+    this.damage = new VehicleDamage(this, { lite: liteDamage });
   }
 
   /** Teleport and zero all motion. */
@@ -166,6 +183,12 @@ export class Vehicle {
     this.nitro.level = 0;
     this.nitro.active = false;
     this.throttle = this.brake = 0;
+    if (this.damage) {
+      this.damage.episode = null;
+      this.damage.hasPrediction = false;
+      this.damage.ring.fill(0);
+      this.damage.sum.set(0, 0, 0);
+    }
     this.prevPosition.copy(position);
     this.position.copy(position);
     this.prevQuaternion.copy(q);
@@ -222,13 +245,13 @@ export class Vehicle {
     const rate = returning
       ? c.steerReturnSpeed
       : THREE.MathUtils.lerp(c.steerSpeed, c.steerSpeedHighSpeed, speedT) / c.maxSteerAngle;
-    this.steerInput = moveToward(this.steerInput, target, rate * dt);
+    this.steerInput = moveToward(this.steerInput, target, rate * dt * this.steerFactor); // bent steering = slower response
 
     // Speed-sensitive lock: the angle that produces roughly the lateral
     // acceleration the tires can deliver, plus room for peak slip angle.
     const v2 = Math.max(speed * speed, 1e-3);
     const gripLimited = Math.atan((c.wheelBase * c.steerLatAccelTarget) / v2) + c.tire.peakSlipAngle * 0.55;
-    const maxSteer = Math.min(c.maxSteerAngle, gripLimited);
+    const maxSteer = Math.min(c.maxSteerAngle, gripLimited) * (0.75 + 0.25 * this.steerFactor);
     let angle = -this.steerInput * maxSteer; // +input = right = negative yaw
     // Direct steering-angle command (AI drivers): goes through the same rack-speed
     // limit and Ackermann geometry, just bypasses the keyboard smoothing.
@@ -246,7 +269,7 @@ export class Vehicle {
     }
     angle = clamp(angle, -c.maxSteerAngle, c.maxSteerAngle);
     // Steering rack speed limit.
-    this.steerAngle = moveToward(this.steerAngle, angle, dt * 7);
+    this.steerAngle = moveToward(this.steerAngle, angle, dt * 7 * this.steerFactor);
 
     // Ackermann: inner wheel turns more.
     const a = this.steerAngle;
@@ -263,6 +286,9 @@ export class Vehicle {
     } else {
       this.wheels[0].steer = this.wheels[1].steer = 0;
     }
+    this.wheels[2].steer = this.wheels[3].steer = 0;
+    // Bent suspension/steering geometry: each wheel points slightly off.
+    for (const w of this.wheels) w.steer += w.toe;
   }
 
   // ------------------------------------------------------------------
@@ -315,12 +341,13 @@ export class Vehicle {
     // the wheel rolls up curbs and steps smoothly instead of snapping.
     let groundedCount = 0;
     const R = this.R;
-    const rad = c.wheelRadius;
-    const minLen = c.suspensionRestLength - c.suspensionMaxCompression;
     const ray = this._ray || (this._ray = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 }));
     ray.dir = { x: -up.x, y: -up.y, z: -up.z };
-    const maxDist = c.suspensionRestLength + rad;
     for (const w of this.wheels) {
+      const rad = w.radius;
+      const rest = w.restLength;
+      const minLen = rest - c.suspensionMaxCompression;
+      const maxDist = rest + rad;
       const mountW = _v.copy(w.mount).applyQuaternion(q).add(_v2.set(t.x, t.y, t.z));
       _qSteer.setFromAxisAngle(AXIS_Y, w.steer);
       const wf = this._wf || (this._wf = new THREE.Vector3());
@@ -329,7 +356,7 @@ export class Vehicle {
       for (const k of this.rayOffsets) {
         const dx = k * rad;
         ray.origin = { x: mountW.x + wf.x * dx, y: mountW.y + wf.y * dx, z: mountW.z + wf.z * dx };
-        const hit = world.castRayAndGetNormal(ray, maxDist, true, R.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, body);
+        const hit = world.castRayAndGetNormal(ray, maxDist, true, R.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, undefined, body);
         if (!hit) continue;
         if (hit.normal.x * up.x + hit.normal.y * up.y + hit.normal.z * up.z < 0.3) continue;
         const len = hit.timeOfImpact - Math.sqrt(rad * rad - dx * dx);
@@ -340,10 +367,10 @@ export class Vehicle {
         }
       }
       w.prevCompression = w.compression;
-      if (bestHit && bestLen < c.suspensionRestLength) {
+      if (bestHit && bestLen < rest) {
         w.contact = true;
         w.length = Math.max(minLen, bestLen);
-        w.compression = c.suspensionRestLength - w.length;
+        w.compression = rest - w.length;
         w.overCompression = Math.max(0, minLen - bestLen);
         const o = ray.origin;
         const toi = bestHit.timeOfImpact;
@@ -356,7 +383,7 @@ export class Vehicle {
       } else {
         w.contact = false;
         // Droop the wheel smoothly to full extension.
-        w.length = moveToward(w.length, c.suspensionRestLength, dt * 3);
+        w.length = moveToward(w.length, rest, dt * 3);
         w.compression = 0;
         w.overCompression = 0;
         w.groundCollider = null;
@@ -378,7 +405,8 @@ export class Vehicle {
       const ar = (w.isFront ? arF : arR) * (w.isLeft ? 1 : -1);
       let bump = 0;
       if (w.overCompression > 0) bump = w.overCompression * c.bumpStopRate + Math.max(0, compVel) * 3000;
-      w.load = Math.max(0, spring + damper + ar + bump);
+      const wobble = w.wobble > 0 ? w.wobble * w.nominalLoad * 0.35 * Math.sin(w.spin) * Math.min(1, Math.abs(w.omega) / 8) : 0;
+      w.load = Math.max(0, spring + damper + ar + bump + wobble);
       // Suspension force pushes along the contact normal at the contact patch.
       this.applyImpulse(_v2.copy(w.normal).multiplyScalar(w.load * dt), w.contactPoint);
     }
@@ -410,10 +438,11 @@ export class Vehicle {
     const wantBoost = !!this.input.boost && this.throttle > 0.3 && dtr.gear > 0 && this.handbrake < 0.3;
     const boostLevel = this.nitro.update(dt, wantBoost);
     dtr.boost = boostLevel * (this.nitro.cfg.torque - 1);
+    dtr.torqueScale = this.damage.engineTorqueScale(dt);
 
     // Electronic speed limiter (each car's top speed). Nitro lifts it a little.
     if (c.topSpeedKmh) {
-      const limit = (c.topSpeedKmh * (1 + boostLevel * this.nitro.cfg.topSpeedBonus)) / 3.6;
+      const limit = (c.topSpeedKmh * this.topSpeedFactor * (1 + boostLevel * this.nitro.cfg.topSpeedBonus)) / 3.6;
       thr *= clamp((limit + 0.3 - this.forwardSpeed) / 1.0, 0, 1);
     }
 
@@ -436,6 +465,7 @@ export class Vehicle {
     const SUB = 3;
     const h = dt / SUB;
     for (const w of this.wheels) {
+      const rad = w.radius;
       const inertia = c.wheelInertia + (w.driven ? coupledInertia : 0);
       // Brake torque
       let brakeT = this.brake * (w.isFront ? c.brakeTorqueFront : c.brakeTorqueRear);
@@ -521,7 +551,7 @@ export class Vehicle {
       let fy = fySum / SUB;
 
       // Rolling resistance.
-      fx -= cfgT.rollingResistance * surf.rolling * (cfgT.surfaceRolling?.[surf.name] ?? 1) * w.load * clamp(vLong / 0.2, -1, 1);
+      fx -= cfgT.rollingResistance * surf.rolling * (cfgT.surfaceRolling?.[surf.name] ?? 1) * w.rollMult * w.load * clamp(vLong / 0.2, -1, 1);
 
       w.fx = fx;
       w.fy = fy;
@@ -546,11 +576,13 @@ export class Vehicle {
     // ---- 5. Aerodynamics ----
     const v2 = this.speed * this.speed;
     if (this.speed > 0.1) {
-      const drag = _v.copy(linvel).multiplyScalar(-c.dragCoefficient * this.speed * dt);
+      const drag = _v.copy(linvel).multiplyScalar(-c.dragCoefficient * this.dragFactor * this.speed * dt);
       body.applyImpulse(drag, true);
       const down = _v.copy(up).multiplyScalar(-c.downforceCoefficient * v2 * dt);
       body.applyImpulse(down, true);
     }
+    // Velocity the body would have after the step if nothing else touched it.
+    this.damage.predict(dt);
   }
 
   /** Called after world.step() to capture the new transform. */
@@ -559,6 +591,7 @@ export class Vehicle {
     const r = this.body.rotation();
     this.position.set(t.x, t.y, t.z);
     this.quaternion.set(r.x, r.y, r.z, r.w);
+    this.damage.detect(this.physics.dt);
   }
 
   pointVelocity(p, com, linvel, angvel, out) {

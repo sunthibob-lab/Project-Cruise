@@ -18,6 +18,8 @@ export class Drivetrain {
     this.throttleOut = 0;
     this.torqueOut = 0;
     this.boost = 0; // extra engine torque fraction from nitrous (0 = none)
+    this.torqueScale = 1; // engine damage (misfires, lost power)
+    this.engineOn = true; // false = stalled / destroyed
   }
 
   get gearCount() {
@@ -127,6 +129,15 @@ export class Drivetrain {
     // Wheels turning against the selected gear direction: the clutch must slip.
     const against = ratio !== 0 && wheelOmega * Math.sign(ratio) < -0.5;
 
+    if (!this.engineOn) {
+      // Dead engine: no drive, the crank winds down, the car just rolls.
+      this.rpm = Math.max(0, this.rpm - 2500 * dt);
+      this.throttleOut = 0;
+      this.torqueOut = 0;
+      this.coupledInertia = 0;
+      this.clutch = 0;
+      return 0;
+    }
     let clutch = 1;
     if (ratio === 0 || this.isShifting) clutch = 0;
     clutch *= clutchOverride;
@@ -151,7 +162,7 @@ export class Drivetrain {
       const launchRpm = c.idleRpm + thr * (4200 - c.idleRpm);
       const target = Math.max(launchRpm, wheelSideRpm);
       this.rpm += (target - this.rpm) * Math.min(1, dt * 8);
-      const engTorque = this.engineTorqueAt(this.rpm) * (1 + this.boost) * thr;
+      const engTorque = this.engineTorqueAt(this.rpm) * (1 + this.boost) * this.torqueScale * thr;
       torque = engTorque * ratio * c.drivetrainEfficiency * clutch;
       // Partially engaged clutch still drags a bit of engine inertia.
       const engagement = against ? 0.2 : wheelSideRpm / c.clutchEngageRpm;
@@ -160,7 +171,7 @@ export class Drivetrain {
     } else {
       // Locked clutch: engine speed is dictated by the wheels.
       this.rpm = wheelSideRpm;
-      const full = this.engineTorqueAt(this.rpm) * (1 + this.boost);
+      const full = this.engineTorqueAt(this.rpm) * (1 + this.boost) * this.torqueScale;
       const brake = (c.engineBrakeTorque * this.rpm) / c.redlineRpm + c.engineFriction;
       const engTorque = full * thr - brake * (1 - thr);
       torque = engTorque * ratio * (engTorque > 0 ? c.drivetrainEfficiency : 1) * clutch;
@@ -169,6 +180,7 @@ export class Drivetrain {
     }
 
     this.rpm = Math.max(c.idleRpm * 0.95, Math.min(this.rpm, c.limiterRpm + 150));
+    if (this.torqueScale < 0.5 && thr > 0.1) this.rpm += (Math.random() - 0.5) * 300; // stumbling engine
     this.torqueOut = torque;
     return torque;
   }

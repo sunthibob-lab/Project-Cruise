@@ -122,7 +122,7 @@ export class TrafficSystem {
 
   /** Spawn on an explicit lane position: { start: { axis, r, dir, lane, pos }, x, z, yaw }. */
   spawnAt(spawn, style = STYLES[0]) {
-    const vehicle = new Vehicle(this.physics, style.cfg, new THREE.Vector3(spawn.x, 0.7, spawn.z), spawn.yaw);
+    const vehicle = new Vehicle(this.physics, style.cfg, new THREE.Vector3(spawn.x, 0.7, spawn.z), spawn.yaw, { liteDamage: true });
     vehicle.assists.autoReverse = false;
     vehicle.assists.steering = false;
     const car = {
@@ -145,6 +145,7 @@ export class TrafficSystem {
     const spawn = this.findSpawn(90, 220);
     if (!spawn) return;
     this.stats.recycled[reason] = (this.stats.recycled[reason] || 0) + 1;
+    car.vehicle.damage.reset();
     car.vehicle.reset(new THREE.Vector3(spawn.x, 0.7, spawn.z), spawn.yaw);
     car.driver = this.makeDriver(car.vehicle, spawn);
   }
@@ -192,6 +193,7 @@ export class TrafficSystem {
       if (d.flippedTime > 4 && far) this.respawn(car, 'flipped');
       else if (d.offRouteTime > 3 && far) this.respawn(car, 'offRoute');
       else if (d.stuckTime > 40 && far) this.respawn(car, 'stuck');
+      else if (d.vehicle.damage.failed && d.stuckTime > 15 && far) this.respawn(car, 'wrecked');
 
       // Honk at a player who blocks the road for a while.
       car.hornCooldown -= dt;
