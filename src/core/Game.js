@@ -6,6 +6,7 @@ import { CAR_BY_ID, DEFAULT_CAR, restHeight } from '../vehicle/Cars.js';
 import { City, GRID } from '../world/City.js';
 import { TrafficSystem } from '../traffic/TrafficSystem.js';
 import { TrafficRenderer } from '../traffic/TrafficRenderer.js';
+import { Pedestrians } from '../traffic/Pedestrians.js';
 import { CameraRig } from '../camera/CameraRig.js';
 import { Input } from './Input.js';
 import { HUD } from '../ui/HUD.js';
@@ -96,6 +97,8 @@ export class Game {
     this.trafficRenderer = new TrafficRenderer(this.scene);
     this.traffic.setDensity(TRAFFIC_DENSITY[this.settings.get('traffic')] ?? 24);
     this.traffic.fill();
+    this.peds = new Pedestrians(this.scene, { roadLines: this.city.roadLines, grid: GRID }, this.city.trafficLights, this.traffic, 70);
+    for (const p of this.peds.peds) this.traffic.agents.push(p.agent);
 
     // ---- Systems ----
     this.cameraRig = new CameraRig(this.camera, this.physics);
@@ -142,6 +145,10 @@ export class Game {
       this.applySettings(all);
     });
     this.traffic.onHorn = (dist) => this.audio.horn(dist);
+    this.traffic.onPolice = (reason, dist) => {
+      this.hud.showToast(reason === 'speeding' ? 'POLICE: speeding spotted' : 'POLICE: red light violation');
+      this.audio.siren?.(dist);
+    };
 
     window.addEventListener('resize', () => this.resize());
     this.resize();
@@ -410,6 +417,7 @@ export class Game {
       vi.boost = axes.boost;
 
       this.traffic.update(frameDt);
+      this.peds.update(frameDt);
       const dt = this.physics.dt;
       this.accumulator += frameDt;
       let steps = 0;
@@ -433,7 +441,8 @@ export class Game {
     const alpha = this.paused ? 1 : this.accumulator / this.physics.dt;
 
     this.carVisual.update(alpha);
-    this.trafficRenderer.update(this.traffic.cars, alpha);
+    this.trafficRenderer.update(this.traffic.cars, alpha, frameDt);
+    this.peds.render(this.vehicle.position);
     this.carVisual.setCockpitMode(this.cameraRig.mode === 'cockpit');
     this.cameraRig.update(frameDt, this.vehicle, this.carVisual);
 

@@ -6,7 +6,9 @@ const _q = new THREE.Quaternion();
 const _fwd = new THREE.Vector3();
 const _right = new THREE.Vector3();
 
-// Intelligent Driver Model parameters
+import { PERSONALITIES } from './TrafficTypes.js';
+
+// Intelligent Driver Model base parameters (scaled per vehicle type and driver personality).
 const IDM_A = 2.0; // max acceleration m/s^2
 const IDM_B = 2.6; // comfortable braking m/s^2
 const IDM_T = 1.3; // time headway s
@@ -29,7 +31,28 @@ export class TrafficDriver {
     this.rearAxleZ = vehicle.cfg.wheelMounts[2][2];
     this.wheelBase = vehicle.cfg.wheelBase;
     this.cruise = route.cruise;
-    this.patience = opts.patience ?? 1;
+    // Personality and vehicle type decide how this driver follows, accelerates and brakes.
+    this.persona = PERSONALITIES[opts.persona || 'normal'];
+    const P = this.persona;
+    this.A = IDM_A * (opts.accel ?? 1) * P.accel;
+    this.B = IDM_B * (opts.brake ?? 1) * P.brake;
+    this.T = IDM_T * P.headway / 1.3;
+    this.S0 = P.gap;
+    this.fullAccel = opts.fullAccel ?? 3.3; // measured full-throttle acceleration of the vehicle
+    this.maxSteer = Math.min(0.78, vehicle.cfg.maxSteerAngle * 0.97);
+    this.patience = (opts.patience ?? 1) * P.patience;
+    this.signal = null; // 'left' | 'right' | null (turn signal)
+    this.hazard = false;
+    this.shock = 0; // seconds of shaken braking after being hit
+    this.hardBrake = 0; // set when the car brakes hard for the player (consumed for honking)
+    this.threat = null;
+    this.lite = false;
+    this.liteSpeed = 0;
+    this.liteBrake = false;
+    this.leftWait = 0;
+    this.leftYieldNow = false;
+    this.litePos = new THREE.Vector3();
+    this.liteFwd = new THREE.Vector3(0, 0, -1);
     this.clearedStops = new Set();
     this.yellowDecision = new Map();
     this.stuckTime = 0;
@@ -85,40 +108,60 @@ export class TrafficDriver {
    */
   update(dt, ctx) {
     const v = this.vehicle;
-    const pos = v.position;
-    _q.copy(v.quaternion);
-    const fwd = _fwd.set(0, 0, -1).applyQuaternion(_q);
-    const right = _right.set(1, 0, 0).applyQuaternion(_q);
-    const speed = Math.max(0, v.forwardSpeed);
+    const lite = this.lite;
+    const pos = lite ? this.litePos : v.position;
+    if (lite) {
+      // Simplified mode (far from the player): no physics body, the car just follows its route.
+      _fwd.set(this.liteFwd.x, 0, this.liteFwd.z);
+      _right.set(-this.liteFwd.z, 0, this.liteFwd.x);
+    } else {
+      _q.copy(v.quaternion);
+      _fwd.set(0, 0, -1).applyQuaternion(_q);
+      _right.set(1, 0, 0).applyQuaternion(_q);
+    }
+    const fwd = _fwd, right = _right;
+    const speed = lite ? this.liteSpeed : Math.max(0, v.forwardSpeed);
 
     // ---- Where are we on the route? ----
-    const proj = this.project(pos.x, pos.z);
-    this.idx = proj.i;
-    this.s = proj.s;
-    this.lateralError = proj.dist;
+    if (lite) {
+      const pts = this.route.pts;
+      while (this.idx < pts.length - 2 && pts[this.idx + 1].s <= this.s) this.idx++;
+      this.lateralError = 0;
+    } else {
+      const proj = this.project(pos.x, pos.z);
+      this.idx = proj.i;
+      this.s = proj.s;
+      this.lateralError = proj.dist;
+    }
     const removed = this.route.trim(this.s, this.idx);
     this.idx -= removed;
     this.route.ensure(this.s + 120);
     const laneChangeWait = this.checkLaneChanges(ctx);
 
     // ---- Steering: pure pursuit from the rear axle ----
-    const rx = pos.x + fwd.x * -this.rearAxleZ, rz = pos.z + fwd.z * -this.rearAxleZ;
-    const ld = clamp(4 + speed * 0.55, 5, 16);
-    const tgt = this.pointAt(this.s + ld - this.rearAxleZ * 0.5);
-    const dx = tgt.x - rx, dz = tgt.z - rz;
-    const fwdComp = dx * fwd.x + dz * fwd.z;
-    const leftComp = -(dx * right.x + dz * right.z);
-    const alpha = Math.atan2(leftComp, fwdComp);
-    const dist = Math.hypot(dx, dz) || 1;
-    v.input.steerAngle = clamp(Math.atan((2 * this.wheelBase * Math.sin(alpha)) / dist), -0.6, 0.6);
+    if (!lite) {
+      const rx = pos.x + fwd.x * -this.rearAxleZ, rz = pos.z + fwd.z * -this.rearAxleZ;
+      const ld = clamp(4 + speed * 0.55, 5, 16);
+      const tgt = this.pointAt(this.s + ld - this.rearAxleZ * 0.5);
+      const dx = tgt.x - rx, dz = tgt.z - rz;
+      const fwdComp = dx * fwd.x + dz * fwd.z;
+      const leftComp = -(dx * right.x + dz * right.z);
+      const alpha = Math.atan2(leftComp, fwdComp);
+      const dist = Math.hypot(dx, dz) || 1;
+      v.input.steerAngle = clamp(Math.atan((2 * this.wheelBase * Math.sin(alpha)) / dist), -this.maxSteer, this.maxSteer);
+    }
 
     // ---- Speed planning: curvature / per-point speed limits ----
     const pts = this.route.pts;
-    let vDesired = this.cruise;
+    // A damaged car limps along; the worse the damage, the slower.
+    const dmg = v.damage;
+    const hurt = dmg ? Math.max(0, 1 - dmg.overall * 1.15) : 0;
+    let vDesired = this.cruise * (1 - hurt * 0.7);
+    const B = this.B;
     for (let j = this.idx + 1; j < pts.length; j++) {
       const d = pts[j].s - this.s;
       if (d > 70) break;
-      const vj = Math.sqrt(pts[j].v * pts[j].v + 2 * IDM_B * Math.max(0, d - 3));
+      const vj = Math.sqrt(pts[j].v * pts[j].v + 2 * B * Math.max(0, d - 3));
       if (vj < vDesired) vDesired = vj;
     }
 
@@ -149,13 +192,14 @@ export class TrafficDriver {
       if (hit.s - this.s < 1.0) continue;
       if (g < gap) {
         gap = g;
-        const ov = ag.vehicle.body.linvel();
+        const ov = ag.vel || ag.vehicle.body.linvel();
         vLead = Math.max(0, ov.x * hit.tx + ov.z * hit.tz);
-        this.waitingFor = ag.isPlayer ? 'player' : 'car';
+        this.waitingFor = ag.isPlayer ? 'player' : ag.isPed ? 'ped' : 'car';
         this.leader = ag;
       }
     }
     this.leaderGap = gap;
+    this.leftYieldNow = false;
 
     // ---- Stop lines (signals, yields, don't block the box) ----
     const front = this.s + this.halfLength;
@@ -181,6 +225,7 @@ export class TrafficDriver {
       break; // only the next stop line matters
     }
 
+    this.leftWait = this.leftYieldNow ? this.leftWait + dt : 0;
     if (laneChangeWait !== null) {
       const g = Math.max(0.05, laneChangeWait - this.s - this.halfLength + 2);
       if (g < gap) {
@@ -192,15 +237,20 @@ export class TrafficDriver {
 
     // ---- IDM longitudinal control ----
     const v0 = Math.max(0.5, vDesired);
-    let acc = IDM_A * (1 - Math.pow(speed / v0, 4));
+    const A = this.A;
+    let acc = A * (1 - Math.pow(speed / v0, 4));
     if (gap < Infinity) {
       const dv = speed - vLead;
       // Keep extra room behind the player (unpredictable, and leaves space to pull around them).
-      const s0 = this.waitingFor === 'player' ? 5 : IDM_S0;
-      const sStar = s0 + Math.max(0, speed * IDM_T + (speed * dv) / (2 * Math.sqrt(IDM_A * IDM_B)));
-      acc -= IDM_A * Math.pow(sStar / Math.max(gap, 0.1), 2);
+      const s0 = this.waitingFor === 'player' ? 5 : this.waitingFor === 'ped' ? 3 : this.S0;
+      const sStar = s0 + Math.max(0, speed * this.T + (speed * dv) / (2 * Math.sqrt(A * B)));
+      acc -= A * Math.pow(sStar / Math.max(gap, 0.1), 2);
     }
-    acc = clamp(acc, -9, IDM_A);
+    // Collision course with the player (cut-in, wrong lane, running a light): brake hard.
+    this.threat = this.playerThreat(ctx, speed);
+    if (this.threat) acc = Math.min(acc, -this.threat.decel);
+    acc = clamp(acc, -9, A);
+    if (acc < -4.5 && (this.waitingFor === 'player' || this.threat)) this.hardBrake = 1;
 
     const holding = speed < 0.4 && acc < 0.6;
 
@@ -221,7 +271,7 @@ export class TrafficDriver {
       v.input.throttle = 0;
       v.input.brake = 0.35;
     } else if (acc >= -0.25) {
-      v.input.throttle = clamp(acc / 2.4 + 0.12, 0, 1);
+      v.input.throttle = clamp(acc / (this.fullAccel * 0.73) + 0.12, 0, 1);
       v.input.brake = 0;
     } else {
       v.input.throttle = 0;
@@ -229,13 +279,101 @@ export class TrafficDriver {
     }
     v.input.handbrake = 0;
 
+    // Just hit something: stop and look around before driving on.
+    if (this.shock > 0) {
+      this.shock -= dt;
+      v.input.throttle = 0;
+      v.input.brake = Math.max(v.input.brake, 0.7);
+    }
+    // Wrecked: no drive, hazards on.
+    const disabled = !!dmg?.failed;
+    if (disabled) {
+      v.input.throttle = 0;
+      v.input.brake = 0;
+    }
+    this.hazard = disabled || (this.shock > 0 && speed < 2) || (hurt > 0.45 && speed < 3);
+    this.signal = this.currentSignal();
+
     // ---- Health checks used by the traffic manager to recycle cars ----
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(_q);
     this.flippedTime = up.y < 0.5 ? this.flippedTime + dt : 0;
     this.offRouteTime = this.lateralError > 5 ? this.offRouteTime + dt : 0;
-    const waitingLegit = this.waitingFor === 'signal' || this.waitingFor === 'yield' || this.waitingFor === 'car';
+    const waitingLegit = this.waitingFor === 'signal' || this.waitingFor === 'yield' || this.waitingFor === 'car' || this.waitingFor === 'ped';
     this.stuckTime = speed < 0.3 && !(waitingLegit && this.waitingFor !== 'car') ? this.stuckTime + dt : 0;
     if (speed >= 0.3) this.stuckTime = 0;
+
+    if (lite) this.advanceLite(dt, acc, holding);
+  }
+
+  /** Integrate the simplified motion of a far-away car along its route. */
+  advanceLite(dt, acc, holding) {
+    const v = this.vehicle;
+    let sp = this.liteSpeed;
+    sp = holding ? 0 : Math.max(0, sp + clamp(acc, -9, this.A) * dt);
+    this.liteSpeed = sp;
+    this.liteBrake = holding || acc < -0.25;
+    this.s += sp * dt;
+    const p = this.pointAt(this.s), q = this.pointAt(this.s + 1.5);
+    const dx = q.x - p.x, dz = q.z - p.z, len = Math.hypot(dx, dz);
+    if (len > 1e-4) this.liteFwd.set(dx / len, 0, dz / len);
+    this.litePos.set(p.x, v.position.y, p.z);
+    // Wheels keep turning so the car doesn't look frozen if it is seen from afar.
+    for (const w of v.wheels) w.spin += (sp / v.cfg.wheelRadius) * dt;
+  }
+
+  /** Turn signal for the current route position (from planned turns and lane changes). */
+  currentSignal() {
+    const zones = this.route.signalZones;
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
+      if (this.s >= z.from && this.s <= z.to) return z.side;
+    }
+    return null;
+  }
+
+  /**
+   * Is the player on a collision course with us within the next ~2.5 s? Returns the
+   * deceleration needed, or null. Cars brake for cut-ins and red-light runners.
+   */
+  playerThreat(ctx, speed) {
+    const pa = ctx.player;
+    if (!pa || speed < 1.5 || this.lite) return null;
+    const v = this.vehicle, pos = v.position, pp = pa.vehicle.position;
+    const dx = pp.x - pos.x, dz = pp.z - pos.z;
+    if (dx * dx + dz * dz > 38 * 38) return null;
+    const pv = pa.vehicle.body.linvel(), cv = v.body.linvel();
+    const rvx = pv.x - cv.x, rvz = pv.z - cv.z;
+    const rs2 = rvx * rvx + rvz * rvz;
+    if (rs2 < 6) return null;
+    const t = -(dx * rvx + dz * rvz) / rs2; // time of closest approach
+    if (t < 0.15 || t > 2.6) return null;
+    const miss = Math.hypot(dx + rvx * t, dz + rvz * t);
+    if (miss > 3.0) return null;
+    _q.copy(v.quaternion);
+    const f = _fwd.set(0, 0, -1).applyQuaternion(_q);
+    if (dx * f.x + dz * f.z < -2.5) return null; // it is behind us
+    return { t, decel: clamp((speed / Math.max(t, 0.45)) * 0.75, 3.5, 8.5) };
+  }
+
+  /** Is oncoming traffic too close for us to turn left across it? */
+  leftConflict(stop, ctx) {
+    const { axis, cr, dir, ck } = stop.left;
+    const mid = (laneCoord(axis, cr, -dir, 0) + laneCoord(axis, cr, -dir, 1)) / 2;
+    const window = this.leftWait > 10 ? 3.0 : 5.0 * (this.persona === PERSONALITIES.aggressive ? 0.7 : 1);
+    for (const ag of ctx.agents) {
+      if (ag.vehicle === this.vehicle || ag.isPed) continue;
+      const p = ag.vehicle.position;
+      const cross = axis === 'z' ? p.x : p.z;
+      if (Math.abs(cross - mid) > 5.2) continue;
+      const along = axis === 'z' ? p.z : p.x;
+      const dist = (ck - along) * -dir; // distance an oncoming car still has to the centre
+      if (dist < -7 || dist > 50) continue;
+      const ov = ag.vel || ag.vehicle.body.linvel();
+      const sp = Math.hypot(ov.x, ov.z);
+      if (sp < 0.8) continue; // waiting at its own stop line
+      if (dist < 12 || dist / sp < window) return true;
+    }
+    return false;
   }
 
   /**
@@ -316,11 +454,16 @@ export class TrafficDriver {
       if (sig === 'yellow') {
         if (!this.yellowDecision.has(stop.id)) {
           // Stop if we can do it comfortably, otherwise carry on through.
-          this.yellowDecision.set(stop.id, dStop > (speed * speed) / (2 * 3.5) + 1);
+          this.yellowDecision.set(stop.id, dStop > (speed * speed) / (2 * (3.5 / this.persona.yellow)) + 1);
         }
         return this.yellowDecision.get(stop.id);
       }
       this.yellowDecision.delete(stop.id);
+      // Left turn on green: give way to oncoming traffic.
+      if (stop.left && this.leftConflict(stop, ctx)) {
+        this.leftYieldNow = true;
+        return true;
+      }
       // Green: don't enter the intersection if there's no room on the far side.
       return leaderGap - dStop < 24 + 2;
     }

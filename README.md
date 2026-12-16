@@ -151,3 +151,16 @@ Condition levels: Good ≥ 75%, Moderate ≥ 50%, Severe ≥ 25%, Critical below
 Impacts give sparks, dust, glass and paint chunks, a crunch and metal-ring sound scaled to severity, glass tinkle, camera shake in every view, and gamepad rumble. A damaged engine smokes: white steam first, then black. Traffic cars take damage the same way, without the contact query. Wrecked ones are recycled out of sight.
 
 **Repairs** are in three places: the failure banner (or Enter), the pause menu (Repair vehicle, which shows the current %), and the garage (each car's condition and a Repair button). Damage is kept per car for the session. Swap cars and come back, and the dents are still there.
+
+## Traffic AI
+
+- **Seven vehicle types** (sedan, SUV, pickup, sports car, delivery van, bus, police) with their own mass, size, acceleration, braking and top speed; real physics bodies, instanced low-poly models, brake lights, turn signals, hazards and police light bars.
+- **Driver personalities** (cautious / normal / aggressive) scale following distance, speed, braking, lane-change and yellow-light behaviour.
+- **Intersections**: signals with red / yellow / green, stop lines, right turns, left turns that yield to oncoming traffic, yield signs on the outer ring. Cars stop at red, clear the junction and never block it.
+- **Reactions**: IDM car-following, collision-course braking against the player, honking when blocked, overtaking parked players and wrecks, shock braking after a crash, damaged cars slow down, wrecks are towed once out of sight.
+- **Pedestrians**: 70 instanced walkers on the sidewalks. They wait at the kerb and cross only on a long enough red (or a gap at unsignalised crossings); cars stop for them. A car that mounts the pavement scatters them.
+- **Performance**: cars more than 200 m away switch to a physics-free "lite" mode (and back under 150 m); the renderer is fully instanced.
+- **Police**: running a red light or speeding near a police car shows an alert and a siren. There is no pursuit yet.
+- **Props**: 50 km/h speed-limit signs, yield signs, bus stops with shelters.
+
+Tests: `npm run test:traffic` (30-car soak), `npm run test:traffic-ai` (wrecks, ramming, pedestrians, 50-car cost), `npm run test:traffic-browser` (needs `npm run dev`).

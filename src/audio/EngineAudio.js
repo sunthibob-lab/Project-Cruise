@@ -287,6 +287,29 @@ export class EngineAudio {
     this.tone(55, 30, 0.3, 0.4, 'sine', 0.95);
   }
 
+  /** Short two-tone police siren heard from `distance` metres. */
+  siren(distance = 30) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const vol = 0.18 / (1 + distance / 25);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.05);
+    g.gain.setValueAtTime(vol, t + 2.2);
+    g.gain.linearRampToValueAtTime(0, t + 2.6);
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    for (let k = 0; k < 5; k++) {
+      o.frequency.setValueAtTime(k % 2 ? 960 : 700, t + k * 0.5);
+      o.frequency.linearRampToValueAtTime(k % 2 ? 700 : 960, t + k * 0.5 + 0.45);
+    }
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 2400;
+    o.connect(lp); lp.connect(g); g.connect(this.master);
+    o.start(t); o.stop(t + 2.7);
+  }
+
   /** Car horn from a traffic car `distance` meters away. */
   horn(distance) {
     if (!this.ctx || this.ctx.state !== 'running') return;

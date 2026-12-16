@@ -3,6 +3,7 @@ import { MeshBuilder } from './MeshBuilder.js';
 import { SURFACES } from '../physics/PhysicsWorld.js';
 import { facadeTexture, asphaltTexture, grassTexture, concreteTexture } from './Textures.js';
 import { TrafficLights } from './TrafficLights.js';
+import { RoadProps } from './RoadProps.js';
 
 // ---- Layout ----
 export const ROAD = 16; // road width (2 lanes each way, 4 m lanes)
@@ -53,6 +54,7 @@ export class City {
     this.buildBoundary();
     this.buildInstances();
     this.trafficLights = new TrafficLights(scene, physics, this.roadLines, ROAD);
+    this.roadProps = new RoadProps(scene, physics, this.roadLines, ROAD, CURB, this.half);
     this.buildMeshes();
   }
 

@@ -29,6 +29,7 @@ const signals = new TrafficLights(new THREE.Scene(), physics, roadLines, ROAD);
 // Parked player car on the outer ring's shoulder-free area outside the city.
 const player = new Vehicle(physics, SPORT_COUPE, new THREE.Vector3(half + 60, 0.8, 0), 0);
 const traffic = new TrafficSystem(physics, { roadLines, grid: GRID }, signals, player, Number(process.env.SEED || 4242));
+traffic.enableLite = process.env.LITE !== '0';
 traffic.setDensity(N);
 
 let carCrashes = 0;

@@ -15,7 +15,9 @@
     "test:garage": "node tests/garage-smoke.mjs",
     "test:damage": "node tests/damage-test.mjs",
     "test:damage-browser": "node tests/damage-smoke.mjs",
-    "shots:damage": "node tests/damage-closeup.mjs"
+    "shots:damage": "node tests/damage-closeup.mjs",
+    "test:traffic-ai": "node tests/traffic-ai-test.mjs",
+    "test:traffic-browser": "node tests/traffic-smoke.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

@@ -96,6 +96,18 @@ export class TrafficLights {
     return this.phase[axis];
   }
 
+  /** Seconds the axis stays red from now on (0 if it is not red), counting the all-red gaps. */
+  redRemaining(axis) {
+    if (this.phase[axis] !== 'red') return 0;
+    let t = this.phase.t - this.timer;
+    for (let k = 1; k < PHASES.length; k++) {
+      const ph = PHASES[(this.phaseIndex + k) % PHASES.length];
+      if (ph[axis] !== 'red') break;
+      t += ph.t;
+    }
+    return t;
+  }
+
   apply() {
     const p = this.phase;
     for (const g of ['ns', 'ew']) {

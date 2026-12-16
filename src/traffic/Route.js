@@ -31,6 +31,7 @@ export class Route {
     this.state = { ...start };
     this.nextStopId = 1;
     this.laneChanges = []; // pending lane changes the driver may still cancel
+    this.signalZones = []; // route ranges where the turn signal is on: { from, to, side }
     const p = P(start.axis, start.pos, laneCoord(start.axis, net.roadLines[start.r], start.dir, start.lane));
     this.push(p.x, p.z, cruise, null);
   }
@@ -60,6 +61,7 @@ export class Route {
     let n = 0;
     while (n < this.pts.length - 2 && this.pts[n + 1].s < s - 15 && n < keepIndex - 2) n++;
     if (n > 0) this.pts.splice(0, n);
+    if (this.signalZones.length && this.signalZones[0].to < s - 20) this.signalZones.shift();
     return n;
   }
 
@@ -73,6 +75,7 @@ export class Route {
     this.pts.length = i + 1;
     const p = this.pts[i];
     this.laneChanges = this.laneChanges.filter((o) => o.startS < lc.startS);
+    this.signalZones = this.signalZones.filter((z) => z.from < lc.startS - 8.5);
     this.state = { axis: lc.axis, r: lc.r, dir: lc.dir, lane: lc.fromLane, pos: lc.axis === 'z' ? p.z : p.x };
     this.appendLeg(true);
   }
@@ -138,15 +141,20 @@ export class Route {
     const rightOK = inRange(r + rightDir);
     const leftOK = inRange(r + leftDir);
 
+    const signalizedK = k > 0 && k < grid && r > 0 && r < grid;
     let move;
-    if (straightOK && rightOK) move = rand() < 0.3 ? 'right' : 'straight';
+    if (straightOK && rightOK && leftOK && signalizedK) {
+      // Real left turns at signalised intersections (they yield to oncoming traffic).
+      const u = rand();
+      move = u < 0.2 ? 'right' : u < 0.4 ? 'left' : 'straight';
+    } else if (straightOK && rightOK) move = rand() < 0.3 ? 'right' : 'straight';
     else if (straightOK) move = 'straight';
     else if (rightOK) move = 'right';
     else if (leftOK) move = 'left';
     else throw new Error('dead end');
     // A re-plan after a cancelled lane change keeps the current lane, so an
     // optional turn that would need the other lane becomes "straight".
-    if (noLaneChange && straightOK && move === 'right' && lane !== 1) move = 'straight';
+    if (noLaneChange && straightOK && ((move === 'right' && lane !== 1) || (move === 'left' && lane !== 0))) move = 'straight';
     if (forceLane !== null) move = 'straight';
 
     // Lane discipline: right turns from the outer lane, left turns (only at
@@ -167,6 +175,13 @@ export class Route {
       lcStart = 0;
       lcEnd = Math.min(1, 14 / runLen); // tight swerve: used to pull around a blockage
     }
+    if (endLane !== lane) {
+      // Signal side of the lane change (right of travel is -dir on x for z roads, +dir on z for x roads).
+      const shift = endCross - startCross;
+      const side = (axis === 'z' ? -dir * shift : dir * shift) > 0 ? 'right' : 'left';
+      const from = this.endS + runLen * lcStart;
+      this.signalZones.push({ from: from - 8, to: from + runLen * (lcEnd - lcStart) + 3, side });
+    }
     if (endLane !== lane && forceLane === null) {
       this.laneChanges.push({
         startS: this.endS + runLen * lcStart, axis, r, dir, fromLane: lane, toCross: endCross,
@@ -181,10 +196,14 @@ export class Route {
       this.push(p.x, p.z, this.cruise, null, { axis, r, dir });
     }
 
-    const signalized = k > 0 && k < grid && r > 0 && r < grid;
+    const signalized = signalizedK;
     const tJunctionMerge = !signalized && move !== 'straight' && !straightOK && rightOK && leftOK;
     let stop = null;
-    if (signalized) stop = { id: this.nextStopId++, type: 'signal', axis: axis === 'z' ? 'ns' : 'ew' };
+    if (signalized) {
+      stop = { id: this.nextStopId++, type: 'signal', axis: axis === 'z' ? 'ns' : 'ew' };
+      // A left turn on green must give way to oncoming traffic.
+      if (move === 'left') stop.left = { axis, cr, dir, ck };
+    }
 
     if (move === 'straight') {
       const last = this.pts[this.pts.length - 1];
@@ -215,10 +234,12 @@ export class Route {
     const p2 = P(newAxis, cr + newDir * STOP_BACK, newCross);
     const turnV = move === 'right' ? 5.5 : 7;
     const steps = 9;
+    const turnStart = this.endS;
     for (let i = 1; i <= steps; i++) {
       const t = i / steps, a = (1 - t) * (1 - t), b = 2 * (1 - t) * t, d = t * t;
       this.push(a * p0.x + b * c.x + d * p2.x, a * p0.z + b * c.z + d * p2.z, i < steps ? turnV : this.cruise, null);
     }
+    this.signalZones.push({ from: turnStart - Math.min(runLen, 30), to: this.endS, side: move });
     this.state = { axis: newAxis, r: k, dir: newDir, lane: exitLane, pos: cr + newDir * STOP_BACK };
   }
 }
