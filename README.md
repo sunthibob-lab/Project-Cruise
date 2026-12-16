@@ -2,20 +2,48 @@
 
 A low-poly 3D city driving game for the browser. It uses **Three.js** for rendering, **Rapier** for rigid-body physics and **Vite** for the dev environment.
 
+Drive one of five cars through a procedural city with signalled junctions, AI traffic (seven vehicle types), pedestrians, parked cars, bus stops and police. Crashes damage the car realistically, nitro gives a boost, and a garage lets you swap cars and colours. Everything runs client-side; there is no server, account or API key.
+
+## Quick start
+
+Requires **Node.js 18+** (developed on Node 22) and a browser with WebGL2.
+
 ```bash
 npm install
 npm run dev            # http://localhost:5173
-npm run build          # production build in dist/
-npm run test:physics   # headless vehicle-dynamics test bench (Node)
-npm run test:traffic   # headless traffic simulation (CARS=30 MINUTES=3 SEED=1)
-npm run test:cars      # drives all five garage cars: top speed, 0-100, braking, grip, nitro
-npm run bench:cars     # same, and rewrites src/vehicle/car-stats.json (the garage's numbers)
-npm run test:garage    # browser test of the garage, car swapping and nitro (needs `npm run dev`)
-npm run test:damage    # headless crash & damage physics test (Node)
-npm run test:damage-browser # crashes into a real building: HUD, visuals, failure, repairs (needs `npm run dev`)
-npm run shots:damage   # close-up screenshots of damage on all five cars -> tests/tmp/ (needs `npm run dev`)
-npm run test:smoke     # browser smoke test (needs `npm run dev` running and Playwright)
+npm run build          # production build in dist/ (static files, runs from any folder)
+npm run preview        # serve the production build
 ```
+
+## Tests
+
+Headless tests run in plain Node and need nothing else:
+
+```bash
+npm run test:physics        # vehicle dynamics bench (19 checks)
+npm run test:cars           # all five garage cars: top speed, 0-100, braking, grip, nitro (42)
+npm run test:damage         # crash & damage physics (47)
+npm run test:traffic        # traffic soak (CARS=30 MINUTES=3 SEED=1; LITE=0 disables simplified physics)
+npm run test:traffic-ai     # wrecks, ramming, pedestrians, parked cars, bus stops, passengers, cost
+npm run test:pursuit        # police pursuit: chase, busted, escape
+npm run test:transition     # simplified <-> full physics switching (no pops)
+npm run bench:cars          # like test:cars, and rewrites src/vehicle/car-stats.json
+```
+
+Browser tests drive the real game page with Playwright. Start `npm run dev` in one terminal, then in another:
+
+```bash
+npm install --no-save playwright && npx playwright install chromium   # once
+npm run test:smoke            # loads the game, drives, checks for console errors
+npm run test:garage           # garage, car swapping, nitro
+npm run test:damage-browser   # crash into a building: HUD, visuals, failure, repairs
+npm run test:traffic-browser  # everything together: traffic, peds, parked cars, buses, pursuit, mode switches
+npm run shots:damage          # close-up damage screenshots -> tests/tmp/
+```
+
+Screenshots and scratch output go to `tests/tmp/` (git-ignored). Headless browsers usually render with software GL, so their frame rates are **not** representative of a real GPU; only the CPU-side timings the tests print are meaningful.
+
+
 
 ## Controls
 
@@ -61,7 +89,11 @@ src/
   world/TrafficLights.js  signal cycle, read by the traffic AI
   traffic/Route.js        lane-level route planner (turns, lane changes, stop lines)
   traffic/TrafficDriver.js AI driver: steering, speed control, signals, yielding, overtaking
-  traffic/TrafficSystem.js spawning, density, recycling, horn events
+  traffic/TrafficSystem.js spawning, density, recycling, lite/full physics switching, police pursuit
+  traffic/Pedestrians.js  instanced walkers, crossings, obstacle avoidance, bus passengers
+  traffic/TrafficTypes.js, TrafficModels.js  the seven vehicle types and their instanced models
+  world/Parking.js        lay-bys cut into sidewalks, parked cars with static colliders
+  world/RoadProps.js      speed-limit / yield signs, bus stops and shelters
   traffic/TrafficRenderer.js instanced meshes for all traffic cars
   ui/                     HUD gauge cluster, pause/settings menus, persisted settings
   audio/EngineAudio.js    synthesized engine, tire squeal, wind, rough-surface rumble
@@ -69,6 +101,9 @@ tests/physics-test.mjs    vehicle test bench
 tests/traffic-test.mjs    traffic simulation: crashes, red-light runs, lane keeping, blocking scenario
 tests/damage-test.mjs     crash & damage physics (headless)
 tests/damage-smoke.mjs    crash & damage in the browser
+tests/traffic-ai-test.mjs, pursuit-test.mjs, transition-test.mjs   traffic AI, police, physics switching
+tests/traffic-smoke.mjs   integrated browser test
+tests/helpers/world.mjs   shared headless city builder for the tests
 ```
 
 ### Vehicle physics
