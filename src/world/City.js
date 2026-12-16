@@ -3,7 +3,9 @@ import { MeshBuilder } from './MeshBuilder.js';
 import { SURFACES } from '../physics/PhysicsWorld.js';
 import { facadeTexture, asphaltTexture, grassTexture, concreteTexture } from './Textures.js';
 import { TrafficLights } from './TrafficLights.js';
+import { LANE_OFFSETS } from '../traffic/Route.js';
 import { RoadProps } from './RoadProps.js';
+import { computeLayBys, slabPieces, ParkedCars, BAY_DEPTH, SLOT_LEN, BAY_SLOTS } from './Parking.js';
 
 // ---- Layout ----
 export const ROAD = 16; // road width (2 lanes each way, 4 m lanes)
@@ -48,13 +50,16 @@ export class City {
     this.lampPositions = [];
     this.benchPositions = [];
 
+    this.layBys = computeLayBys(this.roadLines, ROAD, BLOCK, GRID);
     this.buildGround();
     this.buildRoadMarkings();
+    this.buildBayMarkings();
     this.buildBlocks();
     this.buildBoundary();
     this.buildInstances();
     this.trafficLights = new TrafficLights(scene, physics, this.roadLines, ROAD);
-    this.roadProps = new RoadProps(scene, physics, this.roadLines, ROAD, CURB, this.half);
+    this.parked = new ParkedCars(scene, physics, this.layBys);
+    this.roadProps = new RoadProps(scene, physics, this.roadLines, ROAD, CURB, this.half, this.b.marking);
     this.buildMeshes();
   }
 
@@ -110,8 +115,10 @@ export class City {
     const y = 0.012;
     const L = this.roadLines;
     for (const axis of ['x', 'z']) {
-      for (const c of L) {
+      for (let ci = 0; ci < L.length; ci++) {
+        const c = L[ci];
         for (let k = 0; k < L.length - 1; k++) {
+          const segK = k;
           const a = L[k] + ROAD / 2, b = L[k + 1] - ROAD / 2;
           const mid = (a + b) / 2, len = b - a;
           const put = (offset, along, w, l, color) => {
@@ -131,11 +138,100 @@ export class City {
           // Crosswalks + stop lines at both ends
           for (const [end, dir] of [[a, 1], [b, -1]]) {
             for (let s = -7; s <= 7; s += 1.2) put(s, end + dir * 1.8, 0.6, 3, white);
-            // stop line on the lanes that approach this end
-            const side = dir > 0 ? -1 : 1;
-            put(side * 3.7, end + dir * 4.0, 7.2, 0.45, white);
+            // Stop line across the lanes that approach this end. Traffic heading towards the
+            // intersection at this end drives on +offset on z roads and -offset on x roads
+            // when it approaches the low end (dir > 0), and the opposite at the high end.
+            const lowEnd = dir > 0;
+            const side = axis === 'z' ? (lowEnd ? 1 : -1) : (lowEnd ? -1 : 1);
+            const k = lowEnd ? segK : segK + 1; // index of the intersection at this end
+            const ri = ci; // index of this road
+            const signalised = k > 0 && k < GRID && ri > 0 && ri < GRID;
+            const yieldApproach = !signalised && ri > 0 && ri < GRID && (k === 0 || k === GRID); // side street into the ring
+            if (yieldApproach) {
+              // Give-way "shark teeth" across the approach lanes
+              for (let t = -3.5; t <= 3.5; t += 1.4) {
+                const tipAlong = end + dir * 4.9, baseAlong = end + dir * 4.0; // apex towards the approaching driver
+                const cx0 = c + side * 3.7 + t * 0.9;
+                this.markTri(axis, [cx0 - 0.6, baseAlong], [cx0 + 0.6, baseAlong], [cx0, tipAlong], y, white);
+              }
+            } else {
+              put(side * 3.7, end + dir * 4.0, 7.2, 0.45, white);
+            }
+            if (signalised) {
+              // Lane arrows: inner lane left+straight, outer lane right+straight; a pure turn arrow further back.
+              const travel = -dir; // direction of travel towards this end
+              for (const [lane, kind, far] of [[0, 'left', false], [1, 'right', false], [0, 'turnL', true], [1, 'turnR', true]]) {
+                const off = LANE_OFFSETS[lane];
+                const cross = axis === 'z' ? c - travel * off : c + travel * off;
+                const along = end + dir * (far ? 27 : 12.5);
+                this.markArrow(axis, travel, cross, along, kind, y, white);
+              }
+            }
           }
         }
+      }
+    }
+  }
+
+  /** Flat triangle in the marking mesh. Points are [crossCoord, alongCoord] for road `axis`. */
+  markTri(axis, p0, p1, p2, y, color) {
+    const W = (p) => (axis === 'z' ? [p[0], y, p[1]] : [p[1], y, p[0]]);
+    let [a, b, c] = [W(p0), W(p1), W(p2)];
+    const cross = (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]);
+    if (cross > 0) [b, c] = [c, b]; // keep the top face counter-clockwise seen from above
+    this.b.marking.quad(a, b, c, c, [0, 1, 0], [0, 0, 1, 0, 0.5, 1, 0.5, 1], color);
+  }
+
+  /** Painted lane arrow. kind: straight | left | right (turn + straight) | turnL | turnR (turn only). */
+  markArrow(axis, travel, cross, along, kind, y, color) {
+    // Local frame: u forward (direction of travel), v to the driver's right.
+    // World mapping for the road axis: z roads: forward = (0, travel), right = (-travel, 0); x roads: forward = (travel, 0), right = (0, travel)
+    const W = (u, v) => {
+      if (axis === 'z') return [cross + -travel * v, y, along + travel * u];
+      return [along + travel * u, y, cross + travel * v];
+    };
+    const m = this.b.marking;
+    const rect = (u0, u1, v0, v1) => {
+      const a = W(u0, v0), b = W(u1, v0), c = W(u1, v1), d = W(u0, v1);
+      const cr = (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]);
+      cr > 0 ? m.quad(a, d, c, b, [0, 1, 0], [0, 0, 0, 1, 1, 1, 1, 0], color) : m.quad(a, b, c, d, [0, 1, 0], [0, 0, 1, 0, 1, 1, 0, 1], color);
+    };
+    const tri = (p, q, r) => {
+      let a = W(...p), b = W(...q), c = W(...r);
+      const cr = (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]);
+      if (cr > 0) [b, c] = [c, b];
+      m.quad(a, b, c, c, [0, 1, 0], [0, 0, 1, 0, 0.5, 1, 0.5, 1], color);
+    };
+    const sw = 0.14; // half shaft width
+    if (kind === 'left' || kind === 'right') {
+      const sgn = kind === 'left' ? -1 : 1; // v is positive to the right
+      rect(-1.8, 0.7, -sw, sw); // shaft
+      tri([0.6, -0.55], [0.6, 0.55], [1.9, 0]); // straight head
+      rect(-0.45, -0.45 + 2 * sw, 0, sgn * 0.85); // side branch
+      tri([-0.45 - 0.3, sgn * 0.85], [-0.45 + 2 * sw + 0.3, sgn * 0.85], [-0.45 + sw, sgn * 1.5]);
+    } else if (kind === 'turnL' || kind === 'turnR') {
+      const sgn = kind === 'turnL' ? -1 : 1;
+      rect(-1.8, 0.2, -sw, sw); // shaft
+      rect(0.2 - 2 * sw, 0.2, 0, sgn * 0.9); // bend to the side
+      tri([-0.5, sgn * 0.9], [0.55, sgn * 0.9], [0.0, sgn * 1.6]);
+    } else {
+      rect(-1.8, 0.7, -sw, sw);
+      tri([0.6, -0.55], [0.6, 0.55], [1.9, 0]);
+    }
+  }
+
+  /** Painted parking bays inside each lay-by: tick lines between slots and a closing line. */
+  buildBayMarkings() {
+    const m = this.b.marking, white = col(0xf2f2f2), y = 0.012;
+    for (const b of this.layBys) {
+      const alongX = b.side === 'n' || b.side === 's';
+      const nearRoad = alongX ? (b.side === 'n' ? b.z0 : b.z1) : (b.side === 'w' ? b.x0 : b.x1);
+      for (let s = 0; s <= BAY_SLOTS; s++) {
+        const a = b.a0 + s * SLOT_LEN;
+        // line across the bay, from the road edge to the back of the notch
+        const mid = nearRoad + (b.side === 'n' || b.side === 'w' ? 1 : -1) * BAY_DEPTH / 2;
+        if (alongX) m.flat(a, y, mid, 0.12, BAY_DEPTH, white);
+        else m.flat(mid, y, a, BAY_DEPTH, 0.12, white);
       }
     }
   }
@@ -150,7 +246,7 @@ export class City {
         const type = this.blockType(i, j);
         if (type === 'lot') this.buildLot(cx, cz);
         else if (type === 'park') this.buildPark(cx, cz);
-        else this.buildBuildingBlock(cx, cz, type);
+        else this.buildBuildingBlock(cx, cz, type, i, j);
       }
     }
   }
@@ -168,8 +264,12 @@ export class City {
     }
   }
 
-  buildBuildingBlock(cx, cz, type) {
-    this.sidewalkSlab(cx, cz, BLOCK);
+  buildBuildingBlock(cx, cz, type, bi, bj) {
+    // Sidewalk with the lay-by notches cut out.
+    for (const pc of slabPieces(bi, bj, this.layBys, this.roadLines, ROAD, BLOCK)) {
+      this.physics.addStaticBox(pc.cx, CURB / 2 - 0.5, pc.cz, pc.sx / 2, 0.5 + CURB / 2, pc.sz / 2, SURFACES.concrete);
+      this.b.sidewalk.box(pc.cx, CURB / 2, pc.cz, pc.sx, CURB, pc.sz, col(0xd9d6cf), { uvScale: [0.5, 0.5] });
+    }
     this.addLampsAround(cx, cz);
     const inner = BLOCK - SIDEWALK * 2;
     const r = this.rand;

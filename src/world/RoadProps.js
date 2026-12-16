@@ -7,6 +7,7 @@ import { SURFACES } from '../physics/PhysicsWorld.js';
  * Everything is instanced; each prop has a small static collider.
  */
 function signTexture(draw) {
+  if (typeof document === 'undefined') return null; // headless tests
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d');
@@ -38,8 +39,31 @@ const busTex = () => signTexture((g) => {
   g.strokeStyle = '#fff'; g.lineWidth = 6; g.strokeRect(6, 6, 116, 116);
 });
 
+/**
+ * Bus stops: the shelter stands on the sidewalk, the bus stops in the outer lane beside it.
+ * Shared by the props, the AI routes and the tests.
+ * @returns [{ axis, r, dir, lane: 1, along, x, z }] where `along` is the bus's centre coordinate along its road
+ */
+export function computeBusStops(L, roadWidth) {
+  const R = roadWidth / 2, n = L.length, out = [];
+  for (let a = 1; a < n - 1; a += 2) {
+    for (let b = 0; b < n - 1; b += 2) {
+      const mid = (L[b] + L[b + 1]) / 2;
+      out.push({ axis: 'z', r: a, dir: -1, lane: 1, along: mid + 8, x: L[a] + R + 2.2, z: mid + 8, yaw: -Math.PI / 2, signAt: [L[a] + R + 0.7, mid + 8 + 6, 0] });
+    }
+  }
+  for (let a = 1; a < n - 1; a += 2) {
+    for (let b = 1; b < n - 1; b += 2) {
+      const mid = (L[b] + L[b + 1]) / 2;
+      out.push({ axis: 'x', r: a, dir: 1, lane: 1, along: mid - 8, x: mid - 8, z: L[a] + R + 2.2, yaw: Math.PI, signAt: [mid - 8 - 6, L[a] + R + 0.7, -Math.PI / 2] });
+    }
+  }
+  return out;
+}
+
 export class RoadProps {
-  constructor(scene, physics, roadLines, roadWidth, curb, half) {
+  constructor(scene, physics, roadLines, roadWidth, curb, half, marking = null) {
+    const bayColor = new THREE.Color(0xf2c418);
     this.mesh = [];
     const L = roadLines, R = roadWidth / 2;
     const pole = new THREE.MeshStandardMaterial({ color: 0x8a9096, roughness: 0.5, metalness: 0.5 });
@@ -74,38 +98,35 @@ export class RoadProps {
     // Yield signs on the outer ring approaches into the first inner road.
     this.shelterSpots = [];
     const sh = [];
-    // Bus stops: one shelter + sign per few blocks, on the inner roads' sidewalks.
-    for (let a = 1; a < n - 1; a += 2) {
-      for (let b = 0; b < n - 1; b += 2) {
-        const mid = (L[b] + L[b + 1]) / 2;
-        const x = L[a] + R + 2.2;
-        sh.push({ x, z: mid + 8, yaw: -Math.PI / 2 }); // shelter faces the road (−x)
-        add('bus', L[a] + R + 0.7, mid + 8 + 3.2, 0);
-        this.shelterSpots.push({ x, z: mid + 8 });
+    this.busStops = computeBusStops(L, roadWidth);
+    for (const bs of this.busStops) {
+      sh.push({ x: bs.x, z: bs.z, yaw: bs.yaw });
+      add('bus', bs.signAt[0], bs.signAt[1], bs.signAt[2]);
+      this.shelterSpots.push({ x: bs.x, z: bs.z });
+      // Painted bus bay: two yellow bars across the outer lane, 7 m either side of the shelter.
+      if (marking) {
+        const c = L[bs.r], cross = bs.axis === 'z' ? c - bs.dir * 6 : c + bs.dir * 6;
+        for (const sgn of [-1, 1]) {
+          const al = bs.along + sgn * 7.5;
+          if (bs.axis === 'z') marking.flat(cross, 0.012, al, 3.6, 0.25, bayColor);
+          else marking.flat(al, 0.012, cross, 0.25, 3.6, bayColor);
+        }
       }
     }
-    for (let a = 1; a < n - 1; a += 2) {
-      for (let b = 1; b < n - 1; b += 2) {
-        const mid = (L[b] + L[b + 1]) / 2;
-        const z = L[a] + R + 2.2;
-        sh.push({ x: mid - 8, z, yaw: Math.PI }); // faces −z
-        add('bus', mid - 8 - 3.2, L[a] + R + 0.7, -Math.PI / 2);
-        this.shelterSpots.push({ x: mid - 8, z });
-      }
-    }
-    // Yield signs: ring junctions with the first/last inner road (T-junctions).
-    for (const a of [0, n - 1]) {
-      for (let b = 1; b < n - 1; b++) {
-        const inward = a === 0 ? 1 : -1;
-        // road along x at z=L[a]; cars coming along the ring toward L[b]… sign beside the stop line of the side street
-        add('yield', L[b] - 9.5, L[a] + inward * (R + 0.7), Math.PI / 2 * inward);
-        add('yield', L[b] + 9.5, L[a] + inward * (R + 0.7), -Math.PI / 2 * inward);
-        add('yield', L[a] + inward * (R + 0.7), L[b] - 9.5, inward > 0 ? Math.PI : 0);
-        add('yield', L[a] + inward * (R + 0.7), L[b] + 9.5, inward > 0 ? 0 : Math.PI);
-      }
+    // Yield signs where a side street meets the (unsignalised) outer ring: right of the approach lane,
+    // beside the give-way line, facing the oncoming driver.
+    const last = n - 1;
+    for (let b = 1; b < last; b++) {
+      const sgn = (hx, hz) => Math.atan2(-hx, -hz);
+      // z road x=L[b]: heading -z to the low ring (lane x = c+off) and +z to the high ring (lane x = c-off)
+      add('yield', L[b] + R + 0.7, L[0] + R + 4.0, sgn(0, -1));
+      add('yield', L[b] - R - 0.7, L[last] - R - 4.0, sgn(0, 1));
+      // x road z=L[b]: heading -x (lane z = c-off) and +x (lane z = c+off)
+      add('yield', L[0] + R + 4.0, L[b] - R - 0.7, sgn(-1, 0));
+      add('yield', L[last] - R - 4.0, L[b] + R + 0.7, sgn(1, 0));
     }
 
-    const plateMat = (tex) => new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.12 });
+    const plateMat = (tex) => (tex ? new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.12 }) : new THREE.MeshStandardMaterial({ color: 0xdddddd }));
     const mk = (geo, mat, list) => {
       const m = new THREE.InstancedMesh(geo, mat, Math.max(1, list.length));
       list.forEach((mx, i) => m.setMatrixAt(i, mx));

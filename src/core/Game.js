@@ -93,12 +93,21 @@ export class Game {
     this.setPlayerCar(carId, this.carColor(carId));
 
     // ---- Traffic ----
-    this.traffic = new TrafficSystem(this.physics, { roadLines: this.city.roadLines, grid: GRID }, this.city.trafficLights, this.vehicle);
+    this.traffic = new TrafficSystem(this.physics, { roadLines: this.city.roadLines, grid: GRID, busStops: this.city.roadProps.busStops }, this.city.trafficLights, this.vehicle);
     this.trafficRenderer = new TrafficRenderer(this.scene);
     this.traffic.setDensity(TRAFFIC_DENSITY[this.settings.get('traffic')] ?? 24);
     this.traffic.fill();
     this.peds = new Pedestrians(this.scene, { roadLines: this.city.roadLines, grid: GRID }, this.city.trafficLights, this.traffic, 70);
     for (const p of this.peds.peds) this.traffic.agents.push(p.agent);
+    this.peds.onHit = (speed) => {
+      // A thump, a jolt and a little lost speed: no physics body is involved, so nothing can glitch.
+      this.audio.impact?.(Math.min(0.5, 0.15 + speed / 60), 'body');
+      this.cameraRig.addShake?.(Math.min(0.4, speed / 50));
+      const lv = this.vehicle.body.linvel();
+      this.vehicle.body.setLinvel({ x: lv.x * 0.93, y: lv.y, z: lv.z * 0.93 }, true);
+      this.hud.showToast('Careful! You hit a pedestrian');
+    };
+    this.traffic.onBusStop = (car, type, stop, dist) => this.peds.busEvent(car, type, stop, dist);
 
     // ---- Systems ----
     this.cameraRig = new CameraRig(this.camera, this.physics);
@@ -145,9 +154,13 @@ export class Game {
       this.applySettings(all);
     });
     this.traffic.onHorn = (dist) => this.audio.horn(dist);
+    this.sirenTimer = 0;
     this.traffic.onPolice = (reason, dist) => {
       this.hud.showToast(reason === 'speeding' ? 'POLICE: speeding spotted' : 'POLICE: red light violation');
       this.audio.siren?.(dist);
+    };
+    this.traffic.onPursuit = (event, data) => {
+      if (event === 'end') this.hud.showPursuitResult(data.outcome);
     };
 
     window.addEventListener('resize', () => this.resize());
@@ -418,6 +431,12 @@ export class Game {
 
       this.traffic.update(frameDt);
       this.peds.update(frameDt);
+      const pur = this.traffic.pursuit;
+      this.hud.setPursuit(pur);
+      if (pur.active) {
+        this.sirenTimer -= frameDt;
+        if (this.sirenTimer <= 0) { this.sirenTimer = 2.7; this.audio.siren?.(pur.nearest); }
+      }
       const dt = this.physics.dt;
       this.accumulator += frameDt;
       let steps = 0;

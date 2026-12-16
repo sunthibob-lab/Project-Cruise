@@ -279,3 +279,26 @@ kbd {
   .cond-row { grid-template-columns: 62px 1fr 22px; font-size: 9px; }
 }
 #btn-repair:disabled { cursor: default; opacity: 0.45; }
+
+/* ---- Police pursuit ---- */
+#pursuit { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); min-width: 270px; padding: 10px 16px 9px; border-radius: 14px; background: #0a0e18e6; border: 1px solid #ffffff1f; display: none; backdrop-filter: blur(6px); }
+#pursuit.show { display: block; animation: pursuitEdge 0.5s steps(2, end) infinite; }
+@keyframes pursuitEdge { 0% { border-color: #ff3b3b; box-shadow: 0 0 22px #ff3b3b66; } 50% { border-color: #3b7bff; box-shadow: 0 0 22px #3b7bff66; } }
+#pursuit .p-top { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; }
+#pursuit .p-title { letter-spacing: 3px; font-weight: 900; font-size: 14px; flex: 1; }
+#pursuit .p-units { font-size: 11px; letter-spacing: 1.5px; color: #ffffffa6; font-weight: 700; }
+#pursuit .p-lights { display: flex; gap: 3px; }
+#pursuit .p-lights i { width: 10px; height: 10px; border-radius: 50%; background: #ff3b3b; animation: pl 0.5s steps(2, end) infinite; }
+#pursuit .p-lights i:last-child { background: #3b7bff; animation-delay: 0.25s; }
+@keyframes pl { 50% { opacity: 0.2; } }
+#pursuit .p-row { display: grid; grid-template-columns: 62px 1fr; align-items: center; gap: 8px; font-size: 10px; letter-spacing: 1.5px; color: #ffffffb3; margin-top: 4px; }
+#pursuit .p-bar { background: #ffffff1a; height: 7px; border-radius: 4px; overflow: hidden; display: block; position: relative; }
+#pursuit .p-bar i { position: absolute; inset: 0; transform-origin: 0; transform: scaleX(0); display: block; }
+#pursuit .p-bar.esc i { background: linear-gradient(90deg, #3ddc84, #b8ffd8); }
+#pursuit .p-bar.bust i { background: linear-gradient(90deg, #ff8a3d, #ff3b3b); }
+#pursuit .p-hint { margin-top: 7px; font-size: 11px; color: #ffffff8c; text-align: center; }
+#pursuit-banner { position: absolute; top: 34%; left: 50%; transform: translate(-50%, -50%) scale(0.9); padding: 14px 40px; border-radius: 16px; font-size: 34px; font-weight: 900; letter-spacing: 8px; background: #0a0e18e6; border: 2px solid var(--accent); opacity: 0; transition: opacity .25s, transform .25s; pointer-events: none; text-align: center; }
+#pursuit-banner small { display: block; font-size: 13px; letter-spacing: 2px; font-weight: 600; color: #ffffffb3; margin-top: 4px; }
+#pursuit-banner.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+#pursuit-banner.busted { border-color: #ff4d4d; color: #ff6b6b; }
+#pursuit-banner.escaped { border-color: #3ddc84; color: #3ddc84; }

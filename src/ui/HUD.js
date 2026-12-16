@@ -57,6 +57,16 @@ export class HUD {
       revision: -1,
     };
     this.failureEl = root.querySelector('#failure');
+    // Police pursuit
+    this.pursuitEl = root.querySelector('#pursuit');
+    this.pursuitBanner = root.querySelector('#pursuit-banner');
+    this.pursuitBannerTimer = 0;
+    this.pursuitUi = {
+      units: this.pursuitEl.querySelector('.p-units'),
+      esc: this.pursuitEl.querySelector('.p-bar.esc i'),
+      bust: this.pursuitEl.querySelector('.p-bar.bust i'),
+      on: false,
+    };
   }
 
   /** Condition panel: overall %, status, and engine / tires / suspension / body bars. */
@@ -186,6 +196,28 @@ export class HUD {
     this.telText = this.telemetry.querySelector('.ttext');
   }
 
+  /** Police pursuit panel: { active, escape (0-1), busted (0-1), cars: Set } */
+  setPursuit(p) {
+    const u = this.pursuitUi;
+    if (p.active !== u.on) {
+      u.on = p.active;
+      this.pursuitEl.classList.toggle('show', p.active);
+    }
+    if (!p.active) return;
+    u.esc.style.transform = `scaleX(${p.escape.toFixed(3)})`;
+    u.bust.style.transform = `scaleX(${p.busted.toFixed(3)})`;
+    const n = p.cars.size;
+    const t = `${n} UNIT${n === 1 ? '' : 'S'}`;
+    if (u.units.textContent !== t) u.units.textContent = t;
+  }
+
+  showPursuitResult(outcome) {
+    const busted = outcome === 'busted';
+    this.pursuitBanner.className = 'show ' + (busted ? 'busted' : 'escaped');
+    this.pursuitBanner.innerHTML = busted ? 'BUSTED<small>The police have you. Drive on when you are ready.</small>' : 'ESCAPED<small>You lost the police.</small>';
+    this.pursuitBannerTimer = 3.2;
+  }
+
   showToast(msg) {
     this.toast.textContent = msg;
     this.toast.classList.add('show');
@@ -217,6 +249,10 @@ export class HUD {
     const surf = vehicle.wheels.find((w) => w.contact)?.surface?.name;
     this.surfaceChip.textContent = surf ? surf.toUpperCase() : 'AIRBORNE';
 
+    if (this.pursuitBannerTimer > 0) {
+      this.pursuitBannerTimer -= dt;
+      if (this.pursuitBannerTimer <= 0) this.pursuitBanner.classList.remove('show');
+    }
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) this.toast.classList.remove('show');

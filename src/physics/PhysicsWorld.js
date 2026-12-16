@@ -35,6 +35,7 @@ export class PhysicsWorld {
     this.staticBody = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
     this.eventQueue = new RAPIER.EventQueue(true);
     this.contactListeners = [];
+    this.obstacles = []; // solid static boxes/cylinders above the pavement (for pedestrian steering)
   }
 
   setSurface(collider, surface) {
@@ -57,6 +58,8 @@ export class PhysicsWorld {
     }
     const col = this.world.createCollider(desc, this.staticBody);
     this.setSurface(col, surface);
+    // Remember solid obstacles that stand above the pavement (pedestrians steer around them).
+    if (y + hy > 0.45 && y - hy < 1.2) this.obstacles.push({ x, z, hx, hz, rot: rotY, top: y + hy });
     return col;
   }
 
@@ -78,6 +81,7 @@ export class PhysicsWorld {
       .setCollisionGroups(groups(GROUP.STATIC, 0xffff));
     const col = this.world.createCollider(desc, this.staticBody);
     this.setSurface(col, surface);
+    if (y + halfHeight > 0.45 && y - halfHeight < 1.2) this.obstacles.push({ x, z, hx: radius, hz: radius, rot: 0, top: y + halfHeight, round: true });
     return col;
   }
 

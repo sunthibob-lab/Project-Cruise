@@ -5,37 +5,26 @@ import { PhysicsWorld, SURFACES } from '../src/physics/PhysicsWorld.js';
 import { Vehicle } from '../src/vehicle/Vehicle.js';
 import { SPORT_COUPE } from '../src/vehicle/VehicleConfig.js';
 import { ROAD, BLOCK, PITCH, GRID, SIDEWALK, CURB } from '../src/world/City.js';
-import { TrafficLights } from '../src/world/TrafficLights.js';
+import { createCity } from './helpers/world.mjs';
 import { TrafficSystem } from '../src/traffic/TrafficSystem.js';
 
 const N = Number(process.env.CARS || 30);
 const MINUTES = Number(process.env.MINUTES || 3);
 
-const physics = await PhysicsWorld.create();
-const half = (GRID * PITCH) / 2;
-const roadLines = [];
-for (let i = 0; i <= GRID; i++) roadLines.push(i * PITCH - half);
-physics.addStaticBox(0, -1, 0, half + 200, 1, half + 200, SURFACES.asphalt);
-for (let i = 0; i < GRID; i++) {
-  for (let j = 0; j < GRID; j++) {
-    const cx = roadLines[i] + ROAD / 2 + BLOCK / 2, cz = roadLines[j] + ROAD / 2 + BLOCK / 2;
-    physics.addStaticBox(cx, CURB / 2 - 0.5, cz, BLOCK / 2, 0.5 + CURB / 2, BLOCK / 2, SURFACES.concrete);
-    const inner = BLOCK / 2 - SIDEWALK - 1;
-    physics.addStaticBox(cx, 10, cz, inner, 10, inner, SURFACES.concrete);
-  }
-}
-const signals = new TrafficLights(new THREE.Scene(), physics, roadLines, ROAD);
+const { physics, roadLines, half, signals, parkedCars, busStops } = await createCity();
 
 // Parked player car on the outer ring's shoulder-free area outside the city.
 const player = new Vehicle(physics, SPORT_COUPE, new THREE.Vector3(half + 60, 0.8, 0), 0);
-const traffic = new TrafficSystem(physics, { roadLines, grid: GRID }, signals, player, Number(process.env.SEED || 4242));
+const traffic = new TrafficSystem(physics, { roadLines, grid: GRID, busStops }, signals, player, Number(process.env.SEED || 4242));
 traffic.enableLite = process.env.LITE !== '0';
 traffic.setDensity(N);
 
-let carCrashes = 0;
+let carCrashes = 0, parkedHits = 0;
+const parkedHandles = new Set(parkedCars.cars.map((c) => c.collider.handle));
 const pairSeen = new Map();
 let simTime = 0;
 physics.onContactForce((c1, c2, f) => {
+  if ((parkedHandles.has(c1.handle) && traffic.isTrafficCollider(c2)) || (parkedHandles.has(c2.handle) && traffic.isTrafficCollider(c1))) parkedHits++;
   if (traffic.isTrafficCollider(c1) && traffic.isTrafficCollider(c2)) {
     const key = Math.min(c1.handle, c2.handle) + ':' + Math.max(c1.handle, c2.handle);
     const last = pairSeen.get(key);
@@ -119,6 +108,8 @@ const results = {
   simulatedMinutes: MINUTES,
   avgSpeedKmh: avgKmh.toFixed(1),
   carToCarCrashes: carCrashes,
+  parkedCarsInCity: parkedCars.cars.length,
+  hitsOnParkedCars: parkedHits,
   redLightRuns: redRuns,
   recycled: r,
   meanLaneErrorM: (latSum / latN).toFixed(2),
@@ -131,6 +122,7 @@ const check = (name, ok) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}`); i
 check('traffic keeps moving (avg > 15 km/h)', avgKmh > 15);
 check('no more than 2 car-to-car crashes', carCrashes <= 2);
 check('no red-light running', redRuns === 0);
+check('AI never touches a parked car', parkedHits === 0);
 check('cars stay in lane (mean error < 0.5 m)', latSum / latN < 0.5);
 check('few cars recycled', r.flipped + r.offRoute + r.stuck <= 3);
 console.log(`blocked-by-player: min gap ${minGap.toFixed(2)} m, horns ${horns}, contact ${touched}`);

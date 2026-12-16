@@ -17,6 +17,8 @@
     "test:damage-browser": "node tests/damage-smoke.mjs",
     "shots:damage": "node tests/damage-closeup.mjs",
     "test:traffic-ai": "node tests/traffic-ai-test.mjs",
+    "test:pursuit": "node tests/pursuit-test.mjs",
+    "test:transition": "node tests/transition-test.mjs",
     "test:traffic-browser": "node tests/traffic-smoke.mjs"
   },
   "dependencies": {
