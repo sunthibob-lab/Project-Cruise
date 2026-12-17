@@ -20,6 +20,7 @@ export class Drivetrain {
     this.boost = 0; // extra engine torque fraction from nitrous (0 = none)
     this.torqueScale = 1; // engine damage (misfires, lost power)
     this.engineOn = true; // false = stalled / destroyed
+    this.drifting = false; // set by the vehicle while sliding: the gearbox holds a low gear so the engine can keep the rear loose
   }
 
   get gearCount() {
@@ -90,7 +91,17 @@ export class Drivetrain {
     const rpm = Math.max(roadRpm, Math.min(this.rpm, roadRpm * 1.12));
     // Upshift: near the top of the rev range, based on road speed so that
     // wheelspin doesn't trigger shifts.
-    const upRpm = throttle > 0.2 ? c.autoUpshiftRpm : 3200 + 2400 * throttle;
+    const upRpm = this.drifting ? c.redlineRpm - 80 : throttle > 0.2 ? c.autoUpshiftRpm : 3200 + 2400 * throttle;
+    if (this.drifting && throttle > 0.25 && this.gear > 1) {
+      // Drift gearbox: drop to the lowest gear that still stays inside the rev range, so there is
+      // enough torque at the wheels to keep the rear tires spinning through the slide.
+      const lowerRpm = this.rpmAtSpeed(this.gear - 1, speed);
+      if (lowerRpm < c.redlineRpm * 0.78) {
+        this.shiftTo(this.gear - 1);
+        this.shiftCooldown = c.shiftTime + 0.12;
+        return;
+      }
+    }
     if (!braking && rpm > upRpm && this.gear < this.gearCount && drivenSlip < 0.35) {
       this.shiftTo(this.gear + 1);
       return;

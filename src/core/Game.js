@@ -16,6 +16,8 @@ import { EngineAudio } from '../audio/EngineAudio.js';
 import { Garage } from '../ui/Garage.js';
 import { ScreenFX } from '../fx/ScreenFX.js';
 import { Particles } from '../fx/Particles.js';
+import { TireFX } from '../fx/TireFX.js';
+import { ProvingGround, LabReadout } from '../world/ProvingGround.js';
 import { Debris } from '../fx/Debris.js';
 
 const MAX_STEPS_PER_FRAME = 8;
@@ -67,7 +69,8 @@ export class Game {
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.Fog(0xc9dcea, 180, 820);
-    this.scene.add(makeSky());
+    this.sky = makeSky();
+    this.scene.add(this.sky);
 
     this.camera = new THREE.PerspectiveCamera(68, 1, 0.08, 2000);
 
@@ -87,6 +90,10 @@ export class Game {
     this.physics = await PhysicsWorld.create();
     this.city = new City(this.scene, this.physics);
     this.particles = new Particles(this.scene);
+    this.tireFX = new TireFX(this.scene, this.particles);
+    this.provingGround = new ProvingGround(this.scene, this.physics);
+    this.labReadout = new LabReadout();
+    this.inTestArea = false;
     this.debris = new Debris(this.scene, this.physics);
     this.spawn = this.city.spawnPoint();
     const carId = CAR_BY_ID[this.settings.get('car')] ? this.settings.get('car') : DEFAULT_CAR;
@@ -125,6 +132,7 @@ export class Game {
       onRepair: () => this.repairVehicle(),
       onReset: () => this.resetToSpawn(),
       onGarage: () => this.garage.open('pause'),
+      onTestArea: () => this.toggleTestArea(true),
     });
     this.garage = new Garage(this.ui, this.settings, {
       onDrive: (id, color, mode) => this.driveFromGarage(id, color, mode),
@@ -349,7 +357,8 @@ export class Game {
     this.sun.castShadow = s.shadows;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * s.renderScale);
     this.audio.setVolume(s.volume);
-    this.traffic?.setDensity(TRAFFIC_DENSITY[s.traffic] ?? 24);
+    if (this.inTestArea) this.savedDensity = TRAFFIC_DENSITY[s.traffic] ?? 24; // traffic stays off in the test area
+    else this.traffic?.setDensity(TRAFFIC_DENSITY[s.traffic] ?? 24);
     this.resize();
   }
 
@@ -377,6 +386,30 @@ export class Game {
     this.traffic.postStep();
   }
 
+  /** Go to (or come back from) the handling test area: traffic is paused while you are there. */
+  toggleTestArea(force) {
+    const to = force ?? !this.inTestArea;
+    if (to === this.inTestArea) return;
+    this.inTestArea = to;
+    const v = this.vehicle;
+    if (to) {
+      this.savedDensity = this.traffic.target;
+      if (this.traffic.pursuit.active) this.traffic.endPursuit('escaped');
+      this.traffic.setDensity(0);
+      this.labReadout.reset();
+      this.provingGround.resetCones();
+      const s = this.provingGround.spawn;
+      v.reset(new THREE.Vector3(s.position.x, restHeight(v.cfg) + 0.1, s.position.z), s.yaw);
+      this.tireFX.clear();
+      this.hud.showToast('Handling test area — T to return to the city');
+    } else {
+      this.traffic.setDensity(this.savedDensity ?? TRAFFIC_DENSITY[this.settings.get('traffic')] ?? 24);
+      this.resetToSpawn();
+      this.hud.setLab(null);
+    }
+    this.cameraRig.initialized = false;
+  }
+
   handleActions() {
     const inp = this.input;
     if (this.garage.isOpen) {
@@ -397,6 +430,7 @@ export class Game {
       this.cameraRig.next();
       this.hud.showToast(`Camera: ${this.cameraRig.label}`);
     }
+    if (inp.consume('testArea')) this.toggleTestArea();
     if (inp.consume('reset')) {
       this.vehicle.recover();
       this.cameraRig.initialized = false;
@@ -428,6 +462,7 @@ export class Game {
       vi.steer = axes.steer;
       vi.handbrake = axes.handbrake;
       vi.boost = axes.boost;
+      vi.analog = !!axes.analog;
 
       this.traffic.update(frameDt);
       this.peds.update(frameDt);
@@ -450,6 +485,12 @@ export class Game {
       this.checkStuck(frameDt);
       this.debris.update(frameDt);
       this.updateDamageFX(frameDt);
+      this.tireFX.update(frameDt, this.vehicle);
+      if (this.inTestArea) {
+        this.provingGround.update();
+        this.labReadout.update(frameDt, this.vehicle);
+        this.hud.setLab(this.labReadout.lines(this.vehicle));
+      }
       this.particles.update(frameDt);
     }
     if (this.garage.isOpen) {
@@ -464,6 +505,7 @@ export class Game {
     this.peds.render(this.vehicle.position);
     this.carVisual.setCockpitMode(this.cameraRig.mode === 'cockpit');
     this.cameraRig.update(frameDt, this.vehicle, this.carVisual);
+    this.sky.position.copy(this.camera.position); // the sky dome follows the camera, so it also works far from the city
 
     // Shadow camera follows the car.
     const p = this.carVisual.group.position;

@@ -23,6 +23,10 @@ export class Menu {
       handlers.onReset();
       this.close();
     };
+    root.querySelector('#btn-lab').onclick = () => {
+      handlers.onTestArea();
+      this.close();
+    };
     root.querySelector('#btn-help').onclick = () => this.toggleHelp(true);
     this.repairBtn = root.querySelector('#btn-repair');
     this.repairBtn.onclick = () => {

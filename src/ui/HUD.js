@@ -211,6 +211,20 @@ export class HUD {
     if (u.units.textContent !== t) u.units.textContent = t;
   }
 
+  /** Handling test area readout: pass an array of HTML lines, or null to hide it. */
+  setLab(lines) {
+    if (!this.labEl) {
+      this.labEl = this.root.querySelector('#lab');
+      this.labLines = this.labEl.querySelector('.lab-lines');
+    }
+    if (!lines) {
+      if (this.labOn) { this.labEl.classList.remove('show'); this.labOn = false; }
+      return;
+    }
+    if (!this.labOn) { this.labEl.classList.add('show'); this.labOn = true; }
+    if (this.frame % 3 === 0) this.labLines.innerHTML = lines.map((l) => `<div>${l}</div>`).join('');
+  }
+
   showPursuitResult(outcome) {
     const busted = outcome === 'busted';
     this.pursuitBanner.className = 'show ' + (busted ? 'busted' : 'escaped');

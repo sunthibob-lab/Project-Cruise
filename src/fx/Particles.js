@@ -200,6 +200,14 @@ export class Particles {
     }
   }
 
+  /** Tire smoke (grey-white on tarmac) or dust (coloured) from a wheel that is past its grip. */
+  tireSmoke(p, v, intensity, color = 0xdcdcdc, kind = 1) {
+    _c.setHex(color);
+    _p.set(v.x * 0.35 + rand(-0.5, 0.5), rand(0.4, 1.3), v.z * 0.35 + rand(-0.5, 0.5));
+    const q = _v.set(p.x + rand(-0.15, 0.15), p.y + 0.12, p.z + rand(-0.15, 0.15));
+    this.solid.emit(q, _p, _c, rand(0.45, 0.8), rand(0.9, 1.7), -0.35, 1.2, (0.1 + intensity * 0.2) * kind, 1.7);
+  }
+
   update(dt) {
     this.glow.update(dt);
     this.solid.update(dt);

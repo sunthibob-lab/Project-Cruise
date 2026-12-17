@@ -22,6 +22,11 @@ export class CameraRig {
     this.height = 2;
     this.fov = this.baseFov;
     this.headOffset = new THREE.Vector3();
+    // Smoothed driving state the chase camera reacts to (all framerate independent).
+    this.longG = 0; // + = accelerating
+    this.latG = 0; // + = accelerating to the right
+    this.slideLead = 0;
+    this.shakeT = 0;
     this.initialized = false;
     this.ray = null;
 
@@ -59,6 +64,9 @@ export class CameraRig {
     const carPos = this._carPos.copy(visual.group.position);
     const carQuat = this._carQuat.copy(visual.group.quaternion);
     const speed = vehicle.speed;
+    const a = vehicle.localAccel;
+    this.longG += ((-a.z / 9.81) - this.longG) * damp(2.6, dt);
+    this.latG += ((a.x / 9.81) - this.latG) * damp(2.2, dt);
 
     const fwd = this._v.set(0, 0, -1).applyQuaternion(carQuat);
     const carYaw = Math.atan2(-fwd.x, -fwd.z);
@@ -84,8 +92,10 @@ export class CameraRig {
 
     // Nitro widens the view a little (the sense of speed), smoothly.
     const boost = vehicle.nitro ? vehicle.nitro.level : 0;
-    const targetFov = this.baseFov + Math.min(16, speed * 0.22) + (this.isFirstPerson ? 4 : 0) + boost * 8;
-    this.fov += (targetFov - this.fov) * damp(3, dt);
+    // Speed-sensitive field of view: a smooth saturating curve (no sudden steps) that opens up to ~+15 deg
+    // and eases in slower than it eases out, so the sense of speed builds with the car.
+    const targetFov = this.baseFov + 15 * (1 - Math.exp(-speed / 32)) + (this.isFirstPerson ? 4 : 0) + boost * 7 + Math.max(0, this.longG) * 1.5;
+    this.fov += (targetFov - this.fov) * damp(targetFov > this.fov ? 1.8 : 3, dt);
     if (Math.abs(this.camera.fov - this.fov) > 0.01) {
       this.camera.fov = this.fov;
       this.camera.updateProjectionMatrix();
@@ -101,7 +111,10 @@ export class CameraRig {
       const velYaw = Math.atan2(-v.x, -v.z);
       let d = velYaw - carYaw;
       d = Math.atan2(Math.sin(d), Math.cos(d));
-      targetHeading = carYaw + d * 0.45;
+      // The camera looks partly along the real direction of travel: a little in normal cornering, more
+      // in a slide so the car stays in view and the drift angle is easy to read.
+      const lead = 0.4 + 0.25 * Math.min(1, Math.abs(d) / 0.5);
+      targetHeading = carYaw + d * lead;
     }
     if (vehicle.forwardSpeed < -3) targetHeading = carYaw; // reversing: stay behind
     if (this.lookBack) targetHeading += Math.PI;
@@ -110,8 +123,12 @@ export class CameraRig {
     const dims = visual.dims || { length: 4.38, roofY: 0.665, groundY: -0.6 };
     const roofH = dims.roofY - dims.groundY;
     const sizeK = dims.length - 4.38;
-    const dist = (far ? 8.2 : 5.4) + sizeK * (far ? 1.1 : 0.9) + (roofH - 1.27) * 0.6 + Math.min(speed, 60) * (far ? 0.03 : 0.022);
-    const h = dims.groundY + roofH + (far ? 2.235 : 1.085) + sizeK * 0.1 + Math.min(speed, 60) * 0.004;
+    // Momentum: accelerating pulls the camera back and a little up, braking lets it swing forward and
+    // settle lower (like the real car's nose dipping), within a small, bounded range.
+    const gLong = THREE.MathUtils.clamp(this.longG, -1.3, 1);
+    const dist = (far ? 8.2 : 5.4) + sizeK * (far ? 1.1 : 0.9) + (roofH - 1.27) * 0.6 + Math.min(speed, 60) * (far ? 0.03 : 0.022)
+      + THREE.MathUtils.clamp(gLong * 0.55, -0.6, 0.45);
+    const h = dims.groundY + roofH + (far ? 2.235 : 1.085) + sizeK * 0.1 + Math.min(speed, 60) * 0.004 - THREE.MathUtils.clamp(gLong * 0.07, -0.05, 0.09);
     const lookH = dims.groundY + roofH + 0.185;
 
     if (!this.initialized) {
@@ -125,10 +142,12 @@ export class CameraRig {
     this.heading += dh * damp(this.lookBack ? 30 : 3.2 + speed * 0.04, dt);
     this.height += (carPos.y + h - this.height) * damp(5, dt);
 
+    // Cornering: the camera drifts slightly to the outside of the turn, so the car leans into view.
+    const side = THREE.MathUtils.clamp(-this.latG * 0.45, -0.5, 0.5);
     const desired = this._target.set(
-      carPos.x + Math.sin(this.heading) * dist,
+      carPos.x + Math.sin(this.heading) * dist + Math.cos(this.heading) * side,
       this.height,
-      carPos.z + Math.cos(this.heading) * dist,
+      carPos.z + Math.cos(this.heading) * dist - Math.sin(this.heading) * side,
     );
     const look = this._v.set(carPos.x, carPos.y + lookH, carPos.z);
 
@@ -147,11 +166,13 @@ export class CameraRig {
 
     this.camera.position.copy(desired);
     // Subtle high-speed shake, a touch more under nitro.
-    const boostShake = vehicle.nitro ? vehicle.nitro.level * 0.012 : 0;
-    if (speed > 25 || boostShake > 0) {
-      const s = Math.max(0, speed - 25) * 0.00025 + boostShake;
-      this.camera.position.x += (Math.random() - 0.5) * s;
-      this.camera.position.y += (Math.random() - 0.5) * s;
+    // Smooth (not random) low-amplitude rumble: it grows gently with speed and is stronger under nitro.
+    const boostShake = vehicle.nitro ? vehicle.nitro.level * 0.01 : 0;
+    if (speed > 28 || boostShake > 0) {
+      const s = Math.max(0, speed - 28) * 0.00012 + boostShake;
+      this.shakeT += dt;
+      this.camera.position.x += Math.sin(this.shakeT * 23) * s;
+      this.camera.position.y += Math.sin(this.shakeT * 31 + 1.3) * s;
     }
     this.camera.up.set(0, 1, 0);
     this.camera.lookAt(look.x, look.y + (far ? 0.4 : 0.25), look.z);

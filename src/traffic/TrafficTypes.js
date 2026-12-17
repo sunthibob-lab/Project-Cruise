@@ -5,7 +5,12 @@ import { SEDAN, VAN } from '../vehicle/VehicleConfig.js';
  * All of them are the same Vehicle physics model as the player's cars, scaled
  * from the sedan so springs, dampers, brakes and tires stay balanced per mass.
  */
-const derive = (base, over) => ({ ...base, ...over, tire: { ...base.tire, ...(over.tire || {}) } });
+// The AI drivers' steering and speed controllers were tuned on tires without relaxation lag or slide heat
+// (those belong to the player cars' handling feel), so traffic keeps the instant tire response.
+const AI_TIRE = { relaxLength: 0, slideHeatDrop: 0 };
+const derive = (base, over) => ({ ...base, ...over, tire: { ...base.tire, ...AI_TIRE, ...(over.tire || {}) } });
+const SEDAN_T = derive(SEDAN, {});
+const VAN_T = derive(VAN, {});
 
 /** Scale mass-dependent chassis values from the sedan to a new mass / wheel radius. */
 function heavy(base, mass, wheelRadius, over) {
@@ -132,7 +137,7 @@ export const BUS_T = heavy(SEDAN, 8500, 0.5, {
 // A bus's springs are set so the static compression matches the sedan's (~10 cm).
 BUS_T.springRate = BUS_T.springRate.map((x) => x * 0.95);
 
-export { SEDAN as SEDAN_T, VAN as VAN_T };
+export { SEDAN_T, VAN_T };
 
 const PAINT_COMMON = [0xe9ecef, 0x22262b, 0x8a9199, 0x2f5d9e, 0xb7322c, 0x3f7f4f, 0xd9b44a, 0x5a3f7a, 0xc96a2b, 0x6fa8c8, 0xf2f2ea];
 
@@ -141,11 +146,11 @@ const PAINT_COMMON = [0xe9ecef, 0x22262b, 0x8a9199, 0x2f5d9e, 0xb7322c, 0x3f7f4f
  * comfortable braking, and the mix of driver personalities.
  */
 export const TYPES = {
-  sedan: { cfg: SEDAN, weight: 0.3, cruise: [11.5, 13.5], accel: 2.0, brake: 2.6, paints: PAINT_COMMON, mix: { cautious: 0.3, normal: 0.5, aggressive: 0.2 } },
+  sedan: { cfg: SEDAN_T, weight: 0.3, cruise: [11.5, 13.5], accel: 2.0, brake: 2.6, paints: PAINT_COMMON, mix: { cautious: 0.3, normal: 0.5, aggressive: 0.2 } },
   suv: { cfg: SUV_T, weight: 0.17, cruise: [11.5, 14], accel: 2.0, brake: 2.6, paints: PAINT_COMMON, mix: { cautious: 0.3, normal: 0.55, aggressive: 0.15 } },
   pickup: { cfg: PICKUP_T, weight: 0.13, cruise: [11.5, 14], accel: 1.9, brake: 2.5, paints: [0xb7322c, 0x22262b, 0xe9ecef, 0x3f7f4f, 0x8a9199, 0xd9b44a, 0x2f5d9e], mix: { cautious: 0.25, normal: 0.5, aggressive: 0.25 } },
   sports: { cfg: SPORTS_T, weight: 0.09, cruise: [13.5, 16.5], accel: 3.0, brake: 3.4, paints: [0xd8342c, 0xffd23d, 0x2f8dff, 0xff7a1a, 0xf2f2ea, 0x22262b, 0x7ddc5a], mix: { cautious: 0.05, normal: 0.35, aggressive: 0.6 } },
-  van: { cfg: VAN, weight: 0.14, cruise: [10.5, 12.5], accel: 1.6, brake: 2.4, paints: [0xf2f2ea, 0xe9ecef, 0xd9b44a, 0x2f5d9e, 0xb7322c, 0x8a9199], mix: { cautious: 0.4, normal: 0.5, aggressive: 0.1 } },
+  van: { cfg: VAN_T, weight: 0.14, cruise: [10.5, 12.5], accel: 1.6, brake: 2.4, paints: [0xf2f2ea, 0xe9ecef, 0xd9b44a, 0x2f5d9e, 0xb7322c, 0x8a9199], mix: { cautious: 0.4, normal: 0.5, aggressive: 0.1 } },
   bus: { cfg: BUS_T, weight: 0.08, cruise: [9.5, 10.5], accel: 0.9, brake: 2.0, paints: [0xe8a21a, 0x2f8dff, 0x3f9f5a, 0xc0392b], mix: { cautious: 0.6, normal: 0.4, aggressive: 0 } },
   police: { cfg: POLICE_T, weight: 0.07, cruise: [12.5, 14.5], accel: 2.4, brake: 3.0, paints: [0x1c2230], mix: { cautious: 0, normal: 1, aggressive: 0 } },
 };

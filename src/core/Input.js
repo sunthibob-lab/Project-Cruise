@@ -18,6 +18,7 @@ const ACTIONS = {
   help: ['KeyH'],
   telemetry: ['F3'],
   lookBack: ['KeyB'],
+  testArea: ['KeyT'],
 };
 
 export class Input {

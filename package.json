@@ -18,8 +18,11 @@
     "shots:damage": "node tests/damage-closeup.mjs",
     "test:traffic-ai": "node tests/traffic-ai-test.mjs",
     "test:pursuit": "node tests/pursuit-test.mjs",
+    "test:handling": "node tests/handling-test.mjs",
+    "lab:handling": "node tests/handling-lab.mjs",
     "test:transition": "node tests/transition-test.mjs",
-    "test:traffic-browser": "node tests/traffic-smoke.mjs"
+    "test:traffic-browser": "node tests/traffic-smoke.mjs",
+    "test:handling-browser": "node tests/handling-smoke.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

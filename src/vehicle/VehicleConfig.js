@@ -55,6 +55,8 @@ export const SPORT_COUPE = {
     lowSpeedRef: 3.5, // m/s, regularizes slip at very low speeds
     loadSensitivity: 0.07, // grip drop per extra nominal load (realistic tire load sensitivity)
     rollingResistance: 0.013,
+    slideHeatDrop: 0.16, // extra grip lost by a tire that has been sliding (drift looseness)
+    relaxLength: 0.45, // m, tire force lag when slip changes
   },
   // Rear tires grippier than front -> mild, stable understeer at the limit.
   frontGripScale: 1.0,
@@ -70,6 +72,11 @@ export const SPORT_COUPE = {
   steerReturnSpeed: 5.0,
   // Max steer at speed is derived from the lateral acceleration the tires can support.
   steerLatAccelTarget: 11.5,
+  steerAuthority: 0.8, // share of the tires' lateral limit a held steering key may ask for
+  steerSlipAllowance: 0.16, // share of the peak slip angle added on top of the geometric steering angle
+  driftAssist: 0.9, // counter-steer assist gain
+  driftDamping: 0.16, // counter-steer reaction to how fast the slide angle is growing
+  driftHoldAngle: 0.26, // rad of rear slip the assist holds in a power slide
 
   // ---- Engine ----
   idleRpm: 900,

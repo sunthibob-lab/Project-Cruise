@@ -151,7 +151,8 @@ s = await state();
 check('REPAIR VEHICLE: banner gone, 100%, engine back', !s.banner && s.overall === 1 && s.engineOn && s.hudPct === '100%', `${s.hudPct}`);
 check('repair: dents, cracks and parts restored', s.dented === 0 && !s.crack && s.hidden === 0, JSON.stringify({ dented: s.dented, hidden: s.hidden }));
 await page.keyboard.down('KeyW');
-await page.waitForTimeout(2500);
+// Wait on the car, not the clock: under software rendering the game may run well below real time.
+await page.waitForFunction(() => window.__cruise.vehicle.kmh > 10, null, { timeout: 10000, polling: 200 }).catch(() => {});
 s = await state();
 await page.keyboard.up('KeyW');
 check('repaired car drives again', s.kmh > 10, `${s.kmh} km/h`);

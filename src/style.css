@@ -302,3 +302,11 @@ kbd {
 #pursuit-banner.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 #pursuit-banner.busted { border-color: #ff4d4d; color: #ff6b6b; }
 #pursuit-banner.escaped { border-color: #3ddc84; color: #3ddc84; }
+
+/* ---- Handling test area readout ---- */
+#lab { position: absolute; top: 62px; left: 18px; padding: 9px 14px 10px; border-radius: 12px; background: #0a0e18e0; border: 1px solid #4fd1ff44; display: none; font-size: 13px; line-height: 1.55; color: #e8eef7; backdrop-filter: blur(6px); max-width: 560px; }
+#lab.show { display: block; }
+#lab .lab-title { font-weight: 700; letter-spacing: .08em; font-size: 12px; color: #4fd1ff; margin-bottom: 3px; }
+#lab .lab-title span { font-weight: 400; letter-spacing: 0; color: #9fb0c6; margin-left: 10px; }
+#lab b { color: #9fdcff; font-weight: 600; }
+#lab i { color: #ffb347; font-style: normal; }

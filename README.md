@@ -114,14 +114,35 @@ The car is a single Rapier rigid body with realistic mass (1350 kg), a low cente
 2. **Tires.** The model is combined-slip: slip ratio and slip angle are normalized by their peak values, run through one magic-formula curve, and split back into longitudinal and lateral force. A spinning or locked tire loses side grip, which produces power oversteer and handbrake slides. Tires also lose grip slightly under load, and each surface has its own grip (asphalt, concrete, grass, dirt).
 3. **Wheel spin.** Each wheel's angular velocity is integrated semi-implicitly against drive torque, brake torque and the tire force (secant linearization, three substeps), which keeps it stable even at zero speed. Engine inertia is reflected through the gear ratio.
 4. **Drivetrain.** The engine has a torque curve, rev limiter, engine braking and a slipping launch clutch. RWD uses a limited-slip differential. The gearbox has timed shifts and can be automatic or manual.
-5. **Steering.** Steering is rate-limited. Its maximum angle shrinks with speed, derived from the lateral grip available, and it uses Ackermann geometry.
-6. **Assists** (all can be toggled): ABS (per-wheel pressure modulation), traction control, and countersteer assist (front wheels follow the rear axle's slip angle during a slide).
+5. **Steering.** A held key builds up over about a quarter of a second at parking speeds and more slowly at speed, through a response curve that is gentle around the centre. The maximum angle shrinks with speed so that a held key asks for roughly 80% of the lateral acceleration the front tires can deliver on the current surface; it uses Ackermann geometry and a rack-speed limit. Letting go returns the wheel over about 0.3 s (faster at speed).
+6. **Tire force lag and slide heat.** Lateral force follows the slip angle with a relaxation length (0.3-0.75 m per car), which smooths turn-in. A tire that has been sliding loses a few more percent of grip until it grips up again (slide heat), so a slide settles into a controllable drift instead of snapping back. The front and rear axles are separate tire models (`cfg.rearTire` overrides), so each can have its own peak slip angle and how much grip is left once it lets go.
+7. **Assists** (all can be toggled): ABS, traction control, and the steering assist. The steering assist only acts once the rear is past its grip peak (about 6 degrees of slip). Then it counter-steers like a driver's reflex; with the power on (or the handbrake held) it holds a drift angle instead of straightening the car. Steering into the slide opens the angle, counter-steering closes it, and lifting the throttle brings the car straight. Stability control cuts the power if the rear steps out far beyond a drift, so mistakes do not become spins. While drifting the automatic gearbox holds a low gear.
+8. **Pedals.** Keys are smoothed like real pedals (brake pressure builds in about 0.3 s, throttle in about 0.25 s). The brake pedal becomes reverse only after the car has been stopped for 0.3 s, and reverse speed is limited.
 
-Current bench results: 0–100 km/h in 6.3 s, 100–0 km/h in 35.8 m, about 1.08 g peak lateral grip, about 2.8° body roll at 1 g.
+#### Handling per car
+
+Each car is a different physics configuration, not just a different power figure: front/rear grip balance, rear tire falloff, relaxation length, steering rack speed and authority, spring and anti-roll rates, tire force height, drift hold angle and tyre surface factors. Measured with `npm run lab:handling` (full numbers in the table the lab prints):
+
+| | Starter Coupe | Street Racer | Muscle Car | Supercar | Off-Road SUV |
+|---|---|---|---|---|---|
+| Layout | FWD | RWD | RWD | AWD | AWD |
+| 0-100 km/h | 8.9 s | 5.6 s | 5.2 s | 3.4 s | 9.4 s |
+| 100-0 km/h | 39.6 m | 35.4 m | 40.1 m | 32.2 m | 42.1 m |
+| Body roll, full lock at 100 km/h | 2.2 deg | 1.5 deg | 2.5 deg | 1.1 deg | 2.9 deg |
+| Nose dive, full braking | 1.8 deg | 1.3 deg | 1.7 deg | 1.0 deg | 3.3 deg |
+| Turn-in (yaw 63%, 60 km/h) | 0.32 s | 0.28 s | 0.37 s | 0.25 s | 0.35 s |
+| Lateral grip, held key at 100 km/h | 0.86 g | 1.03 g | 0.78 g | 1.05 g | 0.80 g |
+| Power slide (handbrake, then throttle) | regrips in 0.9 s | slides the whole 6 s test (peak 44 deg) | slides the whole 6 s test (peak 28 deg) | regrips in 0.7 s | regrips in 1.7 s |
+
+#### Handling test area
+
+Press **T** (or *Handling test area* in the pause menu) to go to a proving ground 1.5 km south of the city, with traffic off. It has a 700 m measured straight with a crash wall, a cone slalom, a skidpad, a 120 m drift pad, a bump strip (7 cm and 10 cm humps, a washboard, a kerb-height step and a kicker ramp) and dirt, grass and concrete pads. A readout shows 0-60 / 0-100 times, braking distance and average deceleration, lateral G and the current and best slide angle. Press **F3** for the full telemetry (per-wheel load and slip). Hard-sliding tires leave skid marks and throw smoke (dust on dirt and grass).
+
+Tests: `npm run lab:handling` prints every number above for all five cars; `npm run test:handling` checks them (progressive acceleration and braking, weight transfer, steering response and overshoot, no spins, drifts, surface grip, differences between cars, identical results at 30-144 fps, a 100 km/h wall hit). `npm run test:handling-browser` (needs `npm run dev`) drives the real page: test area, skid marks and smoke, camera FOV and braking reaction, surfaces, and the return to the city.
 
 ### Traffic
 
-Traffic cars are real physics vehicles. They use the same `Vehicle` controller and tire model as the player's car, with sedan (FWD) and van configs and a cheaper single-ray suspension. The AI only operates pedals and a steering angle; it never moves a car directly.
+Traffic cars are real physics vehicles. They use the same `Vehicle` controller and tire model as the player's car, with sedan (FWD) and van configs and a cheaper single-ray suspension. The AI only operates pedals and a steering angle; it never moves a car directly. The handling-feel layers of the player's cars (tire relaxation lag, slide heat, keyboard steering and pedal shaping, drift assist) are switched off for traffic, because the AI's controllers were tuned on the instant tire response.
 
 - **Routes**: right-hand traffic with two lanes each way. Cars pick a move at each intersection and change lanes ahead of it: right turns are taken from the outer lane, left turns (map corners only) from the inner lane. Lane changes are cancelled, or wait if the turn needs them, when the target lane is occupied.
 - **Driving**: pure-pursuit steering from the rear axle, Intelligent Driver Model speed control, and speed limits based on curvature.

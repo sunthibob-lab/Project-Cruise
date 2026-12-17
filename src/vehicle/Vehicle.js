@@ -69,7 +69,11 @@ export class Vehicle {
       .setContactForceEventThreshold(8000);
     this.collider = physics.world.createCollider(colDesc, this.body);
 
-    this.tire = new TireModel(cfg.tire);
+    // Front and rear tires are separate models so each axle can have its own peak slip angle and
+    // how much grip is left once it lets go (cfg.rearTire overrides cfg.tire for the rear axle).
+    this.tireF = new TireModel(cfg.tire);
+    this.tireR = new TireModel({ ...cfg.tire, ...(cfg.rearTire || {}) });
+    this.tire = this.tireF;
     this.drivetrain = new Drivetrain(cfg);
     this.nitro = new Nitro(cfg.boost);
 
@@ -110,6 +114,8 @@ export class Vehicle {
       fx: 0,
       fy: 0,
       sliding: 0, // 0..1 how far past peak grip, for effects/audio
+      heat: 0, // 0..1 how long the tire has been sliding: a slid tire loses some grip until it grips up again
+      slipLatState: 0, // lateral slip with the tire's relaxation lag applied
       driveTorque: 0,
       brakeTorque: 0,
       absFactor: 1,
@@ -117,7 +123,7 @@ export class Vehicle {
     }));
 
     // ---- Controls (set by the game each frame) ----
-    this.input = { throttle: 0, brake: 0, steer: 0, steerAngle: null, handbrake: 0, boost: false, shiftUp: false, shiftDown: false };
+    this.input = { throttle: 0, brake: 0, steer: 0, steerAngle: null, handbrake: 0, boost: false, analog: false, shiftUp: false, shiftDown: false };
     // autoReverse: brake pedal selects reverse when stopped (player convenience; AI turns it off).
     this.assists = { abs: true, tcs: true, steering: true, autoGearbox: true, autoReverse: true };
     // Fewer suspension rays is cheaper (used for AI traffic).
@@ -127,6 +133,9 @@ export class Vehicle {
     this.handbrake = 0;
     this.steerInput = 0;
     this.steerAngle = 0;
+    this.driftAssist = 0; // 0..1 how much the counter-steer assist is currently engaged
+    this.stoppedTime = 0;
+    this.revArm = 0;
     this.tcsFactor = 1;
     this.tcsActive = false;
     this.absActive = false;
@@ -216,12 +225,16 @@ export class Vehicle {
     let brakeIn = inp.brake;
 
     if (dtr.automatic && this.assists.autoReverse) {
-      // GTA-style: brake pedal becomes reverse when stopped, and vice versa.
+      // GTA-style: the brake pedal becomes reverse once the car has actually stopped, and the
+      // throttle becomes drive again. The car must be at rest for a moment first, so braking to a
+      // standstill never kicks you straight backwards.
       const g = dtr.isShifting ? dtr.targetGear : dtr.gear;
+      if (Math.abs(fs) < 0.5) this.stoppedTime += dt; else this.stoppedTime = 0;
       if (g >= 1) {
-        if (fs < 0.6 && inp.brake > 0.1 && inp.throttle < 0.1) dtr.shiftTo(-1);
+        if (fs < 0.6 && inp.brake > 0.1 && inp.throttle < 0.1 && this.stoppedTime > 0.3) dtr.shiftTo(-1);
       } else if (g === -1) {
         if (fs > -0.6 && inp.throttle > 0.1 && inp.brake < 0.1) dtr.shiftTo(1);
+        else if (fs > -0.6 && inp.throttle > 0.1 && this.stoppedTime > 0.3) dtr.shiftTo(1);
         throttleIn = inp.brake;
         brakeIn = inp.throttle;
       }
@@ -231,45 +244,98 @@ export class Vehicle {
     }
     inp.shiftUp = inp.shiftDown = false;
 
-    // Pedal response (keyboards are digital; real pedals are not instant).
-    this.throttle = moveToward(this.throttle, throttleIn, dt * (throttleIn > this.throttle ? 5 : 9));
-    this.brake = moveToward(this.brake, brakeIn, dt * (brakeIn > this.brake ? 7 : 10));
+    // Pedal response: real pedals have travel and the hydraulics need a moment to build pressure, so a
+    // digital key is smoothed. Brakes bite progressively (full pressure in ~0.3 s), the throttle opens
+    // a little quicker, and both release faster than they apply. Analog pedals are only lightly smoothed.
+    // AI drivers (they steer by angle) already plan their own pedal inputs, so they keep the quicker
+    // rates the traffic code was tuned with.
+    if (typeof inp.steerAngle === 'number') {
+      this.throttle = moveToward(this.throttle, throttleIn, dt * (throttleIn > this.throttle ? 5 : 9));
+      this.brake = moveToward(this.brake, brakeIn, dt * (brakeIn > this.brake ? 7 : 10));
+    } else {
+      const pedalK = inp.analog ? 2.2 : 1;
+      this.throttle = moveToward(this.throttle, throttleIn, dt * (throttleIn > this.throttle ? 4.2 * pedalK : 8));
+      this.brake = moveToward(this.brake, brakeIn, dt * (brakeIn > this.brake ? 3.4 * pedalK : 9));
+    }
     this.handbrake = moveToward(this.handbrake, inp.handbrake, dt * 12);
 
     // ---- Steering ----
+    // 1. The driver's wheel (steerInput, -1..1) chases the key / stick. A key press builds up over about
+    //    a quarter second at parking speeds and more slowly at speed, so flicking the key never snaps
+    //    the front wheels to full lock. Releasing returns the wheel faster, and faster still at speed
+    //    (self-aligning torque grows with speed and slip).
     const c = this.cfg;
     const speed = Math.abs(fs);
     const speedT = clamp(speed / 35, 0, 1);
     const target = clamp(inp.steer, -1, 1);
     const returning = Math.abs(target) < Math.abs(this.steerInput) || target * this.steerInput < 0;
+    const buildRate = THREE.MathUtils.lerp(c.steerSpeed, c.steerSpeedHighSpeed, speedT) / c.maxSteerAngle;
     const rate = returning
-      ? c.steerReturnSpeed
-      : THREE.MathUtils.lerp(c.steerSpeed, c.steerSpeedHighSpeed, speedT) / c.maxSteerAngle;
+      ? c.steerReturnSpeed * 0.7 * (1 + 0.6 * speedT) * (target * this.steerInput < 0 ? 1.3 : 1)
+      : buildRate * (inp.analog ? 2.2 : 1);
     this.steerInput = moveToward(this.steerInput, target, rate * dt * this.steerFactor); // bent steering = slower response
 
-    // Speed-sensitive lock: the angle that produces roughly the lateral
-    // acceleration the tires can deliver, plus room for peak slip angle.
+    // 2. Response curve: gentle near the centre for fine control, full range at the ends.
+    const x = this.steerInput, ax = Math.abs(x);
+    const shaped = Math.sign(x) * (0.75 * ax + 0.25 * ax * ax * ax);
+
+    // 3. Steering authority shrinks with speed so a held key can never ask for more than a bit under what
+    //    the tires can deliver: the angle that makes ~80% of the lateral acceleration the tires support
+    //    (scaled by how grippy the surface under the front wheels is), plus a little for slip angle.
+    let surf = 0, nsurf = 0;
+    for (let i = 0; i < 2; i++) if (this.wheels[i].contact && this.wheels[i].surface) { surf += this.wheels[i].surface.grip * (c.tire.surfaceGrip?.[this.wheels[i].surface.name] ?? 1); nsurf++; }
+    const surfGrip = nsurf ? surf / nsurf : 1;
+    const aLim = c.steerLatAccelTarget * (c.steerAuthority ?? 0.8) * Math.pow(Math.min(1.15, surfGrip), 0.8);
     const v2 = Math.max(speed * speed, 1e-3);
-    const gripLimited = Math.atan((c.wheelBase * c.steerLatAccelTarget) / v2) + c.tire.peakSlipAngle * 0.55;
+    const gripLimited = Math.atan((c.wheelBase * aLim) / v2) + c.tire.peakSlipAngle * (c.steerSlipAllowance ?? 0.3);
     const maxSteer = Math.min(c.maxSteerAngle, gripLimited) * (0.75 + 0.25 * this.steerFactor);
-    let angle = -this.steerInput * maxSteer; // +input = right = negative yaw
+    let angle = -shaped * maxSteer; // +input = right = negative yaw
     // Direct steering-angle command (AI drivers): goes through the same rack-speed
     // limit and Ackermann geometry, just bypasses the keyboard smoothing.
     const directSteer = typeof inp.steerAngle === 'number';
     if (directSteer) angle = inp.steerAngle;
 
-    // Countersteer assist: point the front wheels along the rear axle's travel
-    // when the car is sliding, like a driver's instinctive correction.
+    // 4. Counter-steer assist (the "steering assist" setting): when the rear lets go, the front wheels
+    //    are pointed along the direction the car is really travelling, like a driver's reflex. In a
+    //    deliberate slide (rear slip beyond ~9 deg) the driver gets full lock back on top of the assist,
+    //    so steering into / out of the slide still sets the drift angle; the throttle sets how far the
+    //    rear steps out through the tire forces, not through any scripting.
+    let driftTarget = 0;
     if (this.assists.steering && fs > 3 && !directSteer) {
       const slip = this.rearSlipAngle;
-      const assist = clamp(-slip * 0.85, -c.maxSteerAngle, c.maxSteerAngle);
-      // Only blend in once the slide is meaningful, fade in smoothly.
-      const k = clamp((Math.abs(slip) - 0.06) / 0.12, 0, 1);
-      angle += assist * k;
+      // Only once the rear is past its grip peak (ordinary cornering sits at 2-5 deg and must be left alone,
+      // otherwise the assist hunts against the driver).
+      const k = clamp((Math.abs(slip) - 0.1) / 0.08, 0, 1);
+      driftTarget = k;
+      if (k > 0) {
+        const dir = Math.sign(slip);
+        const rearDriven = this.wheels[2].driven;
+        // With the power on (and enough speed) the assist holds a drift angle instead of straightening the
+        // car: the driver's steering sets how big it is. Steering into the slide opens the angle, counter-
+        // steering closes it, and lifting off lets the assist bring the car straight again.
+        const powerOn = Math.max(
+          clamp((this.throttle - 0.4) / 0.4, 0, 1) * (rearDriven ? 1 : 0.55),
+          clamp(this.handbrake * 1.5, 0, 1), // a handbrake turn is a deliberate slide: let it develop
+        ) * clamp((speed - 5) / 6, 0, 1);
+        const hold = (c.driftHoldAngle ?? 0.26) * powerOn * clamp(Math.abs(slip) / 0.14, 0, 1);
+        const intent = shaped * dir; // + = counter-steering
+        const beta = hold * clamp(1 - 0.8 * intent, 0.25, 1.4);
+        // PD control on the slip error: the rate term stops the car rotating past the target angle.
+        const slipRate = (slip - (this._prevRearSlip ?? slip)) / dt;
+        const err = slip - dir * beta;
+        const over = Math.abs(slip) > beta; // past the target angle: catch it harder than we hold it
+        const assist = clamp(-(err * (c.driftAssist ?? 0.9) * (over ? 1.7 : 1) + slipRate * (c.driftDamping ?? 0.16)), -c.maxSteerAngle, c.maxSteerAngle);
+        // The driver's own input still acts directly, but fades out as the slide gets big enough to become a
+        // spin, so steering "into" a slide can open the angle yet never throw the car round.
+        const free = -shaped * c.maxSteerAngle * 0.18 * clamp(1 - (Math.abs(slip) - 0.35) / 0.25, 0, 1);
+        angle = THREE.MathUtils.lerp(angle, assist + free, k);
+      }
     }
+    this._prevRearSlip = this.rearSlipAngle;
+    this.driftAssist += (driftTarget - this.driftAssist) * Math.min(1, dt * 8);
     angle = clamp(angle, -c.maxSteerAngle, c.maxSteerAngle);
-    // Steering rack speed limit.
-    this.steerAngle = moveToward(this.steerAngle, angle, dt * 7 * this.steerFactor);
+    // Steering rack speed limit (slower at speed: the rack is heavier and the car is heavier).
+    this.steerAngle = moveToward(this.steerAngle, angle, dt * (directSteer ? 7 : 7 - 2.5 * speedT) * this.steerFactor);
 
     // Ackermann: inner wheel turns more.
     const a = this.steerAngle;
@@ -433,6 +499,13 @@ export class Vehicle {
       this.tcsActive = false;
     }
 
+    // Stability control: if the rear steps out well beyond a controllable drift angle, the power is cut
+    // until it comes back, so a drift can be held but a mistake does not turn into a spin.
+    if (this.assists.tcs && this.forwardSpeed > 3 && this.handbrake < 0.2) {
+      const over = clamp((Math.abs(this.rearSlipAngle) - (c.driftHoldAngle ?? 0.26) * 1.25) / 0.3, 0, 0.9);
+      thr *= 1 - over;
+    }
+
     // ---- Nitrous: only injects while the engine is pulling forward in gear ----
     const dtr = this.drivetrain;
     const wantBoost = !!this.input.boost && this.throttle > 0.3 && dtr.gear > 0 && this.handbrake < 0.3;
@@ -445,6 +518,15 @@ export class Vehicle {
       const limit = (c.topSpeedKmh * this.topSpeedFactor * (1 + boostLevel * this.nitro.cfg.topSpeedBonus)) / 3.6;
       thr *= clamp((limit + 0.3 - this.forwardSpeed) / 1.0, 0, 1);
     }
+
+    // Drift state for the gearbox: handbrake or a rear axle sliding beyond ~8 deg, held for a moment so
+    // the box doesn't hunt between gears mid-slide.
+    if (this.handbrake > 0.2 || (Math.abs(this.rearSlipAngle) > 0.14 && this.forwardSpeed > 4)) this.driftHold = 1.0;
+    else this.driftHold = Math.max(0, (this.driftHold || 0) - dt);
+    dtr.drifting = this.driftHold > 0;
+
+    // Reverse is limited like a real car's (low gearing and a speed cut), so it never feels like a rocket.
+    if (dtr.gear === -1) thr *= clamp(((c.reverseTopKmh ?? 38) / 3.6 - (-this.forwardSpeed) ) / 1.5, 0, 1);
 
     const clutchOverride = this.handbrake > 0.3 ? 0 : 1;
     const axleTorque = this.drivetrain.update(dt, thr, avgOmega, this.forwardSpeed, clutchOverride, maxSlip, this.brake > 0.1);
@@ -460,11 +542,12 @@ export class Vehicle {
 
     // ---- 4. Tires ----
     this.absActive = false;
-    const cfgT = c.tire;
-    const tanPeakAngle = Math.tan(cfgT.peakSlipAngle);
     const SUB = 3;
     const h = dt / SUB;
     for (const w of this.wheels) {
+      const tire = w.isFront ? this.tireF : this.tireR;
+      const cfgT = tire.p;
+      const tanPeakAngle = Math.tan(cfgT.peakSlipAngle);
       const rad = w.radius;
       const inertia = c.wheelInertia + (w.driven ? coupledInertia : 0);
       // Brake torque
@@ -482,6 +565,8 @@ export class Vehicle {
         w.spin += w.omega * dt;
         w.fx = w.fy = 0;
         w.sliding = 0;
+        w.heat = Math.max(0, w.heat - dt * 1.5);
+        w.slipLatState = 0;
         continue;
       }
 
@@ -506,12 +591,20 @@ export class Vehicle {
       const surf = w.surface;
       // Tire compound vs. surface (e.g. all-terrain tires bite better on grass and dirt).
       const surfGrip = surf.grip * (cfgT.surfaceGrip?.[surf.name] ?? 1);
-      const muLat = this.tire.frictionCoefficient(w.load, w.nominalLoad, surfGrip) * w.gripScale;
+      // A tire that has been sliding is hot and greasy: it keeps `slideHeat.drop` less grip until it grips
+      // up again, which makes a slide settle into a controllable drift rather than flick back instantly.
+      const heatDrop = 1 - (cfgT.slideHeatDrop ?? 0.1) * w.heat;
+      const muLat = tire.frictionCoefficient(w.load, w.nominalLoad, surfGrip) * w.gripScale * heatDrop;
       const muLong = muLat * cfgT.muLongScale;
       const fzLat = muLat * w.load;
       const fzLong = muLong * w.load;
-      const sy = vLat / vRef / tanPeakAngle;
-  
+      // Tire relaxation: lateral force follows the slip angle with a lag of about one relaxation
+      // length of rolling, which smooths turn-in and removes the jitter of an instantaneous model.
+      const syRaw = vLat / vRef / tanPeakAngle;
+      const relaxK = Math.min(1, (dt * Math.max(Math.abs(vLong), 5)) / (cfgT.relaxLength ?? 0.45));
+      w.slipLatState += (syRaw - w.slipLatState) * relaxK;
+      const sy = w.slipLatState;
+
       // ABS: per-wheel pressure modulation that holds slip near the peak.
       if (this.assists.abs && brakeT > 0 && this.handbrake < 0.1 && Math.abs(vLong) > 1.0) {
         const curSlip = ((w.omega * rad - vLong) / vRef) * Math.sign(vLong);
@@ -529,7 +622,7 @@ export class Vehicle {
         // slope, then integrate wheel spin implicitly (stable at any speed).
         let sx = (w.omega * rad - vLong) / vRef / cfgT.peakSlipRatio;
         let rho = Math.hypot(sx, sy);
-        const K = (fzLong * this.tire.secant(rho)) / (vRef * cfgT.peakSlipRatio);
+        const K = (fzLong * tire.secant(rho)) / (vRef * cfgT.peakSlipRatio);
         const drive = w.driven ? w.driveTorque : 0;
         const denom = inertia + h * K * rad * rad;
         const base = inertia * w.omega + h * K * vLong * rad;
@@ -543,7 +636,7 @@ export class Vehicle {
 
         sx = (w.omega * rad - vLong) / vRef / cfgT.peakSlipRatio;
         rho = Math.hypot(sx, sy);
-        const f = this.tire.secant(rho);
+        const f = tire.secant(rho);
         fxSum += fzLong * f * sx;
         fySum += -fzLat * f * sy;
       }
@@ -559,6 +652,8 @@ export class Vehicle {
       w.slipAngle = Math.atan2(vLat, Math.abs(vLong));
       const sxN = w.slipRatio / cfgT.peakSlipRatio;
       w.sliding = clamp(Math.hypot(sxN, sy) - 1, 0, 3);
+      // Heat builds while the tire is well past its peak and cools off once it grips again.
+      w.heat = clamp(w.heat + (w.sliding > 0.5 ? Math.min(1, w.sliding - 0.4) * 2.2 : -1.3) * dt, 0, 1);
       w.spin += w.omega * dt;
 
       // Apply tire force at the contact patch, lifted slightly toward the CoM.
