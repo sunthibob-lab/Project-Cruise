@@ -1,52 +1,52 @@
 {
   "starter": {
-    "zeroTo100": 8.88,
+    "zeroTo100": 8.85,
     "zeroTo160": null,
     "topSpeed": 159,
-    "brake100": 39.9,
-    "lateralG": 0.9,
+    "brake100": 40,
+    "lateralG": 1.04,
     "boostGain": 44,
-    "grass0to60": 7.33,
-    "grassLateralG": 0.55
-  },
-  "street": {
-    "zeroTo100": 5.55,
-    "zeroTo160": 11.23,
-    "topSpeed": 219,
-    "brake100": 35.9,
-    "lateralG": 1.03,
-    "boostGain": 46,
-    "grass0to60": 6.79,
+    "grass0to60": 7.34,
     "grassLateralG": 0.59
   },
+  "street": {
+    "zeroTo100": 5.53,
+    "zeroTo160": 11.21,
+    "topSpeed": 219,
+    "brake100": 35.6,
+    "lateralG": 1.17,
+    "boostGain": 49,
+    "grass0to60": 6.28,
+    "grassLateralG": 0.67
+  },
   "muscle": {
-    "zeroTo100": 5.24,
-    "zeroTo160": 10.5,
+    "zeroTo100": 5.18,
+    "zeroTo160": 10.43,
     "topSpeed": 199,
-    "brake100": 40.6,
-    "lateralG": 0.84,
+    "brake100": 39.7,
+    "lateralG": 0.95,
     "boostGain": 41,
-    "grass0to60": 5.2,
-    "grassLateralG": 0.5
+    "grass0to60": 5.83,
+    "grassLateralG": 0.55
   },
   "super": {
-    "zeroTo100": 3.4,
-    "zeroTo160": 6.32,
+    "zeroTo100": 3.39,
+    "zeroTo160": 6.31,
     "topSpeed": 289,
     "brake100": 32.6,
-    "lateralG": 1.05,
+    "lateralG": 1.26,
     "boostGain": 42,
-    "grass0to60": 3.43,
-    "grassLateralG": 0.57
+    "grass0to60": 3.5,
+    "grassLateralG": 0.72
   },
   "suv": {
     "zeroTo100": 9.44,
     "zeroTo160": 24.29,
     "topSpeed": 174,
-    "brake100": 42.5,
-    "lateralG": 0.84,
+    "brake100": 42.4,
+    "lateralG": 0.93,
     "boostGain": 43,
-    "grass0to60": 4.63,
-    "grassLateralG": 0.7
+    "grass0to60": 4.64,
+    "grassLateralG": 0.79
   }
 }

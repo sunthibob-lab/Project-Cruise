@@ -30,6 +30,7 @@ npm run test:transition     # simplified <-> full physics switching (no pops)
 npm run test:handling       # handling numbers for all five cars
 npm run test:fuel           # fuel burn, limp power when empty, refuelling, traffic unaffected
 npm run test:nav            # GPS routing on the road grid, turn instructions, every place reachable
+npm run test:course         # every car through the driving course: U-turn, parking, junction, slalom, fast corner
 npm run bench:cars          # like test:cars, and rewrites src/vehicle/car-stats.json
 ```
 
@@ -47,6 +48,7 @@ npm run test:hud              # fuel gauge and warnings, gear box, condition pan
 npm run test:gps              # minimap, full map, waypoints (mouse / keys / controller), guidance, arrival
 npm run test:services         # refuel, repair, car wash and dirt, parking (survives a reload), garages, fast travel
 npm run test:garage-extras    # wheels, rim finishes, favourites + filter, specs, drag to rotate, controller
+npm run test:course-browser   # test-area zone picker (mouse / keys / controller), keyboard U-turn, steering settings
 npm run shots:damage          # close-up damage screenshots -> tests/tmp/
 ```
 
@@ -111,6 +113,8 @@ src/
   fx/ScreenFX.js          speed lines and nitro vignette (2D overlay)
   fx/Particles.js         pooled sparks, dust, glass, paint chunks, engine smoke (2 draw calls)
   fx/Debris.js            detached parts as Rapier rigid bodies
+  world/ProvingGround.js  handling test area, its readout and zones
+  world/DrivingCourse.js  driving course in the test area (parking, U-turn street, slalom, junction, fast corner)
   ui/Garage.js            garage screen: turntable preview, stats, paint, wheels, favourites, car swap
   ui/Menu.js              menu screens (title, pause, settings, controls, map, dialogs), keyboard / controller navigation
   ui/SettingsPanel.js     tabbed settings, graphics presets
@@ -153,10 +157,10 @@ The car is a single Rapier rigid body with realistic mass (1350 kg), a low cente
 1. **Suspension.** Each wheel casts three rays (center, front and back of the tire's lower arc). The highest required wheel position wins, so wheels roll smoothly up curbs. Each wheel then gets a spring, a damper (separate bump and rebound rates), anti-roll bars and a bump stop. The resulting load is the tire's normal force, so weight transfer under braking, acceleration and cornering emerges by itself.
 2. **Tires.** The model is combined-slip: slip ratio and slip angle are normalized by their peak values, run through one magic-formula curve, and split back into longitudinal and lateral force. A spinning or locked tire loses side grip, which produces power oversteer and handbrake slides. Tires also lose grip slightly under load, and each surface has its own grip (asphalt, concrete, grass, dirt).
 3. **Wheel spin.** Each wheel's angular velocity is integrated semi-implicitly against drive torque, brake torque and the tire force (secant linearization, three substeps), which keeps it stable even at zero speed. Engine inertia is reflected through the gear ratio.
-4. **Drivetrain.** The engine has a torque curve, rev limiter, engine braking and a slipping launch clutch. RWD uses a limited-slip differential. The gearbox has timed shifts and can be automatic or manual.
-5. **Steering.** A held key builds up over about a fifth of a second at parking speeds and more slowly at speed, through a response curve that is only slightly softened around the centre. The player cars have about 39 degrees of lock (traffic 35). The maximum angle shrinks with speed so that a held key asks for roughly 85-100% of the lateral acceleration the front tires can deliver on the current surface (never more than their real grip), plus some slip angle on top in slow and medium corners; that extra fades out above about 70 km/h and while sliding, so fast direction changes stay calm and handbrake turns do not get wider. An understeer assist eases the lock back when the front tires are pushed past their grip peak, so winding on more lock never makes the car plough wide. It does not act while the rear is sliding. Ackermann geometry and a rack-speed limit apply. Letting go returns the wheel over about 0.3 s (faster at speed).
-6. **Tire force lag and slide heat.** Lateral force follows the slip angle with a relaxation length (0.3-0.75 m per car), which smooths turn-in. A tire that has been sliding loses a few more percent of grip until it grips up again (slide heat), so a slide settles into a controllable drift instead of snapping back. The front and rear axles are separate tire models (`cfg.rearTire` overrides), so each can have its own peak slip angle and how much grip is left once it lets go.
-7. **Assists** (all can be toggled): ABS, traction control, and the steering assist. The steering assist only acts once the rear is past its grip peak (about 6 degrees of slip). Then it counter-steers like a driver's reflex; with the power on (or the handbrake held) it holds a drift angle instead of straightening the car. Steering into the slide opens the angle, counter-steering closes it, and lifting the throttle brings the car straight. Stability control cuts the power if the rear steps out far beyond a drift (fully while the slide is still growing, partly once it is coming back), so mistakes do not become spins. While drifting the automatic gearbox holds a low gear, but never 1st, which has no rev headroom for a slide.
+4. **Drivetrain.** The engine has a torque curve, rev limiter, engine braking and a slipping launch clutch. Driven axles have a clutch-type limited-slip differential: how hard it can lock depends on the torque going through it (plus a small preload), so under power both wheels drive, but off the throttle and in tight turns the outer wheel can run faster than the inner one instead of dragging it into wheelspin. The gearbox has timed shifts and can be automatic or manual.
+5. **Steering.** A held key reaches full lock in about 0.15 s at parking speeds and more gradually at speed, through a response curve that is only slightly softened around the centre. The player cars have 38-46 degrees of lock depending on the car (traffic 35) with strong Ackermann geometry, so the inside wheel turns tighter and nothing scrubs in a U-turn. The maximum angle shrinks progressively with speed so that a held key asks for about what the front tires can deliver on the current surface, plus up to 60% of their peak slip angle in slow and medium corners; that extra fades out between about 50 and 110 km/h and while sliding, so fast direction changes stay calm and handbrake turns do not get wider. An understeer assist eases the lock back when the front tires are pushed past their grip peak, so winding on more lock never makes the car plough wide. It does not act while the rear is sliding. A rack-speed limit applies. Letting go returns the wheel to the centre in about 0.2 s (faster at speed); reversing the key crosses the centre faster still, which makes countersteering easy. Settings → Gameplay has *Steering sensitivity* (how fast the wheel turns) and *Steering self-centring* (how fast it comes back).
+6. **Tire force lag and slide heat.** Lateral force follows the slip angle with a relaxation length (0.28-0.75 m per car), which smooths turn-in. A tire that has been sliding loses a few more percent of grip until it grips up again (slide heat), so a slide settles into a controllable drift instead of snapping back. The front and rear axles are separate tire models (`cfg.rearTire` overrides), so each can have its own peak slip angle and how much grip is left once it lets go.
+7. **Assists** (all can be toggled): ABS, traction control, and the steering assist. The steering assist only acts once the rear is past its grip peak (about 6 degrees of slip). Then it counter-steers like a driver's reflex; with the power on (or the handbrake held) it holds a drift angle instead of straightening the car. Steering into the slide opens the angle, counter-steering closes it, and lifting the throttle brings the car straight. Stability control cuts the power if the rear steps out far beyond a drift (fully while the slide is still growing, partly once it is coming back), and a stability brake compares the car's yaw rate with the one the steering asks for: if the car rotates faster than that with the rear sliding out, it brakes the outer front wheel (through the tire model, like any brake) so the rotation is caught before it becomes a spin. Both stay out of the way of slides started with the handbrake, so drifting still works; traction control then allows more wheelspin, like a car's sport mode. While drifting the automatic gearbox holds a low gear, but never 1st, which has no rev headroom for a slide.
 8. **Pedals.** Keys are smoothed like real pedals (brake pressure builds in about 0.3 s, throttle in about 0.25 s). The brake pedal becomes reverse only after the car has been stopped for 0.3 s, and reverse speed is limited.
 
 #### Handling per car
@@ -166,19 +170,70 @@ Each car is a different physics configuration, not just a different power figure
 | | Starter Coupe | Street Racer | Muscle Car | Supercar | Off-Road SUV |
 |---|---|---|---|---|---|
 | Layout | FWD | RWD | RWD | AWD | AWD |
-| 0-100 km/h | 8.9 s | 5.6 s | 5.2 s | 3.4 s | 9.4 s |
-| 100-0 km/h | 39.6 m | 35.4 m | 40.1 m | 32.2 m | 42.1 m |
-| Body roll, full lock at 100 km/h | 2.4 deg | 1.6 deg | 2.9 deg | 1.2 deg | 3.2 deg |
-| Nose dive, full braking | 1.8 deg | 1.3 deg | 1.7 deg | 1.0 deg | 3.3 deg |
-| Turn-in (yaw 63%, 60 km/h) | 0.28 s | 0.25 s | 0.32 s | 0.22 s | 0.30 s |
-| Lateral grip, held key at 100 km/h | 0.95 g | 1.08 g | 0.88 g | 1.09 g | 0.89 g |
-| Power slide (handbrake, then throttle) | regrips in 0.9 s | slides the whole 6 s test (peak 47 deg) | slides the whole 6 s test (peak 32 deg) | regrips in 0.7 s | regrips in 1.3 s |
+| 0-100 km/h | 8.9 s | 5.5 s | 5.2 s | 3.4 s | 9.4 s |
+| 100-0 km/h | 39.2 m | 35.3 m | 39.2 m | 31.9 m | 42.0 m |
+| Turning circle, wall to wall | 10.0 m | 9.7 m | 11.8 m | 10.8 m | 12.0 m |
+| Body roll, full lock at 100 km/h | 2.7 deg | 1.8 deg | 3.2 deg | 1.4 deg | 3.5 deg |
+| Nose dive, full braking | 1.8 deg | 1.3 deg | 1.8 deg | 1.0 deg | 3.4 deg |
+| Turn-in (yaw 63%, 60 km/h) | 0.25 s | 0.22 s | 0.28 s | 0.22 s | 0.28 s |
+| Lateral grip, held key at 100 km/h | 1.07 g | 1.20 g | 0.97 g | 1.30 g | 0.97 g |
+| Power slide (handbrake, then throttle) | regrips in 0.8 s | slides the whole 6 s test (peak 51 deg) | slides the whole 6 s test (peak 35 deg) | regrips in 0.6 s | regrips in 1.2 s |
 
 #### Handling test area
 
-Press **T** (or *Handling test area* in the pause menu) to go to a proving ground 1.5 km south of the city, with traffic off. It has a 700 m measured straight with a crash wall, a cone slalom, a skidpad, a 120 m drift pad, a bump strip (7 cm and 10 cm humps, a washboard, a kerb-height step and a kicker ramp) and dirt, grass and concrete pads. A readout shows 0-60 / 0-100 times, braking distance and average deceleration, lateral G and the current and best slide angle. Press **F3** for the full telemetry (per-wheel load and slip). Hard-sliding tires leave skid marks and throw smoke (dust on dirt and grass).
+Press **T** (or *Handling test area* in the pause menu) to go to a proving ground 1.5 km south of the city, with traffic off. Press **M** (controller: D-pad down) there to jump to a zone:
+
+- a 700 m **measured straight** with a crash wall, a cone slalom, a skidpad, a 120 m drift pad, a bump strip (7 cm and 10 cm humps, a washboard, a kerb-height step and a kicker ramp) and dirt, grass and concrete pads;
+- **parking**: eight 2.5 m bays between parked cars, and a 7 m parallel-parking gap against a kerb;
+- a **U-turn street**, 12 m kerb to kerb with raised kerbs (city streets are 16 m);
+- a **tight slalom**, eight cones 12 m apart;
+- a **tight intersection**: two 9 m streets with raised corners and a 4 m kerb radius;
+- a **high-speed corner**: a 180-degree, 75 m radius sweeper with a run-up straight.
+
+A readout shows 0-60 / 0-100 times, braking distance and average deceleration, the turning circle (wall to wall, while turning slowly on full lock) and the tightest one so far, lateral G and the current and best slide angle. Press **F3** for the full telemetry (per-wheel load and slip). Hard-sliding tires leave skid marks and throw smoke (dust on dirt and grass).
 
 Tests: `npm run lab:handling` prints every number above for all five cars; `npm run test:handling` checks them (progressive acceleration and braking, weight transfer, steering response and overshoot, no spins, drifts, surface grip, differences between cars, identical results at 30-144 fps, a 100 km/h wall hit). `npm run test:handling-browser` (needs `npm run dev`) drives the real page: test area, skid marks and smoke, camera FOV and braking reaction, surfaces, and the return to the city.
+
+`npm run test:course` drives every car through the course with a scripted player that only uses the player's controls (steer, throttle, brake): turning circle forwards and in reverse, a U-turn in the 12 m street without touching a kerb, nose-first into a bay between two cars and back out on full lock, right and left turns at the tight intersection staying in lane, the tight slalom without hitting a cone, and the fast corner at about 82% of the car's grip without leaving the lane or sliding. `npm run test:course-browser` checks the zone picker (mouse, keyboard, controller), a real keyboard U-turn with the turning-circle readout, controller steering, and that the steering settings reach the car and are saved.
+
+#### Steering and handling update (what changed and why)
+
+Measured before the change, the cars already turned tightly at walking pace. They felt wide and hard to control for other reasons:
+- At 25-50 km/h the steering cap only let the front tires use about a third of their slip angle, and the player cars had 0.85-0.95 g of lateral grip: wide at junctions.
+- The limited-slip differential locked on wheel-speed difference alone, so in tight turns it dragged the unloaded inner wheel into wheelspin. Traction control then cut the power and the car scrubbed and bogged down.
+- Nothing caught a rotation before it became a slide.
+
+What changed (player cars only; traffic keeps its tuning):
+
+| Parameter | Before | After |
+|---|---|---|
+| Full lock (`maxSteerAngle`) | 0.68 rad (39 deg), SUV 0.65 | Starter 0.78, Street 0.80, Muscle 0.70, Supercar 0.74, SUV 0.66 |
+| Ackermann | 0.6 | 0.85 |
+| Slip allowance on top of the grip-limited angle | 0.36 x peak, fading to 50% from 70 km/h | 0.6 x peak, fading to 30% between 50 and 110 km/h |
+| Steering authority (share of tire grip a held key asks for) | 0.87-1.02 | 0.95-1.02 |
+| Rack speed, parking / high speed (rad/s) | Starter 4.0/1.4, Street 4.6/1.25, Muscle 3.5/1.05, Supercar 4.6/1.6, SUV 3.6/1.2 | 5.2/1.6, 5.8/1.5, 4.5/1.05, 5.6/1.9, 4.0/1.3 |
+| Centring speed (per second of wheel travel) | 3.5 | 4.6 (Muscle 4.0, SUV 4.2), adjustable 50-160% |
+| Lateral tire grip (`mu`); `muLongScale` lowered so braking and traction stay the same | 1.00 / 1.13 / 1.08 / 1.24 / 0.97 | 1.15 / 1.28 / 1.17 / 1.40 / 1.07 |
+| Rear grip balance (`rearGripScale`) | 1.10 / 1.05 / 1.12 / 1.07 / 1.06 | 1.12 / 1.08 / 1.14 / 1.09 / 1.08 |
+| Low-speed tire regularisation (`lowSpeedRef`) | 3.5 m/s | 2.2 m/s (crisper at parking speeds) |
+| Rear tire lag (`relaxLength`), Muscle / SUV | 0.6 / 0.75 m | 0.42 / 0.45 m (rear follows quick direction changes) |
+| Rear slide heat, Street / Muscle | 0.27 / 0.2 | 0.4 / 0.32 (once sliding on purpose, the rear stays loose) |
+| Limited-slip differential | locks on speed difference only (up to 2000 Nm) | also limited to 40 Nm + 30% of the axle torque |
+| Stability brake | none | brakes the outer front wheel when the car over-rotates with the rear sliding |
+| Settings | Steering sensitivity 50-150% | Steering sensitivity 50-180%, new Steering self-centring 50-160% |
+
+Measured effect (`npm run lab:handling`, `npm run test:course`; the course was run on both versions):
+
+| | Before | After |
+|---|---|---|
+| Turning circle, wall to wall | 11.1-12.4 m | 9.7-12.0 m |
+| Street width used by a U-turn | 10.0-11.3 m | 8.4-10.8 m |
+| Path radius, held key at 40 km/h (Starter) | 13.4 m | 11.9 m |
+| Lateral grip at 100 km/h | 0.88-1.09 g | 0.97-1.30 g |
+| Tight slalom, cones hit (all five cars) | 5 | 0 |
+| Wheel centred / car settled after letting go at 120 km/h | 0.12 / 0.31-0.55 s | 0.09-0.11 / 0.28-0.48 s |
+| Full lock + full throttle at 50 km/h, assists on (test coupe) | 12 deg body slip | 9 deg |
+| 0-100 km/h, 100-0 km/h braking | | unchanged (within 0.05 s and 0.9 m) |
 
 ### Traffic
 

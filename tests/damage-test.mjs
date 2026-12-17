@@ -13,9 +13,11 @@ const check = (name, ok, detail = '') => {
 const f2 = (x) => x.toFixed(2);
 
 /** Flat pad with a concrete wall across z = -60 (front face at z = -59). */
-async function makeWorld({ wall = true } = {}) {
+async function makeWorld({ wall = true, long = false } = {}) {
   const physics = await PhysicsWorld.create();
-  physics.addStaticBox(0, -0.5, 0, 800, 0.5, 800, SURFACES.asphalt);
+  // `long`: a 5 km runway north (-z) for top-speed runs, so no car drives off the edge and falls.
+  if (long) physics.addStaticBox(0, -0.5, -2000, 800, 0.5, 2800, SURFACES.asphalt);
+  else physics.addStaticBox(0, -0.5, 0, 800, 0.5, 800, SURFACES.asphalt);
   if (wall) physics.addStaticBox(0, 3, -60, 30, 3, 1, SURFACES.concrete);
   return physics;
 }
@@ -186,7 +188,7 @@ let moderate;
 // --------------------------------------------------------------------- 7. engine damage & failure
 {
   // Engine damage reduces acceleration and top speed.
-  const physics = await makeWorld({ wall: false });
+  const physics = await makeWorld({ wall: false, long: true });
   const a = rig(physics, CAR_BY_ID.starter, new THREE.Vector3(0, 0, 0));
   const b = rig(physics, CAR_BY_ID.starter, new THREE.Vector3(10, 0, 0));
   const step = stepper(physics, [a.car, b.car]);
@@ -202,7 +204,8 @@ let moderate;
     if (tb === null && b.car.kmh >= 80) tb = t;
   });
   check('damaged engine (35%): slower 0-80 km/h', tb === null || tb > ta * 1.4, `healthy ${f2(ta)} s, damaged ${tb === null ? 'never' : f2(tb) + ' s'}`);
-  check('damaged engine: lower top speed', b.car.kmh < a.car.kmh * 0.85, `healthy ${a.car.kmh.toFixed(0)} km/h, damaged ${b.car.kmh.toFixed(0)} km/h`);
+  const va = a.car.forwardSpeed * 3.6, vb = b.car.forwardSpeed * 3.6;
+  check('damaged engine: lower top speed', vb < va * 0.85 && a.car.position.y > 0, `healthy ${va.toFixed(0)} km/h, damaged ${vb.toFixed(0)} km/h`);
 
   // A front-end crash at 110 km/h destroys the engine.
   const { car, events, step: st } = await wallHit('starter', 110);

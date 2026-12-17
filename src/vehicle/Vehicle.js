@@ -135,6 +135,9 @@ export class Vehicle {
     this.steerInput = 0;
     this.steerAngle = 0;
     this.driftAssist = 0; // 0..1 how much the counter-steer assist is currently engaged
+    this.slideIntent = 0; // 0..1 the driver is drifting on purpose (handbrake), see processControls
+    this.escActive = false;
+    this.escBrake = [0, 0, 0, 0]; // per-wheel brake torque from the stability control (Nm)
     this.stoppedTime = 0;
     this.understeerCap = cfg.maxSteerAngle; // lock limit set by the understeer assist
     this.revArm = 0;
@@ -261,20 +264,28 @@ export class Vehicle {
       this.brake = moveToward(this.brake, brakeIn, dt * (brakeIn > this.brake ? 3.4 * pedalK : 9));
     }
     this.handbrake = moveToward(this.handbrake, inp.handbrake, dt * 12);
+    // A slide the driver started on purpose (handbrake) stays "intended" while it is held with the throttle,
+    // so the stability brake below leaves drifts alone and only catches slides nobody asked for.
+    if (this.handbrake > 0.3) this.slideIntent = 1;
+    else if (this.slideIntent > 0 && Math.abs(this.rearSlipAngle) > 0.08 && this.throttle > 0.25 && fs > 3) this.slideIntent = Math.max(this.slideIntent, 0.6); // only a slide the handbrake began
+    else this.slideIntent = Math.max(0, this.slideIntent - dt * 1.2);
 
     // ---- Steering ----
-    // 1. The driver's wheel (steerInput, -1..1) chases the key / stick. A key press builds up over about
-    //    a quarter second at parking speeds and more slowly at speed, so flicking the key never snaps
-    //    the front wheels to full lock. Releasing returns the wheel faster, and faster still at speed
-    //    (self-aligning torque grows with speed and slip).
+    // 1. The driver's wheel (steerInput, -1..1) chases the key / stick. A key press reaches full lock in
+    //    about 0.15 s at parking speeds and more gradually at speed (cfg.steerSpeed / steerSpeedHighSpeed are
+    //    rack rates in rad/s of wheel angle), so a tap gives a small, predictable correction and a held key
+    //    never snaps the wheels over. Letting go returns the wheel to the centre (self-aligning torque,
+    //    stronger at speed); the "self-centring" setting scales that. Reversing the key crosses the centre
+    //    quicker still, which is what makes countersteering easy on a keyboard.
     const c = this.cfg;
     const speed = Math.abs(fs);
     const speedT = clamp(speed / 35, 0, 1);
     const target = clamp(inp.steer, -1, 1);
-    const returning = Math.abs(target) < Math.abs(this.steerInput) || target * this.steerInput < 0;
+    const crossing = target * this.steerInput < 0;
+    const returning = Math.abs(target) < Math.abs(this.steerInput) || crossing;
     const buildRate = THREE.MathUtils.lerp(c.steerSpeed, c.steerSpeedHighSpeed, speedT) / c.maxSteerAngle;
     const rate = returning
-      ? c.steerReturnSpeed * 0.7 * (1 + 0.6 * speedT) * (target * this.steerInput < 0 ? 1.3 : 1)
+      ? c.steerReturnSpeed * (1 + 0.6 * speedT) * (crossing ? 1.35 : 1) * (inp.steerReturn ?? 1)
       : buildRate * (inp.analog ? 2.2 : 1) * (inp.steerRate ?? 1); // steering sensitivity setting
     this.steerInput = moveToward(this.steerInput, target, rate * dt * this.steerFactor); // bent steering = slower response
 
@@ -290,11 +301,11 @@ export class Vehicle {
     const surfGrip = nsurf ? surf / nsurf : 1;
     const surfK = Math.pow(Math.min(1.15, surfGrip), 0.8);
     // Never ask for more than the front tires can give: past their peak they plough (understeer) instead.
-    const aLim = Math.min(c.steerLatAccelTarget * (c.steerAuthority ?? 0.8), c.tire.mu * 9.81 * 0.97) * surfK;
+    const aLim = Math.min(c.steerLatAccelTarget * (c.steerAuthority ?? 0.8), c.tire.mu * (c.frontGripScale ?? 1) * 9.81 * 0.97) * surfK;
     const v2 = Math.max(speed * speed, 1e-3);
     // The slip-angle allowance lets the front tires work harder in slow and medium corners (easy turning), and
     // fades out from ~70 km/h so quick changes of direction at speed stay calm.
-    const slipFade = THREE.MathUtils.lerp(1, 0.5, clamp((speed - 19) / 14, 0, 1));
+    const slipFade = THREE.MathUtils.lerp(1, 0.3, clamp((speed - 14) / 16, 0, 1));
     // In a slide (or with the handbrake pulled) the smaller drift allowance applies, so the extra lock never
     // throws a handbrake turn or power slide wider.
     const gripping = clamp(1 - (Math.abs(this.rearSlipAngle) - 0.06) / 0.06, 0, 1) * (1 - clamp(this.handbrake * 2, 0, 1));
@@ -513,7 +524,9 @@ export class Vehicle {
     // Traction control: cut throttle when driven wheels spin up.
     let thr = this.throttle;
     if (this.assists.tcs && Math.abs(this.forwardSpeed) < 70) {
-      const limit = c.tire.peakSlipRatio * 1.6;
+      // During a slide the driver started on purpose the wheels are allowed to spin more (like a car's sport /
+      // drift mode), so the throttle keeps a power slide going.
+      const limit = c.tire.peakSlipRatio * 1.6 * (1 + 1.8 * this.slideIntent);
       if (maxSlip > limit && thr > 0.05) this.tcsFactor = Math.max(0.15, this.tcsFactor - dt * 6);
       else this.tcsFactor = Math.min(1, this.tcsFactor + dt * 2.5);
       thr *= this.tcsFactor;
@@ -531,6 +544,34 @@ export class Vehicle {
       // big slide settles into a held drift instead of snapping straight.
       const growing = clamp(0.35 + (this.rearSlipGrowth ?? 0) / 0.6, 0.35, 1);
       thr *= 1 - over * growing;
+    }
+
+    // Stability brake (part of the stability / traction assist): compares the car's yaw rate with the one the
+    // steering asks for (bicycle model, capped by what the tires can deliver) and, when the car rotates faster
+    // than that (oversteer, a spin starting), brakes the OUTER front wheel. The brake force at the tire's
+    // contact patch makes the yaw moment that steadies the car, through the tire model like any other brake;
+    // nothing rotates the body directly. Off for slides started with the handbrake, so drifting still works.
+    const esc = this.escBrake;
+    esc[0] = esc[1] = esc[2] = esc[3] = 0;
+    this.escActive = false;
+    if (this.assists.tcs && this.forwardSpeed > 4 && this.handbrake < 0.05 && this.slideIntent < 0.05 && !this.airborne) {
+      const v = this.forwardSpeed;
+      const yawRate = angvel.x * up.x + angvel.y * up.y + angvel.z * up.z; // + = turning left
+      const ku = c.escUndersteerGradient ?? 0.0018;
+      const rLim = (c.tire.mu * 9.81 * 1.05) / v;
+      const rRef = clamp((v * Math.tan(this.steerAngle)) / (c.wheelBase * (1 + ku * v * v)), -rLim, rLim);
+      const dir = Math.sign(yawRate);
+      // Oversteer: yawing the same way faster than asked, or yawing against the steering (counter-steer).
+      // ... or the rear axle already sliding wide (a power slide out of a slow corner).
+      const slideOver = Math.max(0, Math.abs(this.rearSlipAngle) - 0.11) * 4 * (Math.sign(this.rearSlipAngle) === -dir ? 1 : 0.3);
+      const excess = Math.max(dir * yawRate - Math.max(dir * rRef, 0) * 1.12 - 0.06, slideOver);
+      // Only with the rear actually stepping out (rear axle sliding outwards, > ~2.5 deg): in an ordinary quick
+      // direction change the yaw briefly lags the wheel as it crosses the centre, and that is not a skid.
+      if (excess > 0 && this.rearSlipAngle * dir > 0.045) {
+        const T = Math.min(c.escMaxTorque ?? 1600, excess * (c.escGain ?? 4200));
+        esc[dir > 0 ? 1 : 0] = T; // turning left -> the right front is the outer wheel
+        if (T > 150) { this.escActive = true; thr *= 1 - Math.min(0.6, T / 3000); }
+      }
     }
 
     // ---- Nitrous: only injects while the engine is pulling forward in gear ----
@@ -561,10 +602,14 @@ export class Vehicle {
     const axleTorque = this.drivetrain.update(dt, thr, avgOmega, this.forwardSpeed, clutchOverride, maxSlip, this.brake > 0.1);
     const coupledInertia = this.drivetrain.coupledInertia / driven.length;
     for (const w of driven) w.driveTorque = axleTorque / driven.length;
-    // Limited slip differential: transfer torque from faster to slower wheel.
+    // Limited slip differential: transfer torque from the faster to the slower wheel. Like a real clutch-type
+    // LSD, how much it can lock depends on the torque going through it (plus a small preload): under power it
+    // keeps both wheels driving (traction, power slides), but off the throttle and at parking speeds it lets the
+    // outer wheel run faster than the inner one, so tight turns don't scrub or spin the unloaded inner wheel.
+    const lsdCap = (c.lsdPreload ?? 40) + (c.lsdBias ?? 0.3) * Math.abs(axleTorque) / Math.max(1, driven.length / 2);
     for (let i = 0; i + 1 < driven.length; i += 2) {
       const a = driven[i], b = driven[i + 1];
-      const lsd = clamp((a.omega - b.omega) * c.lsdLockTorque, -2000, 2000);
+      const lsd = clamp((a.omega - b.omega) * c.lsdLockTorque, -lsdCap, lsdCap);
       a.driveTorque -= lsd;
       b.driveTorque += lsd;
     }
@@ -582,6 +627,7 @@ export class Vehicle {
       // Brake torque
       let brakeT = this.brake * (w.isFront ? c.brakeTorqueFront : c.brakeTorqueRear);
       if (!w.isFront) brakeT += this.handbrake * c.handbrakeTorque;
+      brakeT += this.escBrake[w.index];
       w.brakeTorque = brakeT;
 
       if (!w.contact || w.load <= 0) {

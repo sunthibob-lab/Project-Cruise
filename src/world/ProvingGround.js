@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SURFACES, GROUP, groups } from '../physics/PhysicsWorld.js';
 import { MeshBuilder } from './MeshBuilder.js';
+import { buildCourse, COURSE_ZONES } from './DrivingCourse.js';
 
 /**
  * Handling test area. A separate proving ground a kilometre south of the city with everything needed to feel
@@ -16,6 +17,17 @@ import { MeshBuilder } from './MeshBuilder.js';
  * The cones are light dynamic bodies (they get knocked over, and are put back on re-entry), everything else is
  * static. `LabReadout` below measures what the player does (0-100, braking distance, lateral G, slide angle).
  */
+/**
+ * Wall-to-wall turning circle (m) from the radius of the path of the car's centre of mass: the circle swept by
+ * the outer front corner of the body, turning about a point on the rear-axle line.
+ */
+export function turningCircle(cfg, rCom) {
+  const rearZ = cfg.wheelMounts[2][2], frontZ = cfg.chassisOffset[2] - cfg.chassisHalfExtents[2];
+  const b = rearZ - cfg.centerOfMass[2];
+  const rRear = Math.sqrt(Math.max(rCom * rCom - b * b, 0.01));
+  return 2 * Math.hypot(rRear + cfg.chassisHalfExtents[0], rearZ - frontZ);
+}
+
 export const LAB_ORIGIN = { x: 0, z: 1500 };
 const O = LAB_ORIGIN;
 const col = (hex) => new THREE.Color(hex);
@@ -42,12 +54,21 @@ export class ProvingGround {
     this.scene = scene;
     this.physics = physics;
     this.cones = [];
+    this.origin = O;
     this.spawn = { position: new THREE.Vector3(O.x - 120, 0.9, O.z - 6), yaw: 0 };
     this.group = new THREE.Group();
     scene.add(this.group);
     this.plain = new MeshBuilder();
     this.mark = new MeshBuilder();
     this.build();
+  }
+
+  /** Where to start for each part of the area: [{ id, name, x, z, yaw }]. */
+  zones() {
+    const C = this.course;
+    const at = (s) => ({ x: s.x, z: s.z, yaw: s.yaw });
+    const pos = { straight: { x: this.spawn.position.x, z: this.spawn.position.z, yaw: 0 }, parking: at(C.parking.spawn), uturn: at(C.uturn.spawn), slalom: at(C.slalom.spawn), junction: at(C.junction.spawn), sweeper: at(C.sweeper.spawn) };
+    return COURSE_ZONES.map(([id, name]) => ({ id, name, ...pos[id] }));
   }
 
   addBox(x, y, z, hx, hy, hz, surface) {
@@ -141,6 +162,9 @@ export class ProvingGround {
     pad(O.x - 175, O.z - 190, 40, 60, SURFACES.grass, 0x6fae4f);
     pad(O.x - 175, O.z - 260, 40, 60, SURFACES.concrete, 0xb9b9b4);
     this.addSign(O.x - 175, O.z - 85, 'DIRT'); this.addSign(O.x - 175, O.z - 155, 'GRASS'); this.addSign(O.x - 175, O.z - 225, 'CONCRETE');
+
+    // ---- G. driving course: parking, U-turn street, tight slalom, tight intersection, high-speed corner ----
+    buildCourse(this, plain, mark);
 
     // ---- signs ----
     this.addSign(sx - 11, O.z - 4, 'MEASURED STRAIGHT · 0-100 / BRAKING');
@@ -257,6 +281,7 @@ export class LabReadout {
     this.latPeak = 0; this.latHold = 0;
     this.slipPeak = 0;
     this.slide = { t: 0, best: 0, angle: 0 };
+    this.turn = { now: null, best: null };
   }
 
   update(dt, v) {
@@ -281,6 +306,13 @@ export class LabReadout {
         S.dist = v.position.distanceTo(S.p0); S.avg = S.v0 / Math.max(S.t, 0.01) / 9.81; S.active = false;
       } else if (v.input.brake < 0.2) S.active = false;
     }
+    // ---- turning circle: kerb-to-kerb diameter while turning slowly on (nearly) full lock ----
+    const yaw = Math.abs(v.body.angvel().y);
+    if (v.speed > 0.6 && v.speed < 7 && yaw > 0.12 && Math.abs(v.steerInput) > 0.9) {
+      const d = turningCircle(v.cfg, v.speed / yaw);
+      this.turn.now = this.turn.now === null ? d : this.turn.now + (d - this.turn.now) * Math.min(1, dt * 4);
+      if (this.turn.best === null || this.turn.now < this.turn.best) this.turn.best = this.turn.now;
+    } else if (Math.abs(v.steerInput) < 0.5) this.turn.now = null;
     // ---- cornering ----
     const lat = Math.abs(v.localAccel.x) / 9.81;
     if (v.speed < 2) { this.latPeak = 0; this.slipPeak = 0; }
@@ -298,6 +330,7 @@ export class LabReadout {
     return [
       `<b>0–60</b> ${f(L.t60)} s &nbsp; <b>0–100</b> ${f(L.t100)} s &nbsp; <b>top</b> ${L.top.toFixed(0)} km/h${L.running ? ' <i>(running)</i>' : ''}`,
       `<b>Brake</b> from ${S.from ? S.from.toFixed(0) : '—'} km/h: ${f(S.dist, 1)} m, avg ${f(S.avg)} g${S.active ? ' <i>(braking)</i>' : ''}`,
+      `<b>Turning circle</b> ${this.turn.now === null ? '— <i>(full lock, slowly)</i>' : `${f(this.turn.now, 1)} m`} &nbsp; <b>tightest</b> ${f(this.turn.best, 1)} m`,
       `<b>Lateral</b> ${(Math.abs(v.localAccel.x) / 9.81).toFixed(2)} g (peak ${this.latPeak.toFixed(2)}) &nbsp; <b>Slide</b> ${((this.slide.angle * 180) / Math.PI).toFixed(0)}° &nbsp; <b>drift</b> ${this.slide.t.toFixed(1)} s (best ${this.slide.best.toFixed(1)} s)`,
     ];
   }

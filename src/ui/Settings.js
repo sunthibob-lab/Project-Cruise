@@ -16,6 +16,7 @@ export const DEFAULTS = {
   steeringAssist: true,
   autoGearbox: true,
   steerSensitivity: 1,
+  steerCentering: 1,
   traffic: 'normal',
   // Camera
   fov: 68,

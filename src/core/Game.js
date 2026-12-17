@@ -423,6 +423,7 @@ export class Game {
     this.cameraRig.shakeEnabled = s.screenShake !== false;
     this.input.steerSensitivity = s.steerSensitivity ?? 1;
     this.vehicle.input.steerRate = s.steerSensitivity ?? 1;
+    this.vehicle.input.steerReturn = s.steerCentering ?? 1;
     this.input.setBindings(s.keyBindings || {});
     this.sun.castShadow = s.shadows;
     const mapSize = { low: 1024, high: 2048, ultra: 4096 }[s.shadowQuality] || 2048;
@@ -438,7 +439,7 @@ export class Game {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * s.renderScale);
     this.audio.setVolume(s.volume, s.volumeEngine ?? 1, s.volumeEffects ?? 1);
     this.ui.style.setProperty('--hud', String(s.hudScale ?? 1));
-    this.ui.querySelector('#minimap').classList.toggle('off', !s.minimap);
+    this.ui.querySelector('#minimap').classList.toggle('off', !s.minimap || this.inTestArea);
     if (this.inTestArea) this.savedDensity = TRAFFIC_DENSITY[s.traffic] ?? 24; // traffic stays off in the test area
     else this.traffic?.setDensity(TRAFFIC_DENSITY[s.traffic] ?? 24);
     this.resize();
@@ -483,12 +484,13 @@ export class Game {
       const s = this.provingGround.spawn;
       v.reset(new THREE.Vector3(s.position.x, restHeight(v.cfg) + 0.1, s.position.z), s.yaw);
       this.tireFX.clear();
-      this.hud.showToast('Handling test area — T to return to the city');
+      this.hud.showToast('Handling test area — M to pick a zone · T to return to the city');
     } else {
       this.traffic.setDensity(this.savedDensity ?? TRAFFIC_DENSITY[this.settings.get('traffic')] ?? 24);
       this.resetToSpawn();
       this.hud.setLab(null);
     }
+    this.ui.querySelector('#minimap').classList.toggle('off', !this.settings.get('minimap') || this.inTestArea); // the city map means nothing out here
     this.cameraRig.initialized = false;
   }
 
@@ -504,6 +506,7 @@ export class Game {
     if (inp.consume('map')) {
       if (this.menu.current === 'map') this.menu.back();
       else if (!this.menu.active && this.started && !this.inTestArea) this.menu.openMap();
+      else if (!this.menu.active && this.started && this.inTestArea) this.openZonePicker();
     }
     if (inp.consume('telemetry')) this.settings.set('telemetry', !this.settings.get('telemetry'));
     if (this.paused) {
@@ -678,6 +681,28 @@ export class Game {
         ...others.map((q) => ({ label: `Travel to ${q.name}`, sub: `· ${this.nav.fmt(Math.hypot(q.x - p.x, q.z - p.z))}`, fn: () => this.travelTo(q) })),
       ],
     });
+  }
+
+  /** In the test area: jump to one of its zones (straight, parking, U-turn, slalom, intersection, fast corner). */
+  openZonePicker() {
+    this.menu.showDialog({
+      title: 'TEST AREA',
+      text: 'Start at one of the test zones. Cones are put back up.',
+      items: this.provingGround.zones().map((z, i) => ({ id: `btn-zone-${z.id}`, label: z.name, primary: i === 0, fn: () => this.goToZone(z.id) })),
+    });
+  }
+
+  goToZone(id) {
+    const z = this.provingGround.zones().find((q) => q.id === id);
+    if (!z) return;
+    this.vehicle.reset(new THREE.Vector3(z.x, restHeight(this.vehicle.cfg) + 0.1, z.z), z.yaw);
+    this.provingGround.resetCones();
+    this.labReadout.reset();
+    this.tireFX.clear();
+    this.cameraRig.initialized = false;
+    this.accumulator = 0;
+    this.menu.close();
+    this.hud.showToast(z.name);
   }
 
   /** Fast travel to a place: the car appears in its zone, facing the road. */

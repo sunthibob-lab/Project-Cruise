@@ -29,6 +29,8 @@
     "test:nav": "node tests/nav-test.mjs",
     "test:gps": "node tests/gps-smoke.mjs",
     "test:services": "node tests/services-smoke.mjs",
+    "test:course": "node tests/course-test.mjs",
+    "test:course-browser": "node tests/course-smoke.mjs",
     "test:garage-extras": "node tests/garage-extras-smoke.mjs"
   },
   "dependencies": {

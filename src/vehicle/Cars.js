@@ -33,8 +33,24 @@ export function restHeight(cfg) {
   return -(cfg.wheelMounts[0][1] - (cfg.suspensionRestLength - comp) - cfg.wheelRadius);
 }
 
+// Steering and tire defaults shared by the player's cars (traffic keeps the VehicleConfig values):
+//  - more lock at parking speeds and more Ackermann, so the inside wheel turns tighter and the front
+//    tires don't scrub in a U-turn;
+//  - the grip-limited lock lets the front tires work up to ~60% of their peak slip angle in slow and
+//    medium corners (it used to be ~36%), so a held key turns as tightly as the tires allow;
+//  - a sharper low-speed tire (slip is regularised below 2.2 m/s instead of 3.5 m/s), so creeping and
+//    parking respond at once instead of the car skating wide;
+//  - quicker centring when the key is released.
+const PLAYER_STEERING = {
+  maxSteerAngle: 0.76, // ~43.5 deg at full lock (was 0.68)
+  ackermann: 0.85, // was 0.6
+  steerSlipAllowance: 0.6, // was 0.36
+  steerAuthority: 1.0,
+  steerReturnSpeed: 4.6, // wheel units per second when released (was effectively 3.5)
+};
+
 function car(base, over) {
-  const cfg = derive(base, { maxSteerAngle: 0.68, ...over }); // ~39 deg lock: tighter turning than traffic
+  const cfg = derive(base, { ...PLAYER_STEERING, ...over, tire: { lowSpeedRef: 2.2, ...(over.tire || {}) } });
   cfg.finalDrive = finalDriveFor(cfg);
   cfg.autoUpshiftRpm = cfg.redlineRpm - 300;
   return cfg;
@@ -46,7 +62,7 @@ function car(base, over) {
 const STARTER = car(SPORT_COUPE, {
   id: 'starter',
   // Handling: gentle understeer, predictable and easy to catch; slides are short-lived (front drive).
-  steerAuthority: 0.9,
+  steerAuthority: 1.0,
   driftHoldAngle: 0.22,
   reverseTopKmh: 36,
   rearTire: { slideHeatDrop: 0.1, shapeC: 1.35 },
@@ -66,10 +82,10 @@ const STARTER = car(SPORT_COUPE, {
   damperRebound: [3300, 3300, 3100, 3100],
   antiRollFront: 9000,
   antiRollRear: 5500,
-  tire: { mu: 1.0 },
+  tire: { mu: 1.15, muLongScale: 0.913 }, // lateral grip +15%, mu x muLongScale keeps braking and traction at 1.05
   frontGripScale: 1.0,
-  rearGripScale: 1.1,
-  steerLatAccelTarget: 10.5,
+  rearGripScale: 1.12,
+  steerLatAccelTarget: 11.2,
   lsdLockTorque: 40,
   brakeTorqueFront: 2100,
   brakeTorqueRear: 1150,
@@ -79,6 +95,9 @@ const STARTER = car(SPORT_COUPE, {
   fuel: { tank: 50, full: 0.09 },
   sound: { cylinders: 4, tone: 0.9, gain: 1, sub: 0.45, bright: 0.06 },
   colors: [0xd8342c, 0x2f7fe0, 0xf2c230, 0x2bb673, 0xeef0f2, 0x2a2d34],
+  steerSpeed: 5.2,
+  steerSpeedHighSpeed: 1.6,
+  maxSteerAngle: 0.78,
   design: 'coupe',
 });
 
@@ -88,10 +107,10 @@ const STARTER = car(SPORT_COUPE, {
 const STREET = car(SPORT_COUPE, {
   id: 'street',
   // Handling: quick turn-in (short tire relaxation, fast rack), neutral balance, keeps a slide going on power.
-  steerAuthority: 0.94,
+  steerAuthority: 1.0,
   driftHoldAngle: 0.3,
   reverseTopKmh: 40,
-  rearTire: { slideHeatDrop: 0.27, shapeC: 1.4, relaxLength: 0.32 },
+  rearTire: { slideHeatDrop: 0.4, shapeC: 1.4, relaxLength: 0.32 }, // a rear that has been sliding stays loose: power slides hold
   toughness: 0.9,
   name: 'Street Racer',
   tagline: 'Light, high-revving tuner with a sharp front end',
@@ -119,12 +138,12 @@ const STREET = car(SPORT_COUPE, {
   torqueCurve: [[0, 150], [1000, 175], [2000, 220], [3000, 285], [4000, 300], [5000, 300], [6000, 295], [7000, 270], [8000, 225], [8600, 170]],
   gearRatios: [3.2, 2.15, 1.6, 1.27, 1.03, 0.85],
   shiftTime: 0.12,
-  tire: { mu: 1.13, peakSlipAngle: 0.14, relaxLength: 0.32 },
+  tire: { mu: 1.28, muLongScale: 0.927, peakSlipAngle: 0.14, relaxLength: 0.3 }, // lateral +13%, longitudinal unchanged
   frontGripScale: 1.0,
-  rearGripScale: 1.05, // close to neutral: rotates eagerly on lift-off and power, but never snaps
-  steerSpeed: 4.6,
-  steerSpeedHighSpeed: 1.25,
-  steerLatAccelTarget: 12.5,
+  rearGripScale: 1.08,
+  steerSpeed: 5.8,
+  steerSpeedHighSpeed: 1.5,
+  steerLatAccelTarget: 12.6,
   lsdLockTorque: 190,
   brakeTorqueFront: 2400,
   brakeTorqueRear: 1350,
@@ -134,6 +153,7 @@ const STREET = car(SPORT_COUPE, {
   fuel: { tank: 45, full: 0.1 },
   sound: { cylinders: 4, tone: 1.25, gain: 0.95, sub: 0.3, bright: 0.12 },
   colors: [0x1fb6d6, 0xff7a1a, 0xb6e62e, 0x8e44ff, 0xf4f4f4, 0x16181d],
+  maxSteerAngle: 0.8,
   design: 'street',
 });
 
@@ -144,11 +164,11 @@ const MUSCLE = car(SPORT_COUPE, {
   id: 'muscle',
   // Handling: heavy nose and slow, deliberate steering; the rear (huge torque, wide tires) breaks away
   // progressively and the car holds long power slides.
-  steerAuthority: 0.88,
+  steerAuthority: 0.95,
   driftHoldAngle: 0.28,
   driftDamping: 0.32, // heavy car: the assist catches big slides gently instead of overshooting
   reverseTopKmh: 40,
-  rearTire: { slideHeatDrop: 0.2, shapeC: 1.5, relaxLength: 0.6 },
+  rearTire: { slideHeatDrop: 0.32, shapeC: 1.5, relaxLength: 0.42 }, // heat: see the Street Racer; a quicker rear (was 0.6) keeps quick direction changes tidy
   toughness: 1.15,
   name: 'Muscle Car',
   tagline: 'Huge V8 torque, heavy nose, loose rear',
@@ -179,14 +199,14 @@ const MUSCLE = car(SPORT_COUPE, {
   engineBrakeTorque: 80,
   gearRatios: [2.75, 1.58, 1.18, 0.95, 0.8],
   shiftTime: 0.2,
-  tire: { mu: 1.08, peakSlipAngle: 0.16, shapeC: 1.45, relaxLength: 0.6 },
+  tire: { mu: 1.17, muLongScale: 0.969, peakSlipAngle: 0.16, shapeC: 1.45, relaxLength: 0.55 }, // lateral +8%
   // Fat rear tires for traction, but a heavy nose: understeer on entry,
   // and 560 Nm can still overpower the rear on exit.
-  frontGripScale: 0.92,
-  rearGripScale: 1.12,
-  steerSpeed: 3.5,
+  frontGripScale: 0.95,
+  rearGripScale: 1.14,
+  steerSpeed: 4.5,
   steerSpeedHighSpeed: 1.05,
-  steerLatAccelTarget: 10,
+  steerLatAccelTarget: 10.4,
   lsdLockTorque: 260,
   brakeTorqueFront: 2200,
   brakeTorqueRear: 1150,
@@ -197,6 +217,8 @@ const MUSCLE = car(SPORT_COUPE, {
   fuel: { tank: 65, full: 0.13 },
   sound: { cylinders: 8, tone: 0.75, gain: 1.15, sub: 0.7, bright: 0.04, rumble: 0.35 },
   colors: [0xff8a00, 0x1c3f94, 0x2b2b2b, 0xc8102e, 0x2e7d32, 0xe8e2d0],
+  maxSteerAngle: 0.7,
+  steerReturnSpeed: 4.0,
   design: 'muscle',
 });
 
@@ -242,12 +264,12 @@ const SUPER = car(SPORT_COUPE, {
   engineInertia: 0.2,
   gearRatios: [3.1, 2.2, 1.68, 1.35, 1.12, 0.95, 0.8],
   shiftTime: 0.08,
-  tire: { mu: 1.24, peakSlipAngle: 0.13, loadSensitivity: 0.06, relaxLength: 0.3 },
+  tire: { mu: 1.4, muLongScale: 0.93, peakSlipAngle: 0.13, loadSensitivity: 0.06, relaxLength: 0.28 }, // lateral +13%
   frontGripScale: 1.0,
-  rearGripScale: 1.07,
-  steerSpeed: 4.6,
-  steerSpeedHighSpeed: 1.6,
-  steerLatAccelTarget: 14,
+  rearGripScale: 1.09,
+  steerSpeed: 5.6,
+  steerSpeedHighSpeed: 1.9,
+  steerLatAccelTarget: 13.8,
   lsdLockTorque: 220,
   brakeTorqueFront: 3600,
   brakeTorqueRear: 2300,
@@ -257,6 +279,7 @@ const SUPER = car(SPORT_COUPE, {
   fuel: { tank: 60, full: 0.14 },
   sound: { cylinders: 10, tone: 1.35, gain: 1.05, sub: 0.25, bright: 0.16 },
   colors: [0xffd200, 0xe0201b, 0x13a36b, 0x3a7bff, 0xf5f5f5, 0x101114],
+  maxSteerAngle: 0.74,
   design: 'super',
 });
 
@@ -266,10 +289,10 @@ const SUPER = car(SPORT_COUPE, {
 const SUV = car(SPORT_COUPE, {
   id: 'suv',
   // Handling: soft long-travel springs and lots of body roll, lazy tire response, much better on dirt.
-  steerAuthority: 0.87,
+  steerAuthority: 0.95,
   driftHoldAngle: 0.24,
   reverseTopKmh: 32,
-  rearTire: { slideHeatDrop: 0.14, relaxLength: 0.75 },
+  rearTire: { slideHeatDrop: 0.14, relaxLength: 0.45 }, // rear builds grip sooner than the front (0.75): stable in quick direction changes
   toughness: 1.3,
   name: 'Off-Road SUV',
   tagline: 'Long-travel suspension and all-terrain grip',
@@ -304,7 +327,8 @@ const SUV = car(SPORT_COUPE, {
   gearRatios: [3.9, 2.4, 1.6, 1.2, 0.95, 0.78],
   shiftTime: 0.2,
   tire: {
-    mu: 0.97,
+    mu: 1.07, // lateral grip +10% ...
+    muLongScale: 0.952, // ... with braking and traction unchanged (1.07 x 0.952 = 1.02)
     peakSlipAngle: 0.17,
     shapeC: 1.35,
     // All-terrain tread: much better bite on loose and soft ground.
@@ -314,11 +338,12 @@ const SUV = car(SPORT_COUPE, {
     relaxLength: 0.75,
   },
   frontGripScale: 1.0,
-  rearGripScale: 1.06,
-  maxSteerAngle: 0.65,
-  steerSpeed: 3.6,
-  steerSpeedHighSpeed: 1.2,
-  steerLatAccelTarget: 9,
+  rearGripScale: 1.08, // tall body: a slightly grippier rear (was 1.06) keeps it planted and stable
+  maxSteerAngle: 0.66, // the longest wheelbase and least lock: the widest turning circle of the five
+  steerSpeed: 4.0,
+  steerSpeedHighSpeed: 1.3,
+  steerLatAccelTarget: 9.8,
+  steerReturnSpeed: 4.2,
   lsdLockTorque: 120,
   brakeTorqueFront: 3000,
   brakeTorqueRear: 1900,
