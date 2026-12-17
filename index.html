@@ -46,6 +46,9 @@
         <div class="gps-text"><div><b class="gps-instr">Continue</b> <span class="gps-dist"></span></div><small class="gps-dest"></small></div>
       </div>
 
+      <!-- Service prompt (fuel, repair, wash, parking, garage) -->
+      <div id="prompt" aria-live="polite"><span class="pr-key">F</span><span class="pr-text"></span><span class="pr-bar"><i></i></span></div>
+
       <!-- Fuel -->
       <div id="fuel" aria-label="Fuel">
         <div class="fuel-top"><span class="fuel-label"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h6v12H3zM9 6h2l1.5 1.5V12a1 1 0 0 0 2 0V5l-2-2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4.5 4h3v3h-3z" fill="currentColor"/></svg>FUEL</span><span class="fuel-amt">50 L</span></div>
@@ -125,6 +128,16 @@
           <button id="btn-lab" class="btn">Handling test area</button>
           <button id="btn-reset" class="btn">Reset to start</button>
           <button id="btn-quit" class="btn subtle">Quit to title</button>
+        </div>
+      </div>
+
+      <!-- Small dialog (garage services) -->
+      <div id="dialog" class="overlay screen" data-screen="dialog">
+        <div class="panel menu-panel dialog-panel">
+          <h1 class="dlg-title"></h1>
+          <p class="dlg-text"></p>
+          <div class="dlg-items"></div>
+          <button id="btn-dialog-back" class="btn subtle">Back</button>
         </div>
       </div>
 

@@ -26,6 +26,8 @@ import { Navigator } from '../nav/Navigator.js';
 import { buildBaseMap } from '../ui/MapRender.js';
 import { Minimap } from '../ui/Minimap.js';
 import { MapScreen } from '../ui/MapScreen.js';
+import { Services } from '../world/Services.js';
+import { Interactions } from '../world/Interactions.js';
 
 const MAX_STEPS_PER_FRAME = 8;
 const TRAFFIC_DENSITY = { off: 0, light: 12, normal: 24, heavy: 40 };
@@ -63,6 +65,7 @@ export class Game {
     this.lastTime = performance.now();
     this.stuckTimer = 0;
     this.fuelStates = {}; // car id -> litres left
+    this.dirtStates = {}; // car id -> dirt 0..1
     this.damageStates = {}; // car id -> saved damage, so swapping cars keeps each car's damage
   }
 
@@ -103,9 +106,16 @@ export class Game {
     this.labReadout = new LabReadout();
     this.inTestArea = false;
     this.debris = new Debris(this.scene, this.physics);
+    this.services = new Services(this.scene, this.physics, PLACES);
     this.spawn = this.city.spawnPoint();
     const carId = CAR_BY_ID[this.settings.get('car')] ? this.settings.get('car') : DEFAULT_CAR;
     this.setPlayerCar(carId, this.carColor(carId));
+    // A car left in a parking bay last time waits there.
+    const parked = this.settings.get('parked');
+    if (parked && parked.car === carId && Number.isFinite(parked.x)) {
+      this.vehicle.reset(new THREE.Vector3(parked.x, restHeight(this.vehicle.cfg) + 0.1, parked.z), parked.yaw);
+      this.spawnedParked = true;
+    }
 
     // ---- Traffic ----
     this.traffic = new TrafficSystem(this.physics, { roadLines: this.city.roadLines, grid: GRID, busStops: this.city.roadProps.busStops }, this.city.trafficLights, this.vehicle);
@@ -174,13 +184,16 @@ export class Game {
       onSound: (k) => this.audio.uiSound(k),
     });
 
+    this.interactions = new Interactions(this, this.services);
+
     this.garage = new Garage(this.ui, this.settings, {
       onDrive: (id, color, mode) => this.driveFromGarage(id, color, mode),
       onBack: (mode) => {
         if (mode === 'pause') {
           this.menu.reshow();
           this.menu.updateRepair(this.vehicle.damage.overall);
-        } else this.menu.showTitle();
+        } else if (mode === 'world') this.menu.close();
+        else this.menu.showTitle();
       },
       onSound: (k) => this.audio.uiSound(k),
       getDamage: (id) => (id === this.vehicle.cfg.id ? this.vehicle.damage.serialize() : this.damageStates[id]),
@@ -199,7 +212,7 @@ export class Game {
     boostBtn.addEventListener('pointerdown', setUiBoost(true));
     for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) boostBtn.addEventListener(ev, setUiBoost(false));
     this.settings.onChange((k, v, all) => {
-      if (k === 'car' || k === 'carColors') return;
+      if (k === 'car' || k === 'carColors' || k === 'parked') return;
       this.applySettings(all);
     });
     this.traffic.onHorn = (dist) => this.audio.horn(dist);
@@ -279,6 +292,7 @@ export class Game {
     if (old) {
       this.damageStates[old.cfg.id] = old.damage.serialize();
       this.fuelStates[old.cfg.id] = old.fuel.litres;
+      this.dirtStates[old.cfg.id] = old.dirt;
       this.physics.removeBody(old.body);
       this.scene.remove(this.carVisual.group);
       this.carVisual.dispose();
@@ -290,6 +304,8 @@ export class Game {
     v.damage.onImpact((ev) => this.onPlayerImpact(ev));
     this.lastLevel = v.damage.level.key;
     this.carVisual = new CarVisual(v, color);
+    v.dirt = this.dirtStates[cfg.id] ?? 0;
+    if (v.dirt) this.carVisual.setDirt(v.dirt);
     this.scene.add(this.carVisual.group);
     this.traffic?.setPlayer(v);
     if (this.hud) {
@@ -493,6 +509,7 @@ export class Game {
       this.cameraRig.next();
       this.hud.showToast(`Camera: ${this.cameraRig.label}`);
     }
+    if (inp.consume('interact')) this.interactions.press();
     if (inp.consume('testArea')) this.toggleTestArea();
     if (inp.consume('minimap')) {
       const on = !this.settings.get('minimap');
@@ -561,6 +578,9 @@ export class Game {
       this.debris.update(frameDt);
       this.updateDamageFX(frameDt);
       this.tireFX.update(frameDt, this.vehicle);
+      this.updateDirt(frameDt);
+      this.interactions.update(frameDt);
+      this.checkParked();
       if (this.inTestArea) {
         this.provingGround.update();
         this.vehicle.fuel.refuel(); // the test area has free fuel, so measurements never run dry
@@ -569,6 +589,7 @@ export class Game {
       }
       this.particles.update(frameDt);
     }
+    if (this.paused) this.interactions.render(null);
     if (this.garage.isOpen) {
       this.screenFX.update(frameDt, 0, 0, false);
       this.garage.render(this.renderer, frameDt);
@@ -610,6 +631,60 @@ export class Game {
     this.screenFX.update(frameDt, this.vehicle.kmh, this.paused ? 0 : this.vehicle.nitro.level, this.started && !this.paused);
     if (!this.paused) this.audio.update(this.vehicle);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Road grime builds up slowly on tarmac and quickly off-road (grass, dirt). */
+  updateDirt(dt) {
+    const v = this.vehicle;
+    const speed = Math.abs(v.forwardSpeed);
+    if (speed < 0.5 || this.inTestArea) return;
+    let off = 0, n = 0;
+    for (const w of v.wheels) if (w.contact) { n++; if (w.surface && w.surface.name !== 'asphalt' && w.surface.name !== 'concrete') off++; }
+    if (!n) return;
+    const rate = (off / n) * 0.0011 + 0.00002; // per metre
+    const before = v.dirt;
+    v.dirt = Math.min(1, v.dirt + speed * dt * rate);
+    if (Math.floor(v.dirt * 50) !== Math.floor(before * 50)) this.carVisual.setDirt(v.dirt);
+  }
+
+  /** Leave a parking bay: the saved spot is forgotten once you drive away from it. */
+  checkParked() {
+    const pk = this.settings.get('parked');
+    if (!pk) return;
+    const p = this.vehicle.position;
+    if (pk.car !== this.vehicle.cfg.id || Math.hypot(p.x - pk.x, p.z - pk.z) > 25) this.settings.set('parked', null);
+  }
+
+  parkCar(zone, fit) {
+    const p = this.vehicle.position;
+    this.settings.set('parked', { place: zone.place.id, bay: zone.bay, car: this.vehicle.cfg.id, x: p.x, z: p.z, yaw: this.playerPose().yaw });
+    this.hud.showToast(`Parked in bay ${zone.bay} · ${fit.score}% neat · your car will wait here`);
+  }
+
+  /** At a garage: open the garage screen, or travel to another garage. */
+  openGarageService(place) {
+    const p = this.vehicle.position;
+    const others = PLACES.filter((q) => q.kind === 'garage' && q.id !== place.id);
+    this.menu.showDialog({
+      title: place.name.toUpperCase(),
+      text: 'Change your car, paint and wheels, or drive out of another garage.',
+      items: [
+        { id: 'btn-svc-garage', label: 'Open garage', sub: '· cars, paint, wheels', primary: true, fn: () => { this.menu.hideAll(); this.garage.open('world'); } },
+        ...others.map((q) => ({ label: `Travel to ${q.name}`, sub: `· ${this.nav.fmt(Math.hypot(q.x - p.x, q.z - p.z))}`, fn: () => this.travelTo(q) })),
+      ],
+    });
+  }
+
+  /** Fast travel to a place: the car appears in its zone, facing the road. */
+  travelTo(place) {
+    const z = place.zones[0];
+    const yaw = Math.atan2(place.normal.x, place.normal.z);
+    this.vehicle.reset(new THREE.Vector3(z.x, restHeight(this.vehicle.cfg) + 0.1, z.z), yaw);
+    this.traffic.clearArea(this.vehicle.position, 12);
+    this.cameraRig.initialized = false;
+    this.accumulator = 0;
+    this.menu.close();
+    this.hud.showToast(`Welcome to ${place.name}`);
   }
 
   /** Player position and heading for the maps (yaw 0 = north / -z). */

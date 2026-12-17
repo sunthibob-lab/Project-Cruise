@@ -4,6 +4,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { DESIGNS } from './CarDesigns.js';
 import { restHeight } from './Cars.js';
 
+const DIRT_COLOR = new THREE.Color(0x6b5a44);
+
 export function extrudeProfile(points, width, bevel = 0.04) {
   const shape = new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y)));
   const geo = new THREE.ExtrudeGeometry(shape, {
@@ -384,6 +386,17 @@ export class CarVisual {
 
   setColor(hex) {
     this.paint.color.setHex(hex);
+    this.baseColor = this.paint.color.clone();
+    if (this.dirt) this.setDirt(this.dirt);
+  }
+
+  /** Road grime, 0 (clean) .. 1 (filthy): dulls and browns the paint. */
+  setDirt(d) {
+    this.dirt = d;
+    this.baseColor ||= this.paint.color.clone();
+    this.paint.color.copy(this.baseColor).lerp(DIRT_COLOR, Math.min(1, d) * 0.6);
+    this.paint.roughness = 0.35 + 0.5 * Math.min(1, d);
+    this.paint.metalness = 0.3 * (1 - 0.8 * Math.min(1, d));
   }
 
   /** Wheels at static ride height (for previews, or before the first physics step). */

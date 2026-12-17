@@ -40,6 +40,7 @@ export const DEFAULTS = {
   carColors: {},
   carWheels: {},
   favorites: [],
+  parked: null, // { place, bay, car, x, z, yaw }: where the car was left in a parking bay
 };
 
 /** Persistent settings (localStorage) with change listeners. */
@@ -74,7 +75,7 @@ export class Settings {
 
   /** Put the given keys (default: everything except garage choices) back to their defaults. */
   reset(keys) {
-    const ks = keys || Object.keys(DEFAULTS).filter((k) => !['car', 'carColors', 'carWheels', 'favorites'].includes(k));
+    const ks = keys || Object.keys(DEFAULTS).filter((k) => !['car', 'carColors', 'carWheels', 'favorites', 'parked'].includes(k));
     const obj = {};
     for (const k of ks) obj[k] = structuredClone(DEFAULTS[k]);
     this.setMany(obj);

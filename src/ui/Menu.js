@@ -20,6 +20,7 @@ export class Menu {
       settings: root.querySelector('#settings'),
       controls: root.querySelector('#controls'),
       map: root.querySelector('#map'),
+      dialog: root.querySelector('#dialog'),
     };
     this.mapScreen = null; // set by the game (needs the city)
     this.helpEl = root.querySelector('#help');
@@ -45,6 +46,7 @@ export class Menu {
     on('#btn-quit', () => handlers.onQuitToTitle());
     on('#btn-map', () => this.openMap());
     on('#btn-map-back', () => this.back());
+    on('#btn-dialog-back', () => this.back());
     root.querySelector('#btn-map-clear').onclick = () => this.mapScreen?.clear();
     this.repairBtn = root.querySelector('#btn-repair');
     this.repairBtn.onclick = () => { sound('ok'); handlers.onRepair(); this.updateRepair(1); };
@@ -118,6 +120,31 @@ export class Menu {
     if (name === 'map') this.mapScreen?.open();
   }
 
+  /**
+   * A small menu of choices over the game (pauses it). spec: { title, text, items: [{ label, sub, fn }] }.
+   * Each item runs its fn; the fn decides whether to close the menu.
+   */
+  showDialog(spec) {
+    const el = this.screens.dialog;
+    el.querySelector('.dlg-title').textContent = spec.title;
+    el.querySelector('.dlg-text').textContent = spec.text || '';
+    const box = el.querySelector('.dlg-items');
+    box.replaceChildren();
+    for (const it of spec.items) {
+      const b = document.createElement('button');
+      b.className = 'btn' + (it.primary ? ' primary' : '');
+      b.innerHTML = `${it.label}${it.sub ? ` <span class="btn-sub">${it.sub}</span>` : ''}`;
+      if (it.id) b.id = it.id;
+      b.onclick = () => { this.sound('ok'); it.fn(); };
+      box.appendChild(b);
+    }
+    this.lastFocus.dialog = null;
+    if (this.active) return this.push('dialog');
+    this.stack = ['dialog'];
+    this.render();
+    this.handlers.onPause(true);
+  }
+
   /** Map & GPS: over the pause menu, or straight from driving (which pauses the game). */
   openMap() {
     if (!this.mapScreen) return;
@@ -177,7 +204,7 @@ export class Menu {
   back() {
     if (this.helpEl.classList.contains('show')) return this.toggleHelp(false);
     if (this.stack.length > 1) return this.pop();
-    if (this.current === 'pause' || this.current === 'map') { this.sound('back'); this.close(); return; }
+    if (this.current === 'pause' || this.current === 'map' || this.current === 'dialog') { this.sound('back'); this.close(); return; }
     if (!this.active && this.handlers.canPause?.()) this.show();
   }
 
