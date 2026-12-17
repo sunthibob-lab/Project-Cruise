@@ -35,6 +35,15 @@ const axleCyl = (r, w, seg) => new THREE.CylinderGeometry(r, r, w, seg).rotateZ(
 const spoke = (r0, r1, thick, width, angle, xOff = 0) =>
   new THREE.BoxGeometry(thick, r1 - r0, width).translate(xOff, (r0 + r1) / 2, 0).rotateX(angle);
 
+/** Wheel options for the garage: rim designs and finishes ('stock' = the car's own). */
+export const WHEEL_STYLES = [
+  ['stock', 'Stock'], ['spoke', 'Classic'], ['multi', 'Mesh'], ['five', 'Five'], ['turbine', 'Turbine'], ['steel', 'Steel'],
+];
+export const WHEEL_FINISHES = [
+  ['stock', 'Stock', null], ['silver', 'Silver', 0xc9ced6], ['black', 'Gloss black', 0x1c1d21], ['gold', 'Gold', 0xc79a4a],
+  ['chrome', 'Chrome', 0xf2f5f8], ['bronze', 'Bronze', 0x8a5a33], ['white', 'White', 0xf4f4f4],
+];
+
 /** Builds the spinning part of a wheel. Returns merged geometries per material. */
 function wheelGeometry(style, r, w) {
   const tire = [axleCyl(r, w, 18)];
@@ -361,6 +370,7 @@ export class CarVisual {
     const brakeGeo = new THREE.BoxGeometry(0.06, r * 0.42, r * 0.48);
     const geos = {};
     const getGeo = (w) => (geos[w] ||= wheelGeometry(wd.style, r, w));
+    this.wheelWidths = [];
     this.wheelPivots = cfg.wheelMounts.map((mount, i) => {
       const isFront = i < 2, isLeft = i % 2 === 0;
       const w = cfg.wheelWidth * (isFront ? 1 : wd.rearWidthScale || 1);
@@ -369,14 +379,17 @@ export class CarVisual {
       const spin = new THREE.Group();
       const tire = new THREE.Mesh(g.tire, this.tireMat);
       tire.castShadow = true;
-      spin.add(tire, new THREE.Mesh(g.rim, this.rimMat), new THREE.Mesh(g.dark, m.trim));
+      const rimMesh = new THREE.Mesh(g.rim, this.rimMat), darkMesh = new THREE.Mesh(g.dark, m.trim);
+      spin.add(tire, rimMesh, darkMesh);
       pivot.add(spin);
+      this.wheelWidths.push(w);
       const caliper = new THREE.Mesh(brakeGeo, caliperMat);
       caliper.position.set(isLeft ? 0.02 : -0.02, r * 0.3, isFront ? r * 0.35 : -r * 0.35);
       pivot.add(caliper);
       this.group.add(pivot);
-      return { pivot, spin };
+      return { pivot, spin, tire, rim: rimMesh, dark: darkMesh };
     });
+    this.wheelStyle = wd.style;
     this.staticPose();
     this._q = new THREE.Quaternion();
     this.damage = new DamageVisual(this, parts);
@@ -388,6 +401,30 @@ export class CarVisual {
     this.paint.color.setHex(hex);
     this.baseColor = this.paint.color.clone();
     if (this.dirt) this.setDirt(this.dirt);
+  }
+
+  /** Change the rims: style ('stock' or a WHEEL_STYLES id) and finish ('stock' or a WHEEL_FINISHES id). Visual only. */
+  setWheels(style = 'stock', finish = 'stock') {
+    const wd = this.design.wheel;
+    const st = style === 'stock' || !WHEEL_STYLES.some(([id]) => id === style) ? wd.style : style;
+    const fin = WHEEL_FINISHES.find(([id]) => id === finish);
+    this.rimMat.color.setHex(fin && fin[2] !== null ? fin[2] : wd.rim);
+    this.rimMat.metalness = finish === 'black' || finish === 'white' ? 0.3 : finish === 'chrome' ? 1 : 0.8;
+    this.rimMat.roughness = finish === 'chrome' ? 0.08 : 0.3;
+    if (st === this.wheelStyle) return;
+    this.wheelStyle = st;
+    const r = this.cfg.wheelRadius;
+    const geos = {};
+    const old = new Set();
+    this.wheelPivots.forEach((wp, i) => {
+      const w = this.wheelWidths[i];
+      const g = (geos[w] ||= wheelGeometry(st, r, w));
+      for (const [mesh, geo] of [[wp.tire, g.tire], [wp.rim, g.rim], [wp.dark, g.dark]]) {
+        old.add(mesh.geometry);
+        mesh.geometry = geo;
+      }
+    });
+    for (const geo of old) geo.dispose();
   }
 
   /** Road grime, 0 (clean) .. 1 (filthy): dulls and browns the paint. */

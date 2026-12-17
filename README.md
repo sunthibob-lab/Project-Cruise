@@ -2,7 +2,7 @@
 
 A low-poly 3D city driving game for the browser. It uses **Three.js** for rendering, **Rapier** for rigid-body physics and **Vite** for the dev environment.
 
-Drive one of five cars through a procedural city with signalled junctions, AI traffic (seven vehicle types), pedestrians, parked cars, bus stops and police. Crashes damage the car realistically, nitro gives a boost, and a garage lets you swap cars and colours. Everything runs client-side; there is no server, account or API key.
+Drive one of five cars through a procedural city with signalled junctions, AI traffic (seven vehicle types), pedestrians, parked cars, bus stops and police. Crashes damage the car realistically, nitro gives a boost, fuel runs down as you drive, and a GPS with a minimap and a full map routes you to fuel stations, repair shops, a car wash, parking and garages around the city. A garage lets you swap cars, paint, wheels and favourites. Menus, settings and key remapping work with mouse, keyboard and an Xbox / standard controller, and everything you choose is saved in the browser. Everything runs client-side; there is no server, account or API key.
 
 ## Quick start
 
@@ -27,6 +27,9 @@ npm run test:traffic        # traffic soak (CARS=30 MINUTES=3 SEED=1; LITE=0 dis
 npm run test:traffic-ai     # wrecks, ramming, pedestrians, parked cars, bus stops, passengers, cost
 npm run test:pursuit        # police pursuit: chase, busted, escape
 npm run test:transition     # simplified <-> full physics switching (no pops)
+npm run test:handling       # handling numbers for all five cars
+npm run test:fuel           # fuel burn, limp power when empty, refuelling, traffic unaffected
+npm run test:nav            # GPS routing on the road grid, turn instructions, every place reachable
 npm run bench:cars          # like test:cars, and rewrites src/vehicle/car-stats.json
 ```
 
@@ -38,16 +41,24 @@ npm run test:smoke            # loads the game, drives, checks for console error
 npm run test:garage           # garage, car swapping, nitro
 npm run test:damage-browser   # crash into a building: HUD, visuals, failure, repairs
 npm run test:traffic-browser  # everything together: traffic, peds, parked cars, buses, pursuit, mode switches
+npm run test:handling-browser # handling test area, skid marks, camera reaction, surfaces
+npm run test:menus            # main menu, settings (saved), presets, key remapping, controller navigation, layouts
+npm run test:hud              # fuel gauge and warnings, gear box, condition panel, HUD size, layouts
+npm run test:gps              # minimap, full map, waypoints (mouse / keys / controller), guidance, arrival
+npm run test:services         # refuel, repair, car wash and dirt, parking (survives a reload), garages, fast travel
+npm run test:garage-extras    # wheels, rim finishes, favourites + filter, specs, drag to rotate, controller
 npm run shots:damage          # close-up damage screenshots -> tests/tmp/
 ```
 
-Screenshots and scratch output go to `tests/tmp/` (git-ignored). Headless browsers usually render with software GL, so their frame rates are **not** representative of a real GPU; only the CPU-side timings the tests print are meaningful.
+The controller in the browser tests is a scripted standard-mapping gamepad (`navigator.getGamepads` is replaced before the page loads), so they check the game's handling of controller input, not a physical device. Screenshots and scratch output go to `tests/tmp/` (git-ignored). Headless browsers usually render with software GL, so their frame rates are **not** representative of a real GPU; only the CPU-side timings the tests print are meaningful.
 
 
 
 ## Controls
 
-| Action | Keyboard | Gamepad |
+Every keyboard key can be changed in **Settings → Interface → Keyboard keys and controller** (or Pause → Controls). Esc always opens the menu. Press **H** in game for the current list.
+
+| Action | Keyboard (default) | Controller |
 |---|---|---|
 | Throttle | W / ↑ | RT |
 | Brake, or reverse when stopped | S / ↓ | LT |
@@ -55,12 +66,29 @@ Screenshots and scratch output go to `tests/tmp/` (git-ignored). Headless browse
 | Handbrake | Space | A |
 | Nitro boost (hold, with throttle) | Shift, or hold the BOOST button | X |
 | Camera (chase, far, cockpit, hood) | C | Y |
+| Look around | drag the mouse | Right stick |
 | Look back | B (hold) | B |
 | Manual shift (auto gearbox off) | Q / E | LB / RB |
+| Use a service (refuel, repair, wash, park, garage) | F | D-pad ↑ |
+| Map & GPS | M | D-pad ↓ |
+| Minimap on / off | N | D-pad ← |
 | Recover car | R | Back |
-| Pause menu | Esc | Start |
+| Pause menu | Esc / P | Start |
+| Controls overlay | H | |
 | Telemetry | F3 | |
 | Repair a disabled car | Enter (or the REPAIR VEHICLE button) | |
+
+In menus: arrow keys / D-pad / left stick move, Enter / A select, Esc / B back, LB / RB switch tabs, ← → change a setting.
+
+## Player experience
+
+- **Main menu**: Play / Continue, Garage, Settings, Controls, with the car slowly circling behind it. Quit to title from the pause menu keeps your drive; Continue resumes it.
+- **Settings** (saved in `localStorage`): gameplay assists, steering sensitivity, traffic density; field of view, camera sensitivity, screen shake; graphics presets (Low / Medium / High / Ultra, or Custom when you change one option: shadows, shadow detail, render scale, view distance); master, engine and effects volume; HUD size, minimap, units, telemetry.
+- **HUD**: speed and rev gauge with a gear box (AUTO / MAN, reverse), fuel gauge with range and low / empty warnings, nitro meter, condition panel that opens up only when the car is damaged, minimap, GPS guidance. It scales with the HUD size setting and has layouts for short and phone-sized screens.
+- **Fuel**: each car has its own tank (45-75 L). Burn follows throttle, revs and nitro; on reserve the engine stumbles, and with a dry tank it keeps limp power so you can still reach a station. The handling test area has free fuel.
+- **GPS**: routes follow the road grid (fewest turns, no U-turn starts) and re-route twice a second. Heading-up minimap with the route, places and police; a full north-up map (M) where you click a place or anywhere on the map, or move a cursor with the arrow keys / D-pad and press Enter / A. Turn-by-turn guidance with distances, a light beacon over the destination, and an arrival message.
+- **Services**: nine paved places just outside the city off the ring road (two fuel stations, two repair shops, a car wash, a car park, three garages). Stop in the marked spot and press F / D-pad ↑: refuel the real tank, repair the damage model, wash off dirt (it builds up off-road and dulls the paint), park in a bay (the car waits there after a reload until you drive away), or use a garage (open the garage, or fast-travel to another garage). Driving off cancels.
+- **Garage**: drag to rotate the car; stats and specs (power, torque, weight, gears, tank); paint; six wheel styles and seven rim finishes; favourites with a favourites-only filter. Keyboard: ← → car, ↑ ↓ paint, W / S wheels, E rim, F favourite, Enter drive. Controller: D-pad ← → car, LB / RB paint, X wheels, D-pad ↑ ↓ rim, Y favourite, A drive, B back.
 
 ## Architecture
 
@@ -83,7 +111,19 @@ src/
   fx/ScreenFX.js          speed lines and nitro vignette (2D overlay)
   fx/Particles.js         pooled sparks, dust, glass, paint chunks, engine smoke (2 draw calls)
   fx/Debris.js            detached parts as Rapier rigid bodies
-  ui/Garage.js            garage screen: turntable preview, stats, colours, car swap
+  ui/Garage.js            garage screen: turntable preview, stats, paint, wheels, favourites, car swap
+  ui/Menu.js              menu screens (title, pause, settings, controls, map, dialogs), keyboard / controller navigation
+  ui/SettingsPanel.js     tabbed settings, graphics presets
+  ui/ControlsPanel.js     key remapping, controller layout
+  ui/HUD.js               gauge cluster, fuel, nitro, condition, pursuit
+  ui/MapRender.js, Minimap.js, MapScreen.js   city map drawn once, the minimap and the full map
+  nav/RoadGraph.js        GPS routing on the road grid, turn instructions
+  nav/Navigator.js        destination, re-routing, guidance panel, destination beacon
+  vehicle/Fuel.js         fuel tank and burn (player car only)
+  world/Layout.js         city grid dimensions
+  world/Places.js         the service places (where they are, what they are)
+  world/Services.js       builds the service places: forecourts, buildings, colliders, zones
+  world/Interactions.js   refuel / repair / wash / park / garage actions and prompts
   camera/CameraRig.js     chase / far chase / cockpit / hood cameras
   world/City.js           procedural city (merged meshes + static colliders)
   world/TrafficLights.js  signal cycle, read by the traffic AI
@@ -95,7 +135,7 @@ src/
   world/Parking.js        lay-bys cut into sidewalks, parked cars with static colliders
   world/RoadProps.js      speed-limit / yield signs, bus stops and shelters
   traffic/TrafficRenderer.js instanced meshes for all traffic cars
-  ui/                     HUD gauge cluster, pause/settings menus, persisted settings
+  ui/Settings.js          persisted settings (localStorage)
   audio/EngineAudio.js    synthesized engine, tire squeal, wind, rough-surface rumble
 tests/physics-test.mjs    vehicle test bench
 tests/traffic-test.mjs    traffic simulation: crashes, red-light runs, lane keeping, blocking scenario
@@ -149,7 +189,7 @@ Traffic cars are real physics vehicles. They use the same `Vehicle` controller a
 - **Rules**: cars stop for red lights and commit to or stop for yellow lights. They don't enter an intersection they can't clear. At T-junctions they yield to cross traffic.
 - **Obstacles**: cars follow the vehicle ahead in their lane corridor, including the player's car. They honk at a player who blocks them. After a few seconds behind a stationary car, they pull around it at a crawl when the next lane is clear.
 - **Upkeep**: wrecked, flipped or stuck cars are recycled out of the player's sight. New cars spawn 90–220 m away.
-- **Settings**: Pause → Settings → World → Traffic density (off / light 12 / normal 24 / heavy 40).
+- **Settings**: Pause → Settings → Gameplay → Traffic density (off / light 12 / normal 24 / heavy 40).
 
 Collisions with traffic trigger crash sounds through Rapier contact-force events.
 
@@ -227,4 +267,4 @@ Tests: `npm run test:traffic` (30-car soak), `test:traffic-ai` (wrecks, ramming,
 
 ### Performance numbers
 
-Headless Chromium in this project's test environment draws with SwiftShader (software GL), so its frame rate (about 10-17 fps with 45 cars) says nothing about a real GPU. The tests label it as software. Only the JavaScript costs are meaningful: with 45 cars and 70 pedestrians, about 3.3 ms per frame for the traffic AI and instances plus pedestrians, and about 2.3 ms each for the traffic vehicle step and the Rapier step (headless Node and software-GL browser runs). **No test has been run on real GPU hardware.**
+Headless Chromium in this project's test environment draws with SwiftShader (software GL), so its frame rate (about 10-17 fps with 45 cars) says nothing about a real GPU. The tests label it as software. Only the JavaScript costs are meaningful: with 45 cars and 70 pedestrians, about 3.3 ms per frame for the traffic AI and instances plus pedestrians, and about 2.3 ms each for the traffic vehicle step and the Rapier step (headless Node and software-GL browser runs). The player-experience systems add little: a minimap redraw takes about 0.2 ms and runs at most 30 times a second, a GPS re-route about 0.15 ms twice a second (0.3 ms per route headless), and the service zones about 0.004 ms per frame (measured in the same software-GL browser, so a real GPU's 2D canvas may differ). **No test has been run on real GPU hardware.**

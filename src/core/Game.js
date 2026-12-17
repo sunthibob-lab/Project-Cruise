@@ -196,6 +196,9 @@ export class Game {
         else this.menu.showTitle();
       },
       onSound: (k) => this.audio.uiSound(k),
+      onToast: (m) => this.hud.showToast(m),
+      usingGamepad: () => this.input.usingGamepad,
+      onWheels: (id, wh) => { if (id === this.vehicle.cfg.id) this.carVisual.setWheels(wh.style, wh.finish); },
       getDamage: (id) => (id === this.vehicle.cfg.id ? this.vehicle.damage.serialize() : this.damageStates[id]),
       onRepair: (id) => this.repairVehicle(id),
     });
@@ -212,7 +215,7 @@ export class Game {
     boostBtn.addEventListener('pointerdown', setUiBoost(true));
     for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) boostBtn.addEventListener(ev, setUiBoost(false));
     this.settings.onChange((k, v, all) => {
-      if (k === 'car' || k === 'carColors' || k === 'parked') return;
+      if (['car', 'carColors', 'carWheels', 'favorites', 'parked'].includes(k)) return;
       this.applySettings(all);
     });
     this.traffic.onHorn = (dist) => this.audio.horn(dist);
@@ -304,6 +307,8 @@ export class Game {
     v.damage.onImpact((ev) => this.onPlayerImpact(ev));
     this.lastLevel = v.damage.level.key;
     this.carVisual = new CarVisual(v, color);
+    const wh = (this.settings.get('carWheels') || {})[cfg.id];
+    if (wh) this.carVisual.setWheels(wh.style, wh.finish);
     v.dirt = this.dirtStates[cfg.id] ?? 0;
     if (v.dirt) this.carVisual.setDirt(v.dirt);
     this.scene.add(this.carVisual.group);

@@ -4,8 +4,9 @@ Project Cruise is a low-poly browser driving game: Three.js + Rapier (`@dimforge
 
 ## Commands
 - `npm install`, `npm run dev` (http://localhost:5173), `npm run build`.
-- Run the headless tests with `npm run test:physics`, `test:cars`, `test:damage`, `test:traffic`, `test:traffic-ai`, `test:pursuit`, `test:transition`, `test:handling` (and `lab:handling` for the full handling numbers). Run those that touch the code you changed before finishing.
-- Browser tests (`test:smoke`, `test:garage`, `test:damage-browser`, `test:traffic-browser`, `test:handling-browser`) need `npm run dev` running plus Playwright.
+- Run the headless tests with `npm run test:physics`, `test:cars`, `test:damage`, `test:traffic`, `test:traffic-ai`, `test:pursuit`, `test:transition`, `test:handling`, `test:fuel`, `test:nav` (and `lab:handling` for the full handling numbers). Run those that touch the code you changed before finishing.
+- Browser tests (`test:smoke`, `test:garage`, `test:damage-browser`, `test:traffic-browser`, `test:handling-browser`, `test:menus`, `test:hud`, `test:gps`, `test:services`, `test:garage-extras`) need `npm run dev` running plus Playwright. Their controller is a scripted fake gamepad.
+- Every menu, setting and service must work with mouse, keyboard and controller; settings are saved through `src/ui/Settings.js` (localStorage).
 
 ## Rules for this project
 - Vehicle physics is the top priority. Never fake movement with animation; motion comes from Rapier bodies or the documented "lite" route-following mode for distant traffic.

@@ -21,7 +21,7 @@
         <div id="chip-surface" class="chip small dim">ASPHALT</div>
       </div>
 
-      <div id="hint">H — controls · C — camera · Esc — menu</div>
+      <div id="hint">H — controls · M — map · C — camera · Esc — menu</div>
 
       <!-- Nitro -->
       <button id="boost" type="button" aria-label="Boost: hold this button or hold Shift">
@@ -215,25 +215,30 @@
         <div class="g-top">
           <button id="g-back" class="btn">← Back</button>
           <div class="g-title">GARAGE</div>
+          <button id="g-filter" class="btn subtle g-filter" aria-pressed="false">All cars</button>
           <div class="g-count"></div>
         </div>
         <button id="g-prev" class="g-arrow left" aria-label="Previous car">‹</button>
         <button id="g-next" class="g-arrow right" aria-label="Next car">›</button>
         <div class="g-panel">
           <div class="g-info">
-            <div class="g-name"></div>
+            <div class="g-head"><div class="g-name"></div><button id="g-fav" class="g-fav" aria-pressed="false" aria-label="Favourite">☆</button></div>
             <div class="g-tagline"></div>
+            <div class="g-specs"></div>
             <div class="g-stats"></div>
             <div class="g-cond good"><span class="g-cond-text">Condition <b>100%</b> · Good</span><button id="g-repair" class="btn">Repair</button></div>
           </div>
           <div class="g-bottom">
-            <div class="g-label">Paint</div>
+            <div class="g-label">Paint <span class="g-key">↑ ↓ / LB RB</span></div>
             <div class="g-colors"></div>
+            <div class="g-label">Wheels <span class="g-key">W S E / X D-pad ↑↓</span></div>
+            <div class="g-wheels"></div>
+            <div class="g-finishes"></div>
             <div class="g-dots"></div>
             <button id="g-drive" class="btn primary big">Drive</button>
           </div>
         </div>
-        <div class="g-hint">Drag to rotate · <kbd>←</kbd> <kbd>→</kbd> browse · <kbd>Enter</kbd> drive · <kbd>Esc</kbd> back</div>
+        <div class="g-hint"></div>
       </div>
 
       <div id="error" class="overlay"></div>

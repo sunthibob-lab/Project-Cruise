@@ -28,7 +28,8 @@
     "test:hud": "node tests/hud-smoke.mjs",
     "test:nav": "node tests/nav-test.mjs",
     "test:gps": "node tests/gps-smoke.mjs",
-    "test:services": "node tests/services-smoke.mjs"
+    "test:services": "node tests/services-smoke.mjs",
+    "test:garage-extras": "node tests/garage-extras-smoke.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
