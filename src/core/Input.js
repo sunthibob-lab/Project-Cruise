@@ -186,7 +186,8 @@ export class Input {
       if (pad.buttons[2]?.pressed) boost = true; // X / Square
       for (const [i, action] of Object.entries(PAD_EDGES)) {
         const p = !!pad.buttons[i]?.pressed;
-        if (p && !this.prevPad[i]) { this.pressed.add(action); this.usingGamepad = true; }
+        // In menus the D-pad navigates, so its driving shortcuts (map, minimap, interact) stay quiet.
+        if (p && !this.prevPad[i] && !(this.menuMode && i >= 12 && i <= 15)) { this.pressed.add(action); this.usingGamepad = true; }
         this.prevPad[i] = p;
       }
       this.padHeld.lookBack = !!pad.buttons[1]?.pressed;

@@ -19,7 +19,9 @@ export class Menu {
       pause: root.querySelector('#pause'),
       settings: root.querySelector('#settings'),
       controls: root.querySelector('#controls'),
+      map: root.querySelector('#map'),
     };
+    this.mapScreen = null; // set by the game (needs the city)
     this.helpEl = root.querySelector('#help');
     this.stack = ['title'];
     this.lastFocus = {};
@@ -41,7 +43,9 @@ export class Menu {
     on('#btn-reset', () => { handlers.onReset(); this.close(); });
     on('#btn-lab', () => { handlers.onTestArea(); this.close(); });
     on('#btn-quit', () => handlers.onQuitToTitle());
-    on('#btn-map', () => handlers.onMap?.());
+    on('#btn-map', () => this.openMap());
+    on('#btn-map-back', () => this.back());
+    root.querySelector('#btn-map-clear').onclick = () => this.mapScreen?.clear();
     this.repairBtn = root.querySelector('#btn-repair');
     this.repairBtn.onclick = () => { sound('ok'); handlers.onRepair(); this.updateRepair(1); };
     root.querySelector('#btn-garage').onclick = () => {
@@ -83,7 +87,7 @@ export class Menu {
     return this.stack[this.stack.length - 1];
   }
 
-  /** Any menu screen on top of the game (title, pause, settings, controls). */
+  /** Any menu screen on top of the game (title, pause, settings, controls, map). */
   get active() {
     return this.stack.length > 0;
   }
@@ -111,6 +115,17 @@ export class Menu {
     this.stack.push(name);
     if (name === 'controls') this.controlsPanel.render();
     this.render();
+    if (name === 'map') this.mapScreen?.open();
+  }
+
+  /** Map & GPS: over the pause menu, or straight from driving (which pauses the game). */
+  openMap() {
+    if (!this.mapScreen) return;
+    if (this.active) return this.push('map');
+    this.stack = ['map'];
+    this.render();
+    this.mapScreen.open();
+    this.handlers.onPause(true);
   }
 
   pop() {
@@ -162,7 +177,7 @@ export class Menu {
   back() {
     if (this.helpEl.classList.contains('show')) return this.toggleHelp(false);
     if (this.stack.length > 1) return this.pop();
-    if (this.current === 'pause') { this.sound('back'); this.close(); return; }
+    if (this.current === 'pause' || this.current === 'map') { this.sound('back'); this.close(); return; }
     if (!this.active && this.handlers.canPause?.()) this.show();
   }
 
@@ -201,6 +216,7 @@ export class Menu {
   nav(ev) {
     if (this.input.capture) return;
     if (ev === 'back') return this.back();
+    if (this.current === 'map' && this.mapScreen?.nav(ev)) return;
     if (ev === 'tabPrev' || ev === 'tabNext') {
       const d = ev === 'tabNext' ? 1 : -1;
       if (this.current === 'settings') this.settingsPanel.nextTab(d);

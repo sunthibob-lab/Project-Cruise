@@ -479,3 +479,75 @@ kbd {
   #fuel { right: 394px; bottom: 12px; width: 170px; padding: 7px 11px; gap: 5px; }
   #hint { display: none; }
 }
+
+/* ---------- Minimap ---------- */
+#minimap {
+  position: absolute; left: 18px; bottom: 34px; width: 190px; height: 190px; border-radius: 50%;
+  box-shadow: 0 6px 22px rgba(0,0,0,0.45); background: #16241c; pointer-events: none;
+}
+#minimap canvas { width: 100%; height: 100%; display: block; border-radius: 50%; }
+#minimap .mm-n {
+  position: absolute; left: 0; top: 0; width: 14px; height: 14px; border-radius: 50%; background: #0a0e18;
+  color: #ff6a3d; font-size: 9px; font-weight: 900; display: grid; place-items: center; border: 1px solid rgba(255,255,255,0.3);
+}
+#minimap.off { display: none; }
+
+/* ---------- GPS guidance ---------- */
+#gps {
+  position: absolute; top: 16px; left: 50%; transform: translateX(-50%); display: none; align-items: center; gap: 12px;
+  padding: 8px 18px 8px 10px; border-radius: 14px; background: var(--panel); border: 1px solid rgba(79,209,255,0.35);
+  backdrop-filter: blur(6px); min-width: 240px; max-width: 92vw; zoom: var(--hud);
+}
+#gps.show { display: flex; }
+#gps .gps-turn { width: 42px; height: 42px; border-radius: 10px; background: var(--accent); display: grid; place-items: center; flex: none; }
+#gps svg { width: 30px; height: 30px; fill: none; stroke: #06121a; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+#gps svg path { display: none; }
+#gps [data-turn="straight"] .t-straight, #gps [data-turn="left"] .t-left, #gps [data-turn="right"] .t-right, #gps [data-turn="arrive"] .t-arrive { display: inline; }
+#gps .gps-instr { font-size: 17px; letter-spacing: 0.5px; }
+#gps .gps-dist { font-size: 15px; color: rgba(255,255,255,0.8); font-variant-numeric: tabular-nums; }
+#gps .gps-dest { display: block; font-size: 11px; letter-spacing: 1px; color: rgba(255,255,255,0.55); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#ui.gps-on #pursuit { top: 92px; }
+#ui.gps-on #toast { top: 96px; }
+#ui.in-menu > #gps { display: none; }
+
+/* ---------- Full map ---------- */
+.panel.map-panel { width: min(980px, 96vw); max-height: 94vh; }
+.map-body { display: flex; gap: 16px; min-height: 0; flex: 1; }
+.map-view { flex: 1; min-width: 0; min-height: 260px; height: min(70vh, 640px); display: grid; place-items: center; }
+#map-canvas { border-radius: 12px; outline-offset: 3px; touch-action: none; cursor: crosshair; }
+#map-canvas:focus-visible { outline: 2px solid var(--accent); }
+.map-side { width: 250px; flex: none; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.map-dest { padding: 10px 12px; border-radius: 12px; background: rgba(79,209,255,0.08); border: 1px solid rgba(79,209,255,0.25); display: flex; flex-direction: column; gap: 2px; }
+.map-dest small { font-size: 10px; letter-spacing: 2px; color: var(--accent); font-weight: 800; }
+.map-dest b { font-size: 15px; }
+.map-dest span { font-size: 12px; color: rgba(255,255,255,0.6); }
+.map-places { overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding: 2px; scrollbar-width: thin; }
+.map-places h3 { margin: 8px 0 2px; }
+.map-place {
+  display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 9px; border-radius: 9px; border: 1px solid transparent;
+  background: rgba(255,255,255,0.04); color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.map-place:hover { background: rgba(255,255,255,0.1); }
+.map-place.on { border-color: var(--accent); background: rgba(79,209,255,0.12); }
+.map-place i { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; color: #06121a; font-style: normal; font-weight: 900; font-size: 11px; flex: none; }
+.map-place span { flex: 1; }
+.map-place small { color: rgba(255,255,255,0.5); font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .map-body { flex-direction: column; }
+  .map-side { width: auto; max-height: 34vh; }
+  .map-view { height: auto; flex: none; }
+}
+@media (max-height: 560px) and (min-width: 521px) {
+  #minimap { width: 130px; height: 130px; bottom: 12px; left: 12px; }
+  .map-view { height: 60vh; }
+}
+@media (max-width: 1000px) {
+  #gps { top: 58px; min-width: 0; }
+  #ui.gps-on #pursuit { top: 130px; }
+  #ui.gps-on #toast { top: 134px; }
+}
+@media (max-width: 520px) {
+  #minimap { width: 118px; height: 118px; left: 10px; bottom: 184px; }
+  #gps { top: 80px; left: 10px; right: 10px; transform: none; padding: 6px 12px 6px 6px; }
+  #gps .gps-turn { width: 34px; height: 34px; }
+}

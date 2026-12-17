@@ -30,6 +30,22 @@
         <span class="boost-status">READY · HOLD SHIFT</span>
       </button>
 
+      <!-- Minimap (N toggles) -->
+      <div id="minimap" aria-hidden="true"><canvas></canvas><span class="mm-n">N</span></div>
+
+      <!-- GPS guidance -->
+      <div id="gps" aria-live="polite">
+        <div class="gps-turn" data-turn="straight">
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path class="t-straight" d="M16 28V6M8 13l8-8 8 8" />
+            <path class="t-left" d="M22 28V16a4 4 0 0 0-4-4H6M12 6l-6 6 6 6" />
+            <path class="t-right" d="M10 28V16a4 4 0 0 1 4-4h12M20 6l6 6-6 6" />
+            <path class="t-arrive" d="M16 29s-8-8-8-14a8 8 0 0 1 16 0c0 6-8 14-8 14zM16 12.5a2.5 2.5 0 1 0 0 .01" />
+          </svg>
+        </div>
+        <div class="gps-text"><div><b class="gps-instr">Continue</b> <span class="gps-dist"></span></div><small class="gps-dest"></small></div>
+      </div>
+
       <!-- Fuel -->
       <div id="fuel" aria-label="Fuel">
         <div class="fuel-top"><span class="fuel-label"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h6v12H3zM9 6h2l1.5 1.5V12a1 1 0 0 0 2 0V5l-2-2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4.5 4h3v3h-3z" fill="currentColor"/></svg>FUEL</span><span class="fuel-amt">50 L</span></div>
@@ -101,7 +117,7 @@
         <div class="panel menu-panel">
           <h1>PAUSED</h1>
           <button id="btn-resume" class="btn primary">Resume</button>
-          <button id="btn-map" class="btn" hidden>Map &amp; GPS</button>
+          <button id="btn-map" class="btn">Map &amp; GPS</button>
           <button id="btn-garage" class="btn">Garage</button>
           <button id="btn-settings" class="btn">Settings</button>
           <button id="btn-help" class="btn">Controls</button>
@@ -109,6 +125,25 @@
           <button id="btn-lab" class="btn">Handling test area</button>
           <button id="btn-reset" class="btn">Reset to start</button>
           <button id="btn-quit" class="btn subtle">Quit to title</button>
+        </div>
+      </div>
+
+      <!-- Map & GPS -->
+      <div id="map" class="overlay screen" data-screen="map">
+        <div class="panel wide map-panel">
+          <h1>MAP &amp; GPS</h1>
+          <div class="map-body">
+            <div class="map-view"><canvas id="map-canvas" tabindex="0" aria-label="City map. Arrow keys move the cursor, Enter sets a waypoint there, Delete clears the route."></canvas></div>
+            <aside class="map-side">
+              <div class="map-dest"><small>DESTINATION</small><b id="map-dest-name">None</b><span id="map-dest-dist"></span></div>
+              <div class="map-places"></div>
+            </aside>
+          </div>
+          <div class="panel-foot">
+            <button id="btn-map-clear" class="btn subtle">Clear route</button>
+            <span class="foot-hint">Click a place or the map · arrows / D-pad move the cursor · LB / RB map ↔ list</span>
+            <button id="btn-map-back" class="btn primary">Back</button>
+          </div>
         </div>
       </div>
 

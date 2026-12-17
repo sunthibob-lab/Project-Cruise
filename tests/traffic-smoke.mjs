@@ -173,10 +173,14 @@ const sw = await page.evaluate(async () => {
             const med = [...r.hist].sort((a, b) => a - b)[Math.floor(r.hist.length / 2)] || dist;
             // jump = how much further than usual the car moved in the frame of the switch (relative speed is large: ignore tiny values)
             if (med > 0.5) worst.ratio = Math.max(worst.ratio, dist / med);
-            worst.yaw = Math.max(worst.yaw, dyaw);
+            // Heading: the jump beyond what the car was already turning per frame (a car mid-turn at a junction
+            // legitimately turns ~0.1 rad per frame at software-rendering frame rates).
+            const yawMed = [...(r.yawHist || [])].sort((a, b) => a - b)[Math.floor((r.yawHist || []).length / 2)] || 0;
+            worst.yaw = Math.max(worst.yaw, dyaw - yawMed);
             worst.dy = Math.max(worst.dy, Math.abs(p.y - r.prev.y));
           }
           r.hist.push(dist); if (r.hist.length > 5) r.hist.shift();
+          (r.yawHist ||= []).push(dyaw); if (r.yawHist.length > 5) r.yawHist.shift();
         }
         r.prev = { x: p.x, z: p.z, y: p.y, yaw: qyaw(c.vehicle.quaternion) }; r.lite = d.lite; rec.set(c, r);
       }

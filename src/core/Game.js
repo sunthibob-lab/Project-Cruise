@@ -20,6 +20,12 @@ import { TireFX } from '../fx/TireFX.js';
 import { ProvingGround, LabReadout } from '../world/ProvingGround.js';
 import { Debris } from '../fx/Debris.js';
 import { Fuel } from '../vehicle/Fuel.js';
+import { PLACES } from '../world/Places.js';
+import { RoadGraph } from '../nav/RoadGraph.js';
+import { Navigator } from '../nav/Navigator.js';
+import { buildBaseMap } from '../ui/MapRender.js';
+import { Minimap } from '../ui/Minimap.js';
+import { MapScreen } from '../ui/MapScreen.js';
 
 const MAX_STEPS_PER_FRAME = 8;
 const TRAFFIC_DENSITY = { off: 0, light: 12, normal: 24, heavy: 40 };
@@ -143,6 +149,31 @@ export class Game {
       isGarageOpen: () => this.garage?.isOpen,
       canPause: () => this.started && !this.garage.isOpen,
     });
+    // ---- GPS: road graph, minimap, full map ----
+    this.roadGraph = new RoadGraph(this.city.roadLines);
+    this.nav = new Navigator(this.scene, this.roadGraph, this.ui, this.settings);
+    this.nav.onArrive = (d) => {
+      this.hud.showToast(`You have arrived: ${d.name}`);
+      this.audio.uiSound('ok');
+    };
+    const baseMap = buildBaseMap(this.city, PLACES);
+    this.minimap = new Minimap(this.ui.querySelector('#minimap'), baseMap, PLACES);
+    this.menu.mapScreen = new MapScreen(this.ui.querySelector('#map'), baseMap, PLACES, {
+      getPlayer: () => this.playerPose(),
+      getNav: () => this.nav,
+      previewRoute: () => {
+        const p = this.playerPose();
+        return this.nav.previewFrom(p, { x: -Math.sin(p.yaw), z: -Math.cos(p.yaw) });
+      },
+      fmt: (m) => this.nav.fmt(m),
+      setDestination: (d) => {
+        this.nav.setDestination(d);
+        this.hud.showToast(`Route set: ${this.nav.dest.name}`);
+      },
+      clearDestination: () => this.nav.clear(),
+      onSound: (k) => this.audio.uiSound(k),
+    });
+
     this.garage = new Garage(this.ui, this.settings, {
       onDrive: (id, color, mode) => this.driveFromGarage(id, color, mode),
       onBack: (mode) => {
@@ -386,6 +417,7 @@ export class Game {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * s.renderScale);
     this.audio.setVolume(s.volume, s.volumeEngine ?? 1, s.volumeEffects ?? 1);
     this.ui.style.setProperty('--hud', String(s.hudScale ?? 1));
+    this.ui.querySelector('#minimap').classList.toggle('off', !s.minimap);
     if (this.inTestArea) this.savedDensity = TRAFFIC_DENSITY[s.traffic] ?? 24; // traffic stays off in the test area
     else this.traffic?.setDensity(TRAFFIC_DENSITY[s.traffic] ?? 24);
     this.resize();
@@ -448,6 +480,10 @@ export class Game {
     }
     if (inp.consume('pause')) this.menu.back();
     if (inp.consume('help')) this.menu.toggleHelp();
+    if (inp.consume('map')) {
+      if (this.menu.current === 'map') this.menu.back();
+      else if (!this.menu.active && this.started && !this.inTestArea) this.menu.openMap();
+    }
     if (inp.consume('telemetry')) this.settings.set('telemetry', !this.settings.get('telemetry'));
     if (this.paused) {
       inp.pressed.clear();
@@ -458,6 +494,11 @@ export class Game {
       this.hud.showToast(`Camera: ${this.cameraRig.label}`);
     }
     if (inp.consume('testArea')) this.toggleTestArea();
+    if (inp.consume('minimap')) {
+      const on = !this.settings.get('minimap');
+      this.settings.set('minimap', on);
+      this.hud.showToast(on ? 'Minimap on' : 'Minimap off');
+    }
     if (inp.consume('reset')) {
       this.vehicle.recover();
       this.cameraRig.initialized = false;
@@ -480,6 +521,7 @@ export class Game {
     frameDt = Math.min(frameDt, 0.1);
     this.fps += (1 / frameDt - this.fps) * 0.05;
 
+    this.input.menuMode = this.menu.active || this.garage.isOpen;
     const axes = this.input.poll();
     if (this.menu.active || this.garage.isOpen) {
       for (const ev of this.input.pollNav(frameDt)) {
@@ -556,9 +598,26 @@ export class Game {
     this.sun.position.copy(p).add(this.sunOffset);
 
     this.hud.update(frameDt, this.vehicle, this.cameraRig.label, this.fps);
+    if (this.started && !titleView) {
+      if (!this.paused) this.nav.update(frameDt, this.vehicle, this.inTestArea);
+      if (this.settings.get('minimap') && !this.inTestArea && !this.menu.active) {
+        const pose = this.playerPose();
+        const pur = this.traffic.pursuit;
+        const police = pur.active ? [...pur.cars].map((c) => c.vehicle.position) : null;
+        this.minimap.draw(frameDt, pose, this.nav.dest ? { points: this.nav.route?.points, dest: this.nav.dest } : null, police);
+      }
+    }
     this.screenFX.update(frameDt, this.vehicle.kmh, this.paused ? 0 : this.vehicle.nitro.level, this.started && !this.paused);
     if (!this.paused) this.audio.update(this.vehicle);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Player position and heading for the maps (yaw 0 = north / -z). */
+  playerPose() {
+    const v = this.vehicle;
+    const p = v.position;
+    const f = new THREE.Vector3(0, 0, -1).applyQuaternion(v.quaternion);
+    return { x: p.x, z: p.z, yaw: Math.atan2(-f.x, -f.z), speed: Math.abs(v.forwardSpeed) };
   }
 
   /** Behind the title screen: a slow orbit around the player's car. */

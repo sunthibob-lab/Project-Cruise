@@ -8,12 +8,9 @@ import { RoadProps } from './RoadProps.js';
 import { computeLayBys, slabPieces, ParkedCars, BAY_DEPTH, SLOT_LEN, BAY_SLOTS } from './Parking.js';
 
 // ---- Layout ----
-export const ROAD = 16; // road width (2 lanes each way, 4 m lanes)
-export const BLOCK = 72; // block size including sidewalks
-export const PITCH = ROAD + BLOCK;
-export const SIDEWALK = 3.5;
-export const CURB = 0.15;
-export const GRID = 6; // blocks per side
+import { ROAD, BLOCK, PITCH, SIDEWALK, CURB, GRID } from './Layout.js';
+import { inPlace } from './Places.js';
+export { ROAD, BLOCK, PITCH, SIDEWALK, CURB, GRID };
 
 function rng(seed) {
   return () => {
@@ -101,7 +98,8 @@ export class City {
     grassTex.repeat.set(outer / 6, outer / 6);
     const grass = new THREE.Mesh(
       new THREE.PlaneGeometry(outer * 2 + 400, outer * 2 + 400).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ map: grassTex, color: 0x6fae4f, roughness: 1 }),
+      // Pushed back in depth so it can never show through the asphalt slab above it (z-fighting at a distance).
+      new THREE.MeshStandardMaterial({ map: grassTex, color: 0x6fae4f, roughness: 1, polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 4 }),
     );
     grass.position.y = -0.02;
     grass.receiveShadow = true;
@@ -244,6 +242,7 @@ export class City {
         const z0 = this.roadLines[j] + ROAD / 2;
         const cx = x0 + BLOCK / 2, cz = z0 + BLOCK / 2;
         const type = this.blockType(i, j);
+        (this.blockTypes ||= {})[`${i},${j}`] = type; // for the map
         if (type === 'lot') this.buildLot(cx, cz);
         else if (type === 'park') this.buildPark(cx, cz);
         else this.buildBuildingBlock(cx, cz, type, i, j);
@@ -474,7 +473,9 @@ export class City {
       const o = inner + r() * (e - inner - 6);
       const side = k % 4;
       const [x, z] = side === 0 ? [s, o] : side === 1 ? [s, -o] : side === 2 ? [o, s] : [-o, s];
-      this.treePositions.push([x, z, 1 + r() * 0.8, true]);
+      const scale = 1 + r() * 0.8; // drawn even when skipped, so the rest of the city stays the same
+      if (inPlace(x, z, 5)) continue; // service forecourts (fuel, repair, ...) stay clear
+      this.treePositions.push([x, z, scale, true]);
     }
   }
 
