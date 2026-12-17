@@ -92,7 +92,7 @@ export class Drivetrain {
     // Upshift: near the top of the rev range, based on road speed so that
     // wheelspin doesn't trigger shifts.
     const upRpm = this.drifting ? c.redlineRpm - 80 : throttle > 0.2 ? c.autoUpshiftRpm : 3200 + 2400 * throttle;
-    if (this.drifting && throttle > 0.25 && this.gear > 1) {
+    if (this.drifting && throttle > 0.25 && this.gear > 2) { // never 1st: it has no rev headroom for a slide
       // Drift gearbox: drop to the lowest gear that still stays inside the rev range, so there is
       // enough torque at the wheels to keep the rear tires spinning through the slide.
       const lowerRpm = this.rpmAtSpeed(this.gear - 1, speed);
@@ -106,7 +106,7 @@ export class Drivetrain {
       this.shiftTo(this.gear + 1);
       return;
     }
-    if (this.gear > 1) {
+    if (this.gear > (this.drifting ? 2 : 1)) { // in a slide, never down to 1st
       const lowerRpm = this.rpmAtSpeed(this.gear - 1, speed);
       // Kickdown on heavy throttle, otherwise downshift when lugging.
       const kickdown = throttle > 0.85 && lowerRpm < c.autoUpshiftRpm - 900;

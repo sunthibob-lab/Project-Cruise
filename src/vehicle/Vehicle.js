@@ -135,6 +135,7 @@ export class Vehicle {
     this.steerAngle = 0;
     this.driftAssist = 0; // 0..1 how much the counter-steer assist is currently engaged
     this.stoppedTime = 0;
+    this.understeerCap = cfg.maxSteerAngle; // lock limit set by the understeer assist
     this.revArm = 0;
     this.tcsFactor = 1;
     this.tcsActive = false;
@@ -177,6 +178,7 @@ export class Vehicle {
 
   /** Teleport and zero all motion. */
   reset(position, yaw) {
+    this.understeerCap = this.cfg.maxSteerAngle;
     const q = new THREE.Quaternion().setFromAxisAngle(AXIS_Y, yaw);
     this.body.setTranslation(position, true);
     this.body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
@@ -277,7 +279,7 @@ export class Vehicle {
 
     // 2. Response curve: gentle near the centre for fine control, full range at the ends.
     const x = this.steerInput, ax = Math.abs(x);
-    const shaped = Math.sign(x) * (0.75 * ax + 0.25 * ax * ax * ax);
+    const shaped = Math.sign(x) * (0.85 * ax + 0.15 * ax * ax * ax);
 
     // 3. Steering authority shrinks with speed so a held key can never ask for more than a bit under what
     //    the tires can deliver: the angle that makes ~80% of the lateral acceleration the tires support
@@ -285,10 +287,29 @@ export class Vehicle {
     let surf = 0, nsurf = 0;
     for (let i = 0; i < 2; i++) if (this.wheels[i].contact && this.wheels[i].surface) { surf += this.wheels[i].surface.grip * (c.tire.surfaceGrip?.[this.wheels[i].surface.name] ?? 1); nsurf++; }
     const surfGrip = nsurf ? surf / nsurf : 1;
-    const aLim = c.steerLatAccelTarget * (c.steerAuthority ?? 0.8) * Math.pow(Math.min(1.15, surfGrip), 0.8);
+    const surfK = Math.pow(Math.min(1.15, surfGrip), 0.8);
+    // Never ask for more than the front tires can give: past their peak they plough (understeer) instead.
+    const aLim = Math.min(c.steerLatAccelTarget * (c.steerAuthority ?? 0.8), c.tire.mu * 9.81 * 0.97) * surfK;
     const v2 = Math.max(speed * speed, 1e-3);
-    const gripLimited = Math.atan((c.wheelBase * aLim) / v2) + c.tire.peakSlipAngle * (c.steerSlipAllowance ?? 0.3);
-    const maxSteer = Math.min(c.maxSteerAngle, gripLimited) * (0.75 + 0.25 * this.steerFactor);
+    // The slip-angle allowance lets the front tires work harder in slow and medium corners (easy turning), and
+    // fades out from ~70 km/h so quick changes of direction at speed stay calm.
+    const slipFade = THREE.MathUtils.lerp(1, 0.5, clamp((speed - 19) / 14, 0, 1));
+    // In a slide (or with the handbrake pulled) the smaller drift allowance applies, so the extra lock never
+    // throws a handbrake turn or power slide wider.
+    const gripping = clamp(1 - (Math.abs(this.rearSlipAngle) - 0.06) / 0.06, 0, 1) * (1 - clamp(this.handbrake * 2, 0, 1));
+    const allowance = THREE.MathUtils.lerp(c.steerSlipAllowanceSlide ?? 0.16, (c.steerSlipAllowance ?? 0.3) * slipFade, gripping);
+    const gripLimited = Math.atan((c.wheelBase * aLim) / v2) + c.tire.peakSlipAngle * allowance;
+    // Understeer assist: when the front tires are already past their grip peak, more lock only scrubs speed
+    // (the car ploughs wide), so the lock is eased back towards the angle where they grip best. Off while
+    // the rear is sliding or the handbrake is on, so it never fights a drift or a counter-steer.
+    const w0 = this.wheels[0], w1 = this.wheels[1];
+    const frontSlip = w0.contact && w1.contact ? (Math.abs(w0.slipAngle) + Math.abs(w1.slipAngle)) / 2 : 0;
+    const usOver = this.driftAssist < 0.05 && this.handbrake < 0.1 && speed > 4 ? Math.max(0, frontSlip - c.tire.peakSlipAngle * 1.1) : 0;
+    // The lock limit moves at a steady rate (not in one jump) so the assist cannot make the wheel hunt.
+    const usTarget = usOver > 0.002 ? Math.max(Math.abs(this.steerAngle) - usOver * 0.6, c.maxSteerAngle * 0.25) : c.maxSteerAngle;
+    if (usOver > 0.002) this.understeerCap = Math.min(this.understeerCap, Math.abs(this.steerAngle) + 0.01); // hold the lock first
+    this.understeerCap = moveToward(this.understeerCap, usTarget, dt * (usTarget < this.understeerCap ? 0.9 : 0.6));
+    const maxSteer = Math.min(c.maxSteerAngle, gripLimited, this.understeerCap) * (0.75 + 0.25 * this.steerFactor);
     let angle = -shaped * maxSteer; // +input = right = negative yaw
     // Direct steering-angle command (AI drivers): goes through the same rack-speed
     // limit and Ackermann geometry, just bypasses the keyboard smoothing.
@@ -331,11 +352,13 @@ export class Vehicle {
         angle = THREE.MathUtils.lerp(angle, assist + free, k);
       }
     }
+    // How fast the rear slide angle is growing (+) or shrinking (-), used by the stability control.
+    this.rearSlipGrowth = dt > 0 ? (Math.abs(this.rearSlipAngle) - Math.abs(this._prevRearSlip ?? this.rearSlipAngle)) / dt : 0;
     this._prevRearSlip = this.rearSlipAngle;
     this.driftAssist += (driftTarget - this.driftAssist) * Math.min(1, dt * 8);
     angle = clamp(angle, -c.maxSteerAngle, c.maxSteerAngle);
     // Steering rack speed limit (slower at speed: the rack is heavier and the car is heavier).
-    this.steerAngle = moveToward(this.steerAngle, angle, dt * (directSteer ? 7 : 7 - 2.5 * speedT) * this.steerFactor);
+    this.steerAngle = moveToward(this.steerAngle, angle, dt * (directSteer ? 7 : 8 - 2.5 * speedT) * this.steerFactor);
 
     // Ackermann: inner wheel turns more.
     const a = this.steerAngle;
@@ -503,7 +526,10 @@ export class Vehicle {
     // until it comes back, so a drift can be held but a mistake does not turn into a spin.
     if (this.assists.tcs && this.forwardSpeed > 3 && this.handbrake < 0.2) {
       const over = clamp((Math.abs(this.rearSlipAngle) - (c.driftHoldAngle ?? 0.26) * 1.25) / 0.3, 0, 0.9);
-      thr *= 1 - over;
+      // Full cut while the slide is still opening up; once it is already coming back, keep some power so a
+      // big slide settles into a held drift instead of snapping straight.
+      const growing = clamp(0.35 + (this.rearSlipGrowth ?? 0) / 0.6, 0.35, 1);
+      thr *= 1 - over * growing;
     }
 
     // ---- Nitrous: only injects while the engine is pulling forward in gear ----

@@ -63,17 +63,18 @@ export const SPORT_COUPE = {
   rearGripScale: 1.08,
 
   // ---- Steering ----
-  maxSteerAngle: 0.62, // rad at full lock (~35 deg)
+  maxSteerAngle: 0.62, // rad at full lock (~35 deg); the player cars get 0.68 in Cars.js
   wheelBase: 2.62,
   trackWidth: 1.6,
   ackermann: 0.6, // 0..1
-  steerSpeed: 3.2, // rad/s of front wheel angle at low speed
-  steerSpeedHighSpeed: 1.1,
+  steerSpeed: 4.0, // rad/s of front wheel angle at low speed
+  steerSpeedHighSpeed: 1.4,
   steerReturnSpeed: 5.0,
   // Max steer at speed is derived from the lateral acceleration the tires can support.
   steerLatAccelTarget: 11.5,
-  steerAuthority: 0.8, // share of the tires' lateral limit a held steering key may ask for
-  steerSlipAllowance: 0.16, // share of the peak slip angle added on top of the geometric steering angle
+  steerAuthority: 0.9, // share of the tires' lateral limit a held steering key may ask for
+  steerSlipAllowance: 0.36, // share of the peak slip angle added on top of the geometric steering angle (gripping)
+  steerSlipAllowanceSlide: 0.16, // the same while the rear is sliding or the handbrake is on
   driftAssist: 0.9, // counter-steer assist gain
   driftDamping: 0.16, // counter-steer reaction to how fast the slide angle is growing
   driftHoldAngle: 0.26, // rad of rear slip the assist holds in a power slide
