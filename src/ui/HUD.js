@@ -57,6 +57,9 @@ export class HUD {
       revision: -1,
     };
     this.failureEl = root.querySelector('#failure');
+    // Fuel gauge
+    const fe = root.querySelector('#fuel');
+    this.fuelUi = { root: fe, bar: fe.querySelector('.fuel-bar i'), amt: fe.querySelector('.fuel-amt'), status: fe.querySelector('.fuel-status'), last: '', cls: '', lPerM: 0, warned: 0 };
     // Police pursuit
     this.pursuitEl = root.querySelector('#pursuit');
     this.pursuitBanner = root.querySelector('#pursuit-banner');
@@ -76,7 +79,7 @@ export class HUD {
     c.revision = damage.revision;
     const overall = damage.overall;
     const cls = damage.failed ? 'critical' : condClass(overall);
-    c.root.className = cls;
+    c.root.className = cls + (!damage.failed && overall >= 0.995 ? ' compact' : '');
     c.pct.textContent = `${Math.round(overall * 100)}%`;
     c.status.textContent = damage.failed ? `DISABLED · ${damage.failReason}` : damage.level.label;
     const vals = { engine: damage.engine, tires: damage.tireHealth, suspension: damage.suspHealth, body: damage.bodyHealth };
@@ -85,6 +88,43 @@ export class HUD {
       r.root.className = `cond-row ${condClass(v)}`;
       r.bar.style.transform = `scaleX(${Math.max(0, v).toFixed(3)})`;
       r.val.textContent = Math.round(v * 100);
+    }
+  }
+
+  /** Fuel panel: litres, bar, and range / warning text. Shows a toast the first time it runs low or dry. */
+  updateFuel(fuel, speed, dt) {
+    const f = this.fuelUi;
+    if (!fuel) return;
+    if (f.src !== fuel) { f.src = fuel; f.timer = 0; f.lPerM = 0; f.cls = null; f.warned = 0; } // car swapped
+    // Running average of litres per metre, for an estimated range.
+    if (speed > 3) f.lPerM += (fuel.rate / speed - f.lPerM) * Math.min(1, dt * 0.25);
+    const cls = fuel.empty ? 'empty' : fuel.low ? 'low' : '';
+    if (cls !== f.cls) {
+      if (f.cls === null) f.warned = cls === 'empty' ? 2 : cls === 'low' ? 1 : 0; // no toast just for switching cars
+      if (cls === 'low' && f.warned < 1) { this.showToast('Low fuel — find a gas station'); f.warned = 1; }
+      if (cls === 'empty' && f.warned < 2) { this.showToast('Out of fuel — limp power only'); f.warned = 2; }
+      if (!cls) f.warned = 0;
+      f.root.className = cls;
+      f.cls = cls;
+      f.timer = 0;
+    }
+    if ((f.timer = (f.timer ?? 0) - dt) > 0) return;
+    f.timer = 0.12;
+    f.bar.style.transform = `scaleX(${fuel.level.toFixed(3)})`;
+    const mph = this.settings.get('units') === 'mph';
+    let status;
+    if (fuel.empty) status = 'EMPTY · LIMP POWER';
+    else if (fuel.level > 0.985) status = 'FULL';
+    else if (f.lPerM > 1e-6) {
+      const km = fuel.litres / f.lPerM / 1000;
+      status = `${fuel.low ? 'LOW · ' : ''}RANGE ${Math.round(mph ? km * 0.621 : km)} ${mph ? 'MI' : 'KM'}`;
+    } else status = fuel.low ? 'LOW FUEL' : `${fuel.percent}%`;
+    const amt = `${Math.ceil(fuel.litres)} L`;
+    const key = amt + status;
+    if (key !== f.last) {
+      f.amt.textContent = amt;
+      f.status.textContent = status;
+      f.last = key;
     }
   }
 
@@ -175,7 +215,12 @@ export class HUD {
     // Digital speed + gear
     this.speedText = el('text', { x: cx, y: cy + 46, 'text-anchor': 'middle', 'font-size': 40, 'font-weight': 700, fill: '#fff', 'font-family': 'inherit' }, svg);
     this.unitText = el('text', { x: cx, y: cy + 62, 'text-anchor': 'middle', 'font-size': 11, fill: 'rgba(255,255,255,0.55)', 'letter-spacing': 2, 'font-family': 'inherit' }, svg);
-    this.gearText = el('text', { x: cx, y: cy + 98, 'text-anchor': 'middle', 'font-size': 26, 'font-weight': 700, fill: '#4fd1ff', 'font-family': 'inherit' }, svg);
+    this.rpmText = el('text', { x: cx - 26, y: cy + 95, 'text-anchor': 'end', 'font-size': 9, 'font-weight': 700, fill: 'rgba(255,255,255,0.5)', 'letter-spacing': 1, 'font-family': 'inherit', 'font-variant-numeric': 'tabular-nums' }, svg);
+    // Gear box: the gear in a rounded box, with the gearbox mode (AUTO / MAN) beside it.
+    this.gearBox = el('rect', { x: cx - 19, y: cy + 74, width: 38, height: 32, rx: 8, fill: 'rgba(79,209,255,0.12)', stroke: 'rgba(79,209,255,0.55)', 'stroke-width': 1.5 }, svg);
+    this.gearText = el('text', { x: cx, y: cy + 99, 'text-anchor': 'middle', 'font-size': 24, 'font-weight': 700, fill: '#4fd1ff', 'font-family': 'inherit' }, svg);
+    this.modeText = el('text', { x: cx + 26, y: cy + 95, 'text-anchor': 'start', 'font-size': 9, 'font-weight': 700, fill: 'rgba(255,255,255,0.5)', 'letter-spacing': 1, 'font-family': 'inherit' }, svg);
+    this.lastGear = this.lastMode = this.lastRpm = null;
     this.cx = cx;
     this.cy = cy;
     this.shiftLight = this.root.querySelector('#shift-light');
@@ -250,8 +295,24 @@ export class HUD {
     this.speedText.textContent = Math.round(speed);
     this.unitText.textContent = mph ? 'MPH' : 'KM/H';
     const dtr = vehicle.drivetrain;
-    this.gearText.textContent = dtr.isShifting ? '·' : vehicle.gearLabel;
-    this.shiftLight.classList.toggle('on', rpm > this.redline - 350 && dtr.gear > 0);
+    const gear = dtr.isShifting ? '·' : vehicle.gearLabel;
+    const shiftNow = rpm > this.redline - 350 && dtr.gear > 0;
+    if (gear !== this.lastGear || shiftNow !== this.lastShift) {
+      this.gearText.textContent = gear;
+      const col = shiftNow ? '#ff4d4d' : gear === 'R' ? '#ffb03d' : '#4fd1ff';
+      this.gearText.setAttribute('fill', col);
+      this.gearBox.setAttribute('stroke', col);
+      this.lastGear = gear;
+      this.lastShift = shiftNow;
+    }
+    const mode = vehicle.assists.autoGearbox === false ? 'MAN' : 'AUTO';
+    if (mode !== this.lastMode) { this.modeText.textContent = mode; this.lastMode = mode; }
+    if (this.frame % 4 === 0) {
+      const r = `${(Math.round(rpm / 100) / 10).toFixed(1)}k`;
+      if (r !== this.lastRpm) { this.rpmText.textContent = r; this.lastRpm = r; }
+    }
+    this.shiftLight.classList.toggle('on', shiftNow);
+    this.updateFuel(vehicle.fuel, Math.abs(vehicle.forwardSpeed), dt);
 
     this.cameraChip.textContent = `CAM · ${cameraLabel}`;
     this.updateBoost(vehicle.nitro);

@@ -76,6 +76,7 @@ export class Vehicle {
     this.tire = this.tireF;
     this.drivetrain = new Drivetrain(cfg);
     this.nitro = new Nitro(cfg.boost);
+    this.fuel = null; // a Fuel tank is attached to the player's car only (see Game)
 
     // Static load per wheel for load sensitivity reference.
     const nominalLoad = (m * 9.81) / 4;
@@ -538,6 +539,8 @@ export class Vehicle {
     const boostLevel = this.nitro.update(dt, wantBoost);
     dtr.boost = boostLevel * (this.nitro.cfg.torque - 1);
     dtr.torqueScale = this.damage.engineTorqueScale(dt);
+    // Fuel (player car only): burn from the throttle and revs; a dry tank leaves only limp power.
+    if (this.fuel) dtr.torqueScale *= this.fuel.update(dt, thr, dtr.rpm / c.redlineRpm, boostLevel);
 
     // Electronic speed limiter (each car's top speed). Nitro lifts it a little.
     if (c.topSpeedKmh) {

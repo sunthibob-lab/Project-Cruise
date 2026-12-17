@@ -23,7 +23,9 @@
     "test:transition": "node tests/transition-test.mjs",
     "test:traffic-browser": "node tests/traffic-smoke.mjs",
     "test:handling-browser": "node tests/handling-smoke.mjs",
-    "test:menus": "node tests/menus-smoke.mjs"
+    "test:menus": "node tests/menus-smoke.mjs",
+    "test:fuel": "node tests/fuel-test.mjs",
+    "test:hud": "node tests/hud-smoke.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

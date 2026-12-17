@@ -427,3 +427,55 @@ kbd {
 
 .panel.wide > .tabs, .panel.wide > .panel-foot, .panel.wide > h1 { flex: none; }
 #start.overlay { backdrop-filter: none; }
+
+/* ---------- Driving HUD layout (fuel, compact condition, gear readout) ---------- */
+#fuel {
+  --f: #3ddc84;
+  position: absolute; right: 280px; bottom: 116px; width: 214px; padding: 9px 14px 9px;
+  background: var(--panel); border: 1px solid rgba(255,255,255,0.1); border-radius: 14px; backdrop-filter: blur(6px);
+  display: flex; flex-direction: column; gap: 6px; transition: border-color 0.2s, opacity 0.2s;
+}
+#fuel .fuel-top { display: flex; justify-content: space-between; align-items: baseline; }
+#fuel .fuel-label { font-weight: 900; letter-spacing: 3px; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
+#fuel .fuel-label svg { width: 13px; height: 13px; color: var(--f); }
+#fuel .fuel-amt { font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; color: rgba(255,255,255,0.85); }
+#fuel .fuel-bar { position: relative; height: 8px; border-radius: 4px; background: rgba(255,255,255,0.1); overflow: hidden; }
+#fuel .fuel-bar i { position: absolute; inset: 0; background: var(--f); transform-origin: left center; transition: background 0.3s; }
+#fuel .fuel-mark { position: absolute; top: 0; bottom: 0; left: 15%; width: 2px; background: rgba(10,14,20,0.8); }
+#fuel .fuel-status { font-size: 11px; letter-spacing: 1.5px; color: rgba(255,255,255,0.55); font-weight: 600; text-transform: uppercase; }
+#fuel.low { --f: #ffb03d; border-color: rgba(255,176,61,0.5); }
+#fuel.low .fuel-status { color: #ffb03d; }
+#fuel.empty { --f: #ff4d4d; border-color: rgba(255,77,77,0.7); animation: fuelBlink 1s steps(2) infinite; }
+#fuel.empty .fuel-status { color: #ff6b6b; }
+@keyframes fuelBlink { 50% { border-color: rgba(255,77,77,0.15); } }
+
+#condition { left: auto; right: 18px; top: 18px; bottom: auto; }
+#condition.compact .cond-rows { display: none; }
+#condition.compact .cond-status { margin-bottom: 0; }
+#hint { left: 50%; transform: translateX(-50%); bottom: 10px; white-space: nowrap; }
+
+@media (max-width: 700px) {
+  #fuel { right: 200px; bottom: 96px; width: 160px; padding: 7px 10px; }
+  #condition { width: 160px; top: 12px; right: 12px; }
+  #hint { display: none; }
+}
+@media (max-height: 560px) {
+  #condition:not(.compact) .cond-rows { gap: 2px; }
+}
+@media (max-width: 520px) {
+  #cluster { width: 150px; height: 150px; right: 10px; bottom: 10px; }
+  #boost, #fuel { left: 10px; right: auto; width: calc(100vw / var(--hud, 1) - 190px); max-width: 200px; box-sizing: border-box; }
+  #boost { bottom: 10px; }
+  #fuel { bottom: 96px; }
+  #condition .cond-label { letter-spacing: 1.5px; font-size: 11px; }
+  #condition .cond-pct { font-size: 15px; }
+  #indicators { top: 10px; left: 10px; gap: 5px; }
+  #indicators .chip.small { display: none; }
+  #condition { width: 150px; top: 10px; right: 10px; }
+}
+@media (max-height: 560px) and (min-width: 521px) {
+  #cluster { width: 180px; height: 180px; right: 12px; bottom: 8px; }
+  #boost { right: 204px; bottom: 12px; width: 180px; padding: 7px 11px; gap: 5px; }
+  #fuel { right: 394px; bottom: 12px; width: 170px; padding: 7px 11px; gap: 5px; }
+  #hint { display: none; }
+}

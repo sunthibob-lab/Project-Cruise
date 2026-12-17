@@ -19,6 +19,7 @@ import { Particles } from '../fx/Particles.js';
 import { TireFX } from '../fx/TireFX.js';
 import { ProvingGround, LabReadout } from '../world/ProvingGround.js';
 import { Debris } from '../fx/Debris.js';
+import { Fuel } from '../vehicle/Fuel.js';
 
 const MAX_STEPS_PER_FRAME = 8;
 const TRAFFIC_DENSITY = { off: 0, light: 12, normal: 24, heavy: 40 };
@@ -55,6 +56,7 @@ export class Game {
     this.fps = 60;
     this.lastTime = performance.now();
     this.stuckTimer = 0;
+    this.fuelStates = {}; // car id -> litres left
     this.damageStates = {}; // car id -> saved damage, so swapping cars keeps each car's damage
   }
 
@@ -245,12 +247,15 @@ export class Game {
     }
     if (old) {
       this.damageStates[old.cfg.id] = old.damage.serialize();
+      this.fuelStates[old.cfg.id] = old.fuel.litres;
       this.physics.removeBody(old.body);
       this.scene.remove(this.carVisual.group);
       this.carVisual.dispose();
     }
     const v = (this.vehicle = new Vehicle(this.physics, cfg, pose.position, pose.yaw));
     if (this.damageStates[cfg.id]) v.damage.load(this.damageStates[cfg.id]);
+    v.fuel = new Fuel(cfg.fuel);
+    if (this.fuelStates[cfg.id] !== undefined) v.fuel.litres = Math.min(v.fuel.cfg.tank, this.fuelStates[cfg.id]);
     v.damage.onImpact((ev) => this.onPlayerImpact(ev));
     this.lastLevel = v.damage.level.key;
     this.carVisual = new CarVisual(v, color);
@@ -516,6 +521,7 @@ export class Game {
       this.tireFX.update(frameDt, this.vehicle);
       if (this.inTestArea) {
         this.provingGround.update();
+        this.vehicle.fuel.refuel(); // the test area has free fuel, so measurements never run dry
         this.labReadout.update(frameDt, this.vehicle);
         this.hud.setLab(this.labReadout.lines(this.vehicle));
       }
