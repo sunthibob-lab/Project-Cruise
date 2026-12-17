@@ -81,74 +81,76 @@
         <div class="ttext"></div>
       </div>
 
-      <!-- Help -->
+      <!-- Help (H): quick reference, generated from the current key bindings -->
       <div id="help" class="overlay-panel">
         <h2>Controls</h2>
-        <table>
-          <tr><td><kbd>W</kbd> / <kbd>↑</kbd></td><td>Throttle</td><td class="pad">RT</td></tr>
-          <tr><td><kbd>S</kbd> / <kbd>↓</kbd></td><td>Brake · reverse when stopped</td><td class="pad">LT</td></tr>
-          <tr><td><kbd>A</kbd> <kbd>D</kbd> / <kbd>←</kbd> <kbd>→</kbd></td><td>Steer</td><td class="pad">Left stick</td></tr>
-          <tr><td><kbd>Space</kbd></td><td>Handbrake</td><td class="pad">A</td></tr>
-          <tr><td><kbd>Shift</kbd></td><td>Nitro boost (hold, with throttle)</td><td class="pad">X</td></tr>
-          <tr><td><kbd>C</kbd></td><td>Change camera</td><td class="pad">Y</td></tr>
-          <tr><td><kbd>B</kbd></td><td>Look back</td><td class="pad">B</td></tr>
-          <tr><td><kbd>Q</kbd> <kbd>E</kbd></td><td>Shift down / up (manual gearbox)</td><td class="pad">LB / RB</td></tr>
-          <tr><td><kbd>R</kbd></td><td>Recover car (flip upright)</td><td class="pad">Back</td></tr>
-          <tr><td><kbd>T</kbd></td><td>Go to / leave the handling test area</td><td class="pad"></td></tr>
-          <tr><td><kbd>Esc</kbd></td><td>Pause menu</td><td class="pad">Start</td></tr>
-          <tr><td><kbd>F3</kbd></td><td>Telemetry overlay</td><td class="pad"></td></tr>
-          <tr><td><kbd>Enter</kbd></td><td>Repair a disabled car (also in the pause menu and garage)</td><td class="pad"></td></tr>
-        </table>
+        <table class="help-table"></table>
         <p class="tip">Tip: brake before the corner, then roll on the throttle at the apex. Tap the handbrake and steer to start a slide, then use the throttle to hold it.</p>
-        <button id="btn-help-close" class="btn">Close</button>
+        <div class="help-foot"><button id="btn-help-edit" class="btn">Change keys…</button><button id="btn-help-close" class="btn primary">Close</button></div>
       </div>
 
       <!-- Pause -->
-      <div id="pause" class="overlay">
-        <div class="panel">
+      <div id="pause" class="overlay screen" data-screen="pause">
+        <div class="panel menu-panel">
           <h1>PAUSED</h1>
           <button id="btn-resume" class="btn primary">Resume</button>
-          <button id="btn-repair" class="btn">Repair vehicle <span class="btn-sub"></span></button>
+          <button id="btn-map" class="btn" hidden>Map &amp; GPS</button>
           <button id="btn-garage" class="btn">Garage</button>
           <button id="btn-settings" class="btn">Settings</button>
           <button id="btn-help" class="btn">Controls</button>
+          <button id="btn-repair" class="btn">Repair vehicle <span class="btn-sub"></span></button>
           <button id="btn-lab" class="btn">Handling test area</button>
           <button id="btn-reset" class="btn">Reset to start</button>
-        </div>
-        <div id="settings" class="panel">
-          <h1>SETTINGS</h1>
-          <h3>Driving assists</h3>
-          <label class="row"><span>ABS</span><input type="checkbox" data-setting="abs" /></label>
-          <label class="row"><span>Traction control</span><input type="checkbox" data-setting="tcs" /></label>
-          <label class="row"><span>Countersteer assist</span><input type="checkbox" data-setting="steeringAssist" /></label>
-          <label class="row"><span>Automatic gearbox</span><input type="checkbox" data-setting="autoGearbox" /></label>
-          <h3>World</h3>
-          <label class="row"><span>Traffic density</span>
-            <select data-setting="traffic"><option value="off">Off</option><option value="light">Light</option><option value="normal">Normal</option><option value="heavy">Heavy</option></select></label>
-          <h3>Display</h3>
-          <label class="row"><span>Units</span>
-            <select data-setting="units"><option value="kmh">km/h</option><option value="mph">mph</option></select></label>
-          <label class="row"><span>Field of view</span><span class="rng"><input type="range" min="55" max="90" step="1" data-setting="fov" /><output></output></span></label>
-          <label class="row"><span>Shadows</span><input type="checkbox" data-setting="shadows" /></label>
-          <label class="row"><span>Render scale</span><span class="rng"><input type="range" min="0.5" max="1.5" step="0.1" data-setting="renderScale" /><output></output></span></label>
-          <label class="row"><span>Telemetry overlay</span><input type="checkbox" data-setting="telemetry" /></label>
-          <h3>Audio</h3>
-          <label class="row"><span>Volume</span><span class="rng"><input type="range" min="0" max="1" step="0.05" data-setting="volume" /><output></output></span></label>
-          <button id="btn-settings-back" class="btn">Back</button>
+          <button id="btn-quit" class="btn subtle">Quit to title</button>
         </div>
       </div>
 
-      <!-- Start screen -->
-      <div id="start" class="overlay show">
+      <!-- Settings (from the title screen or the pause menu) -->
+      <div id="settings" class="overlay screen" data-screen="settings">
+        <div class="panel wide">
+          <h1>SETTINGS</h1>
+          <div class="tabs" role="tablist"></div>
+          <div class="tab-body"></div>
+          <div class="panel-foot">
+            <button id="btn-settings-reset" class="btn subtle">Reset to defaults</button>
+            <span class="foot-hint">LB / RB switch tabs · ← → change</span>
+            <button id="btn-settings-back" class="btn primary">Back</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Controls: keyboard remapping and the controller layout -->
+      <div id="controls" class="overlay screen" data-screen="controls">
+        <div class="panel wide">
+          <h1>CONTROLS</h1>
+          <div class="tabs" role="tablist">
+            <button class="tab on" data-tab="keyboard" role="tab">Keyboard</button>
+            <button class="tab" data-tab="pad" role="tab">Controller</button>
+          </div>
+          <div class="tab-body ctl-body"></div>
+          <div class="panel-foot">
+            <button id="btn-controls-reset" class="btn subtle">Reset keys</button>
+            <span class="foot-hint ctl-hint">Pick a key, then press the new one · Backspace clears</span>
+            <button id="btn-controls-back" class="btn primary">Back</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Title / main menu -->
+      <div id="start" class="overlay screen show" data-screen="title">
         <div class="title">
           <div class="logo">PROJECT <span>CRUISE</span></div>
           <div class="sub">City driving sandbox</div>
+          <nav class="main-menu" aria-label="Main menu">
+            <button id="btn-start" class="btn menu-item primary" disabled><b>Play</b><small>Drive into the city</small></button>
+            <button id="btn-start-garage" class="btn menu-item" disabled><b>Garage</b><small>Choose and customise your car</small></button>
+            <button id="btn-start-settings" class="btn menu-item"><b>Settings</b><small>Graphics, audio, camera, interface</small></button>
+            <button id="btn-start-controls" class="btn menu-item"><b>Controls</b><small>Keyboard keys and controller</small></button>
+          </nav>
           <div id="loading">Loading physics…</div>
-          <div class="start-buttons">
-            <button id="btn-start" class="btn primary big" disabled>Drive</button>
-            <button id="btn-start-garage" class="btn big" disabled>Garage</button>
-          </div>
-          <div class="keys"><kbd>W A S D</kbd> drive · <kbd>Shift</kbd> boost · <kbd>Space</kbd> handbrake · <kbd>C</kbd> camera · <kbd>H</kbd> help</div>
+          <div class="title-car">Your car: <b id="title-car-name">—</b></div>
+          <div class="nav-hint"><kbd>↑</kbd><kbd>↓</kbd> or D-pad to choose · <kbd>Enter</kbd> / A to select · <kbd>Esc</kbd> / B back</div>
+          <div id="pad-status" class="pad-status"></div>
         </div>
       </div>
 

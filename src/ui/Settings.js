@@ -1,22 +1,48 @@
 const KEY = 'project-cruise-settings-v1';
 
+/** Graphics quality presets: each sets the individual graphics options below. */
+export const GRAPHICS_PRESETS = {
+  low: { shadows: false, shadowQuality: 'low', renderScale: 0.75, viewDistance: 0.7 },
+  medium: { shadows: true, shadowQuality: 'low', renderScale: 0.9, viewDistance: 0.85 },
+  high: { shadows: true, shadowQuality: 'high', renderScale: 1, viewDistance: 1 },
+  ultra: { shadows: true, shadowQuality: 'ultra', renderScale: 1.25, viewDistance: 1.25 },
+};
+export const PRESET_KEYS = ['shadows', 'shadowQuality', 'renderScale', 'viewDistance'];
+
 export const DEFAULTS = {
+  // Driving
   abs: true,
   tcs: true,
   steeringAssist: true,
   autoGearbox: true,
-  units: 'kmh',
-  fov: 68,
-  shadows: true,
-  renderScale: 1,
-  volume: 0.6,
-  telemetry: false,
+  steerSensitivity: 1,
   traffic: 'normal',
+  // Camera
+  fov: 68,
+  cameraSensitivity: 1,
+  screenShake: true,
+  // Graphics
+  graphics: 'high',
+  ...GRAPHICS_PRESETS.high,
+  // Audio
+  volume: 0.6,
+  volumeEngine: 1,
+  volumeEffects: 1,
+  // Interface
+  units: 'kmh',
+  hudScale: 1,
+  minimap: true,
+  telemetry: false,
+  // Controls: { action: [code, code] } overrides of the default key bindings
+  keyBindings: {},
+  // Garage
   car: 'starter',
   carColors: {},
+  carWheels: {},
+  favorites: [],
 };
 
-/** Persistent settings with change listeners. */
+/** Persistent settings (localStorage) with change listeners. */
 export class Settings {
   constructor() {
     let stored = {};
@@ -35,12 +61,31 @@ export class Settings {
 
   set(k, v) {
     this.values[k] = v;
+    this.save();
+    for (const fn of this.listeners) fn(k, v, this.values);
+  }
+
+  /** Set several values, then notify once per key. */
+  setMany(obj) {
+    Object.assign(this.values, obj);
+    this.save();
+    for (const [k, v] of Object.entries(obj)) for (const fn of this.listeners) fn(k, v, this.values);
+  }
+
+  /** Put the given keys (default: everything except garage choices) back to their defaults. */
+  reset(keys) {
+    const ks = keys || Object.keys(DEFAULTS).filter((k) => !['car', 'carColors', 'carWheels', 'favorites'].includes(k));
+    const obj = {};
+    for (const k of ks) obj[k] = structuredClone(DEFAULTS[k]);
+    this.setMany(obj);
+  }
+
+  save() {
     try {
       localStorage.setItem(KEY, JSON.stringify(this.values));
     } catch {
       /* storage unavailable (private mode) - settings stay in memory */
     }
-    for (const fn of this.listeners) fn(k, v, this.values);
   }
 
   onChange(fn) {

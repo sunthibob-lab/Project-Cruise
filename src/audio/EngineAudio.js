@@ -6,6 +6,8 @@ export class EngineAudio {
   constructor() {
     this.ctx = null;
     this.volume = 0.6;
+    this.engineVolume = 1;
+    this.effectsVolume = 1;
     this.profile = { cylinders: 4, tone: 1, gain: 1, sub: 0.45, bright: 0.06, rumble: 0 };
     this.wasBoosting = false;
   }
@@ -35,6 +37,13 @@ export class EngineAudio {
     this.master = ctx.createGain();
     this.master.gain.value = this.volume;
     this.master.connect(ctx.destination);
+    // Two channels under the master volume: the car's continuous sounds and one-shot effects.
+    this.vehicleBus = ctx.createGain();
+    this.vehicleBus.gain.value = this.engineVolume;
+    this.vehicleBus.connect(this.master);
+    this.fxBus = ctx.createGain();
+    this.fxBus.gain.value = this.effectsVolume;
+    this.fxBus.connect(this.master);
 
     // Engine: two detuned saws + a sub sine through a lowpass whose cutoff follows load.
     this.engineGain = ctx.createGain();
@@ -43,7 +52,7 @@ export class EngineAudio {
     this.engineFilter.type = 'lowpass';
     this.engineFilter.Q.value = 2.5;
     this.engineFilter.connect(this.engineGain);
-    this.engineGain.connect(this.master);
+    this.engineGain.connect(this.vehicleBus);
     this.oscs = [
       { type: 'sawtooth', mult: 1, gain: 0.35, detune: 0 },
       { type: 'sawtooth', mult: 0.5, gain: 0.3, detune: 7 },
@@ -89,7 +98,7 @@ export class EngineAudio {
     this.tireGain.gain.value = 0;
     makeNoise().connect(this.tireFilter);
     this.tireFilter.connect(this.tireGain);
-    this.tireGain.connect(this.master);
+    this.tireGain.connect(this.vehicleBus);
 
     this.windFilter = ctx.createBiquadFilter();
     this.windFilter.type = 'lowpass';
@@ -98,7 +107,7 @@ export class EngineAudio {
     this.windGain.gain.value = 0;
     makeNoise().connect(this.windFilter);
     this.windFilter.connect(this.windGain);
-    this.windGain.connect(this.master);
+    this.windGain.connect(this.vehicleBus);
 
     // Gravel / grass rumble
     this.roughFilter = ctx.createBiquadFilter();
@@ -108,7 +117,7 @@ export class EngineAudio {
     this.roughGain.gain.value = 0;
     makeNoise().connect(this.roughFilter);
     this.roughFilter.connect(this.roughGain);
-    this.roughGain.connect(this.master);
+    this.roughGain.connect(this.vehicleBus);
 
     // Nitro: high hiss + low roar, faded by boost level.
     this.noiseBuf = buf;
@@ -129,7 +138,7 @@ export class EngineAudio {
     makeNoise().connect(this.boostRoarFilter);
     this.boostRoarFilter.connect(roarGain);
     roarGain.connect(this.boostGain);
-    this.boostGain.connect(this.master);
+    this.boostGain.connect(this.vehicleBus);
     this.applyProfile();
   }
 
@@ -149,7 +158,7 @@ export class EngineAudio {
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     src.connect(f);
     f.connect(g);
-    g.connect(this.master);
+    g.connect(this.fxBus);
     src.start(t, Math.random());
     src.stop(t + dur + 0.05);
   }
@@ -165,7 +174,7 @@ export class EngineAudio {
     g.gain.setValueAtTime(0.5, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
     o.connect(g);
-    g.connect(this.master);
+    g.connect(this.fxBus);
     o.start(t);
     o.stop(t + 0.4);
   }
@@ -196,7 +205,7 @@ export class EngineAudio {
     g.gain.value = 0.25 + 0.75 * k;
     src.connect(lp);
     lp.connect(g);
-    g.connect(this.master);
+    g.connect(this.fxBus);
     // Low thump
     const osc = ctx.createOscillator();
     osc.frequency.setValueAtTime(90, t);
@@ -205,7 +214,7 @@ export class EngineAudio {
     og.gain.setValueAtTime(0.6 * k, t);
     og.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
     osc.connect(og);
-    og.connect(this.master);
+    og.connect(this.fxBus);
     src.start(t);
     osc.start(t);
     osc.stop(t + 0.32);
@@ -225,7 +234,7 @@ export class EngineAudio {
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     src.connect(f);
     f.connect(g);
-    g.connect(this.master);
+    g.connect(this.fxBus);
     src.start(t, Math.random());
     src.stop(t + dur + 0.02);
   }
@@ -241,7 +250,7 @@ export class EngineAudio {
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     o.connect(g);
-    g.connect(this.master);
+    g.connect(this.fxBus);
     o.start(t);
     o.stop(t + dur + 0.02);
   }
@@ -306,7 +315,7 @@ export class EngineAudio {
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
     lp.frequency.value = 2400;
-    o.connect(lp); lp.connect(g); g.connect(this.master);
+    o.connect(lp); lp.connect(g); g.connect(this.fxBus);
     o.start(t); o.stop(t + 2.7);
   }
 
@@ -325,7 +334,7 @@ export class EngineAudio {
     lp.type = 'lowpass';
     lp.frequency.value = 1800;
     lp.connect(g);
-    g.connect(this.master);
+    g.connect(this.fxBus);
     for (const f of [370, 466]) {
       const o = ctx.createOscillator();
       o.type = 'square';
@@ -336,9 +345,41 @@ export class EngineAudio {
     }
   }
 
-  setVolume(v) {
+  setVolume(v, engine = this.engineVolume, effects = this.effectsVolume) {
     this.volume = v;
-    if (this.master) this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05);
+    this.engineVolume = engine;
+    this.effectsVolume = effects;
+    if (!this.master) return;
+    const t = this.ctx.currentTime;
+    this.master.gain.setTargetAtTime(v, t, 0.05);
+    this.vehicleBus.gain.setTargetAtTime(engine, t, 0.05);
+    this.fxBus.gain.setTargetAtTime(effects, t, 0.05);
+  }
+
+  /** Short UI click for menu navigation (kind: 'move' | 'ok' | 'back'). Works before the game starts. */
+  uiSound(kind = 'move') {
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      this.uiCtx ||= new AC();
+    }
+    const ctx = this.ctx || this.uiCtx;
+    if (ctx.state === 'suspended' && !this.ctx) ctx.resume().catch(() => {}); // the menu's first click unlocks audio
+    if (ctx.state !== 'running') return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    const f = kind === 'ok' ? 880 : kind === 'back' ? 330 : 620;
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(f, t);
+    o.frequency.exponentialRampToValueAtTime(f * (kind === 'back' ? 0.7 : 1.25), t + 0.06);
+    const vol = 0.06 * this.volume * this.effectsVolume;
+    if (vol <= 0.0001) return;
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+    o.connect(g);
+    g.connect(this.ctx ? this.master : ctx.destination);
+    o.start(t);
+    o.stop(t + 0.1);
   }
 
   suspend() {

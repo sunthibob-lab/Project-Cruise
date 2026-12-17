@@ -274,7 +274,7 @@ export class Vehicle {
     const buildRate = THREE.MathUtils.lerp(c.steerSpeed, c.steerSpeedHighSpeed, speedT) / c.maxSteerAngle;
     const rate = returning
       ? c.steerReturnSpeed * 0.7 * (1 + 0.6 * speedT) * (target * this.steerInput < 0 ? 1.3 : 1)
-      : buildRate * (inp.analog ? 2.2 : 1);
+      : buildRate * (inp.analog ? 2.2 : 1) * (inp.steerRate ?? 1); // steering sensitivity setting
     this.steerInput = moveToward(this.steerInput, target, rate * dt * this.steerFactor); // bent steering = slower response
 
     // 2. Response curve: gentle near the centre for fine control, full range at the ends.

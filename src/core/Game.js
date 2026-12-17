@@ -124,15 +124,22 @@ export class Game {
     this.hud.setRedline(this.vehicle.cfg.redlineRpm, this.vehicle.cfg.limiterRpm);
     this.audio.setProfile(this.vehicle.cfg.sound);
     this.screenFX = new ScreenFX(document.getElementById('fx'), document.getElementById('boost-vignette'));
-    this.menu = new Menu(this.ui, this.settings, {
+    this.input.attachLook(this.canvas);
+    this.menu = new Menu(this.ui, this.settings, this.input, {
       onPause: (p) => {
         this.setPaused(p);
         if (p) this.menu.updateRepair(this.vehicle.damage.overall);
+        else if (this.input.usingGamepad) this.input.suppressPad(); // the A press that closed the menu is not a handbrake pull
       },
       onRepair: () => this.repairVehicle(),
       onReset: () => this.resetToSpawn(),
       onGarage: () => this.garage.open('pause'),
       onTestArea: () => this.toggleTestArea(true),
+      onQuitToTitle: () => this.quitToTitle(),
+      onToast: (m) => this.hud.showToast(m),
+      onSound: (k) => this.audio.uiSound(k),
+      isGarageOpen: () => this.garage?.isOpen,
+      canPause: () => this.started && !this.garage.isOpen,
     });
     this.garage = new Garage(this.ui, this.settings, {
       onDrive: (id, color, mode) => this.driveFromGarage(id, color, mode),
@@ -140,8 +147,9 @@ export class Game {
         if (mode === 'pause') {
           this.menu.reshow();
           this.menu.updateRepair(this.vehicle.damage.overall);
-        }
+        } else this.menu.showTitle();
       },
+      onSound: (k) => this.audio.uiSound(k),
       getDamage: (id) => (id === this.vehicle.cfg.id ? this.vehicle.damage.serialize() : this.damageStates[id]),
       onRepair: (id) => this.repairVehicle(id),
     });
@@ -255,6 +263,7 @@ export class Game {
     }
     if (this.cameraRig) this.cameraRig.initialized = false;
     this.accumulator = 0;
+    if (this.menu) this.updateTitleInfo();
     if (this.hud) {
       if (v.damage.failed) this.hud.showFailure(v.damage.failReason);
       else this.hud.hideFailure();
@@ -354,9 +363,24 @@ export class Game {
     a.steering = s.steeringAssist;
     a.autoGearbox = s.autoGearbox;
     this.cameraRig.baseFov = s.fov;
+    this.cameraRig.shakeEnabled = s.screenShake !== false;
+    this.input.steerSensitivity = s.steerSensitivity ?? 1;
+    this.vehicle.input.steerRate = s.steerSensitivity ?? 1;
+    this.input.setBindings(s.keyBindings || {});
     this.sun.castShadow = s.shadows;
+    const mapSize = { low: 1024, high: 2048, ultra: 4096 }[s.shadowQuality] || 2048;
+    if (this.sun.shadow.mapSize.x !== mapSize) {
+      this.sun.shadow.mapSize.set(mapSize, mapSize);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null; // rebuilt at the new size on the next render
+    }
+    const vd = s.viewDistance ?? 1;
+    this.scene.fog.near = 180 * vd;
+    this.scene.fog.far = 820 * vd;
+    if (this.camera.far !== 2000 * Math.max(1, vd)) { this.camera.far = 2000 * Math.max(1, vd); this.camera.updateProjectionMatrix(); }
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * s.renderScale);
-    this.audio.setVolume(s.volume);
+    this.audio.setVolume(s.volume, s.volumeEngine ?? 1, s.volumeEffects ?? 1);
+    this.ui.style.setProperty('--hud', String(s.hudScale ?? 1));
     if (this.inTestArea) this.savedDensity = TRAFFIC_DENSITY[s.traffic] ?? 24; // traffic stays off in the test area
     else this.traffic?.setDensity(TRAFFIC_DENSITY[s.traffic] ?? 24);
     this.resize();
@@ -417,9 +441,7 @@ export class Game {
       inp.pressed.clear();
       return;
     }
-    if (inp.consume('pause')) {
-      if (this.started) this.menu.back();
-    }
+    if (inp.consume('pause')) this.menu.back();
     if (inp.consume('help')) this.menu.toggleHelp();
     if (inp.consume('telemetry')) this.settings.set('telemetry', !this.settings.get('telemetry'));
     if (this.paused) {
@@ -454,6 +476,12 @@ export class Game {
     this.fps += (1 / frameDt - this.fps) * 0.05;
 
     const axes = this.input.poll();
+    if (this.menu.active || this.garage.isOpen) {
+      for (const ev of this.input.pollNav(frameDt)) {
+        if (this.garage.isOpen) this.garage.nav(ev);
+        else this.menu.nav(ev);
+      }
+    }
     this.handleActions();
     const vi = this.vehicle.input;
     if (!this.paused) {
@@ -503,8 +531,17 @@ export class Game {
     this.carVisual.update(alpha);
     this.trafficRenderer.update(this.traffic.cars, alpha, frameDt);
     this.peds.render(this.vehicle.position);
-    this.carVisual.setCockpitMode(this.cameraRig.mode === 'cockpit');
-    this.cameraRig.update(frameDt, this.vehicle, this.carVisual);
+    const titleView = !this.started || (this.menu.current === 'title');
+    this.carVisual.setCockpitMode(this.cameraRig.mode === 'cockpit' && !titleView);
+    if (titleView) this.updateTitleCamera(frameDt);
+    else {
+      if (!this.paused) {
+        const [lx, ly] = this.input.takeLook(frameDt);
+        const k = this.settings.get('cameraSensitivity') ?? 1;
+        this.cameraRig.look(lx * k, ly * k);
+      }
+      this.cameraRig.update(frameDt, this.vehicle, this.carVisual);
+    }
     this.sky.position.copy(this.camera.position); // the sky dome follows the camera, so it also works far from the city
 
     // Shadow camera follows the car.
@@ -516,6 +553,32 @@ export class Game {
     this.screenFX.update(frameDt, this.vehicle.kmh, this.paused ? 0 : this.vehicle.nitro.level, this.started && !this.paused);
     if (!this.paused) this.audio.update(this.vehicle);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Behind the title screen: a slow orbit around the player's car. */
+  updateTitleCamera(dt) {
+    this.titleAngle = (this.titleAngle ?? 0.9) + dt * 0.12;
+    const p = this.carVisual.group.position;
+    const a = this.titleAngle, r = 8.5;
+    this.camera.position.set(p.x + Math.sin(a) * r, p.y + 2.4, p.z + Math.cos(a) * r);
+    this.camera.lookAt(p.x, p.y + 0.6, p.z);
+    if (this.camera.fov !== 50) { this.camera.fov = 50; this.camera.updateProjectionMatrix(); }
+    this.cameraRig.initialized = false;
+    this.cameraRig.fov = this.cameraRig.baseFov;
+  }
+
+  /** Pause the drive and go back to the main menu (Play resumes where you left off). */
+  quitToTitle() {
+    this.setPaused(true);
+    this.menu.showTitle();
+    this.updateTitleInfo();
+  }
+
+  updateTitleInfo() {
+    const el = this.ui.querySelector('#title-car-name');
+    if (el) el.textContent = this.vehicle.cfg.name;
+    const play = this.ui.querySelector('#btn-start b');
+    if (play) play.textContent = this.started ? 'Continue' : 'Play';
   }
 
   /** Continuous damage effects: engine smoke and bent-wheel judder. */

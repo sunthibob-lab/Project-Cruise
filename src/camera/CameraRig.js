@@ -27,6 +27,11 @@ export class CameraRig {
     this.latG = 0; // + = accelerating to the right
     this.slideLead = 0;
     this.shakeT = 0;
+    this.shakeEnabled = true; // settings: screen shake
+    // Free look (mouse drag / right stick): offsets from the follow direction that drift back to centre.
+    this.orbitYaw = 0;
+    this.orbitPitch = 0;
+    this.orbitIdle = 0;
     this.initialized = false;
     this.ray = null;
 
@@ -57,7 +62,25 @@ export class CameraRig {
 
   /** Crash shake, 0..1 severity. Adds up across hits and decays. */
   addShake(severity) {
+    if (!this.shakeEnabled) return;
     this.trauma = Math.min(1, (this.trauma || 0) + severity);
+  }
+
+  /** Free-look input this frame: dx, dy in "stick units" (already scaled by camera sensitivity). */
+  look(dx, dy) {
+    if (!dx && !dy) return;
+    this.orbitYaw = THREE.MathUtils.clamp(this.orbitYaw - dx, -Math.PI * 0.95, Math.PI * 0.95);
+    this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + dy, -0.25, 0.6);
+    this.orbitIdle = 0;
+  }
+
+  /** Free look eases back behind the car once the player stops looking around. */
+  relaxLook(dt, speed) {
+    this.orbitIdle += dt;
+    if (this.orbitIdle < 1.2) return;
+    const k = damp(1.5 + Math.min(speed, 30) * 0.12, dt);
+    this.orbitYaw -= this.orbitYaw * k;
+    this.orbitPitch -= this.orbitPitch * k;
   }
 
   update(dt, vehicle, visual) {
@@ -77,7 +100,8 @@ export class CameraRig {
     // Crash shake (all camera modes): trauma^2 so small hits stay subtle.
     // Bent wheels add a faint continuous judder that grows with speed.
     const tr = this.trauma || 0;
-    const judder = (this.vibration || 0) * Math.min(1, speed / 20);
+    this.relaxLook(dt, speed);
+    const judder = this.shakeEnabled ? (this.vibration || 0) * Math.min(1, speed / 20) : 0;
     if (tr > 0.001 || judder > 0.001) {
       const k = tr * tr;
       const amp = (this.isFirstPerson ? 0.05 : 0.22) * k + judder * 0.012;
@@ -144,10 +168,13 @@ export class CameraRig {
 
     // Cornering: the camera drifts slightly to the outside of the turn, so the car leans into view.
     const side = THREE.MathUtils.clamp(-this.latG * 0.45, -0.5, 0.5);
+    const hd = this.heading + this.orbitYaw;
+    const pitchLift = Math.sin(this.orbitPitch) * dist;
+    const flat = Math.cos(this.orbitPitch);
     const desired = this._target.set(
-      carPos.x + Math.sin(this.heading) * dist + Math.cos(this.heading) * side,
-      this.height,
-      carPos.z + Math.cos(this.heading) * dist - Math.sin(this.heading) * side,
+      carPos.x + Math.sin(hd) * dist * flat + Math.cos(hd) * side,
+      this.height + pitchLift,
+      carPos.z + Math.cos(hd) * dist * flat - Math.sin(hd) * side,
     );
     const look = this._v.set(carPos.x, carPos.y + lookH, carPos.z);
 
@@ -168,7 +195,7 @@ export class CameraRig {
     // Subtle high-speed shake, a touch more under nitro.
     // Smooth (not random) low-amplitude rumble: it grows gently with speed and is stronger under nitro.
     const boostShake = vehicle.nitro ? vehicle.nitro.level * 0.01 : 0;
-    if (speed > 28 || boostShake > 0) {
+    if (this.shakeEnabled && (speed > 28 || boostShake > 0)) {
       const s = Math.max(0, speed - 28) * 0.00012 + boostShake;
       this.shakeT += dt;
       this.camera.position.x += Math.sin(this.shakeT * 23) * s;
@@ -193,9 +220,9 @@ export class CameraRig {
     this.camera.position.copy(localPos.applyQuaternion(carQuat).add(carPos));
 
     // Look slightly into corners, following the steering.
-    const lookYaw = (this.lookBack ? Math.PI : 0) + vehicle.steerAngle * 0.35;
+    const lookYaw = (this.lookBack ? Math.PI : 0) + vehicle.steerAngle * 0.35 + THREE.MathUtils.clamp(this.orbitYaw, -1.9, 1.9);
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), lookYaw);
-    const pitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.05);
+    const pitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.05 - this.orbitPitch * 0.5);
     this.camera.quaternion.copy(carQuat).multiply(q).multiply(pitch);
   }
 }

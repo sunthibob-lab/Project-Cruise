@@ -22,16 +22,14 @@ game
     document.getElementById('loading').textContent = '';
     btn.disabled = garageBtn.disabled = false;
     btn.focus();
+    game.updateTitleInfo();
+    // Play: start the drive, or continue it after "Quit to title".
     const go = () => {
-      if (game.started) return;
-      document.getElementById('start').classList.remove('show');
-      game.start();
+      game.menu.close();
+      if (!game.started) game.start();
     };
     game.onStartRequested = go;
-    btn.addEventListener('click', go);
-    garageBtn.addEventListener('click', () => game.garage.open('start'));
-    window.addEventListener('keydown', (e) => {
-      if (e.code === 'Enter' && !game.started && !game.garage.isOpen) go();
-    });
+    btn.addEventListener('click', () => { game.audio.uiSound('ok'); go(); });
+    garageBtn.addEventListener('click', () => { game.audio.uiSound('ok'); game.menu.hideAll(); game.garage.open('start'); });
   })
   .catch(showError);

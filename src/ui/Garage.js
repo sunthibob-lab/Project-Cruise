@@ -214,6 +214,22 @@ export class Garage {
     this.renderInfo();
   }
 
+  /** Controller navigation: ← → browse, LB / RB paint, A drive, B back. */
+  nav(ev) {
+    if (ev === 'left') this.browse(-1);
+    else if (ev === 'right') this.browse(1);
+    else if (ev === 'confirm') this.drive();
+    else if (ev === 'back') this.back();
+    else if (ev === 'tabPrev' || ev === 'tabNext') this.cyclePaint(ev === 'tabNext' ? 1 : -1);
+  }
+
+  cyclePaint(d) {
+    const colors = this.car.colors;
+    const i = colors.indexOf(this.colorFor(this.car.id));
+    this.setColor(colors[(i + d + colors.length) % colors.length]);
+    this.handlers.onSound?.('move');
+  }
+
   // ---------------------------------------------------------------- open / close
   /** @param mode 'start' (from the title screen) or 'pause' (from the pause menu) */
   open(mode) {
