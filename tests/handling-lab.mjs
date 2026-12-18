@@ -6,6 +6,7 @@
 //   JSON=out.json                               also write the raw numbers
 import { writeFileSync } from 'fs';
 import * as THREE from 'three';
+import { HANDLING } from '../src/vehicle/Handling.js';
 import { CARS } from '../src/vehicle/Cars.js';
 import { makeWorld, Rig, KMH, deg } from './helpers/rig.mjs';
 
@@ -275,7 +276,8 @@ export const scenarios = {
   },
 };
 
-export async function runLab() {
+/** Runs every scenario for every car. `handling` picks the handling preset (src/vehicle/Handling.js). */
+export async function runLab({ handling = process.env.HANDLING || 'normal' } = {}) {
   const results = {};
   for (const cfg of CARS) {
     if (only && cfg.id !== only) continue;
@@ -284,6 +286,13 @@ export async function runLab() {
       if (!want(name)) continue;
       const physics = await makeWorld();
       const rig = new Rig(physics, cfg);
+      if (handling !== 'normal') {
+        // the preset and the assist toggles it selects in Settings (Simulation: no traction / countersteer assist)
+        rig.car.setHandling(handling);
+        const a = HANDLING[handling].assists;
+        Object.assign(rig.car.assists, { abs: a.abs, tcs: a.tcs, steering: a.steeringAssist });
+        rig.settle();
+      }
       results[cfg.id][name] = fn(rig, physics);
     }
   }

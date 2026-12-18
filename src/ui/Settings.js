@@ -11,6 +11,7 @@ export const PRESET_KEYS = ['shadows', 'shadowQuality', 'renderScale', 'viewDist
 
 export const DEFAULTS = {
   // Driving
+  handling: 'normal', // Easy / Normal / Simulation (src/vehicle/Handling.js)
   abs: true,
   tcs: true,
   steeringAssist: true,

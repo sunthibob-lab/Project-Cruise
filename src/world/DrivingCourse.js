@@ -28,6 +28,9 @@ export function courseGeometry(O) {
     uturn: { x0: O.x - 86, x1: O.x - 74, z0: O.z - 545, z1: O.z - 470, kerbH: 0.15, spawn: { ...P(-77, -472), yaw: 0 } },
     slalom: { x: O.x - 80, cones: Array.from({ length: 8 }, (_, k) => P(-80, -370 - k * 12)), spawn: { ...P(-80, -330), yaw: 0 } },
     junction: { cx: O.x - 40, cz: O.z - 640, half: 4.5, r: 4, arm: 45, kerbH: 0.15, spawn: { ...P(-37.75, -594), yaw: 0 } },
+    // Rough road: a 9 m lane from z -320 to -660 with rolling swells, alternating one-side bumps, broken patches
+    // and two crests. Kept clear of the measured straight (x -128..-112) and the surface pads (z > -290).
+    rough: { x: O.x - 168, halfW: 4.5, z0: O.z - 320, z1: O.z - 665, spawn: { ...P(-168, -306), yaw: 0 } },
     sweeper: { cx: O.x + 100, cz: O.z - 580, R: 75, width: 14, runupX: O.x + 175, runupZ: [O.z - 360, O.z - 580], exitX: O.x + 25, exitZ: [O.z - 580, O.z - 460], spawn: { ...P(175, -362), yaw: 0 } },
   };
 }
@@ -39,12 +42,14 @@ export const COURSE_ZONES = [
   ['slalom', 'Tight slalom'],
   ['junction', 'Tight intersection'],
   ['sweeper', 'High-speed corner'],
+  ['rough', 'Uneven road'],
 ];
 
 /** Builds the course into a ProvingGround (uses its mesh builders, cones and signs). */
 export function buildCourse(pg, plain, mark) {
   const p = pg.physics;
   const G = (pg.course = courseGeometry(pg.origin));
+  buildRoughRoad(pg, G.rough, mark);
   const white = new THREE.Color(0xf2f2f2), yellow = new THREE.Color(0xf2c418), kerbCol = new THREE.Color(0xc9c9c4);
   const kerbTop = new THREE.Color(0xdedcd5), red = new THREE.Color(0xd8342c);
   // Raised kerb / pavement block (concrete, 15 cm high).
@@ -152,3 +157,29 @@ export function buildCourse(pg, plain, mark) {
 }
 
 const O = (pg) => pg.origin;
+
+/**
+ * The uneven road: everything is a static, gently sloped hump on the slab, so the wheels ride over it through the
+ * suspension (nothing is scripted). Lane edges are painted; heights are realistic for a worn city street.
+ */
+function buildRoughRoad(pg, R, mark) {
+  const white = new THREE.Color(0xf2f2f2), grey = new THREE.Color(0x56585c), tan = new THREE.Color(0x8a8578);
+  const len = R.z0 - R.z1;
+  mark.flat(R.x - R.halfW, 0.012, (R.z0 + R.z1) / 2, 0.25, len, white);
+  mark.flat(R.x + R.halfW, 0.012, (R.z0 + R.z1) / 2, 0.25, len, white);
+  // 1. rolling swells: 10 cm over 10 m, every 14 m
+  for (let k = 0; k < 6; k++) pg.addBump(R.x, R.z0 - 12 - k * 14, 10, 2, 0.1, R.halfW, grey);
+  // 2. alternating one-side bumps (only the left or the right wheels hit them): roll and a nudge, 6 cm
+  for (let k = 0; k < 10; k++) pg.addBump(R.x + (k % 2 ? 1.6 : -1.6), R.z0 - 110 - k * 5.5, 1.6, 0.4, 0.06, 1.4, tan);
+  // 3. broken patches: random low slabs (2-4 cm), seeded so the road is the same every time
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let k = 0; k < 14; k++) {
+    const hw = 0.8 + rnd() * 1.4, base = 1.6 + rnd() * 2.2;
+    pg.addBump(R.x + (rnd() - 0.5) * (2 * R.halfW - 2 * hw), R.z0 - 180 - k * 6 - rnd() * 3, base, base - 0.4, 0.02 + rnd() * 0.02, hw, grey);
+  }
+  // 4. two crests (35 cm over 18 m): the car goes light over the top at speed
+  pg.addBump(R.x, R.z0 - 285, 18, 3, 0.35, R.halfW, grey);
+  pg.addBump(R.x, R.z0 - 320, 18, 3, 0.35, R.halfW, grey);
+  pg.addSign(R.x, R.z0 + 8, 'UNEVEN ROAD · SWELLS · BUMPS · PATCHES · CRESTS');
+}

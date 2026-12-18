@@ -414,6 +414,7 @@ export class Game {
   }
 
   applySettings(s) {
+    if (this.vehicle.handlingId !== (s.handling || 'normal')) this.vehicle.setHandling(s.handling || 'normal');
     const a = this.vehicle.assists;
     a.abs = s.abs;
     a.tcs = s.tcs;
@@ -764,13 +765,37 @@ export class Game {
   }
 
   checkStuck(dt) {
-    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.vehicle.quaternion);
-    if (up.y < 0.3 && this.vehicle.speed < 2) {
+    const v = this.vehicle;
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(v.quaternion);
+    if (up.y < 0.3 && v.speed < 2) {
       this.stuckTimer += dt;
       if (this.stuckTimer > 1.5) {
         this.hud.showToast('Upside down — press R to recover');
         this.stuckTimer = -2;
       }
     } else if (this.stuckTimer > 0) this.stuckTimer = 0;
+
+    // Pushed into a building or wall (the chassis overlapping solid scenery): the solver would only free it slowly
+    // and the car can end up wedged, so after half a second it is lifted out to the nearest clear spot.
+    this.penCheck = (this.penCheck || 0) + dt;
+    if (this.penCheck >= 0.1) {
+      const depth = v.scenePenetration();
+      this.penTimer = depth > 0.25 ? (this.penTimer || 0) + this.penCheck : 0;
+      this.penCheck = 0;
+      if (this.penTimer > 0.5) {
+        this.penTimer = 0;
+        v.recover();
+        this.cameraRig.initialized = false;
+        this.hud.showToast('Freed from the obstacle');
+      }
+    }
+    // Wedged: pedal held but the car has not moved for a while (not on its roof, not in the air).
+    if (v.throttle > 0.5 && v.speed < 0.4 && !v.airborne && up.y > 0.5) {
+      this.wedgeTimer = (this.wedgeTimer || 0) + dt;
+      if (this.wedgeTimer > 3) {
+        this.hud.showToast('Stuck? Press R to recover');
+        this.wedgeTimer = -4;
+      }
+    } else if (this.wedgeTimer > 0) this.wedgeTimer = 0;
   }
 }

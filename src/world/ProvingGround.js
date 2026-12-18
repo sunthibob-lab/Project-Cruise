@@ -67,7 +67,7 @@ export class ProvingGround {
   zones() {
     const C = this.course;
     const at = (s) => ({ x: s.x, z: s.z, yaw: s.yaw });
-    const pos = { straight: { x: this.spawn.position.x, z: this.spawn.position.z, yaw: 0 }, parking: at(C.parking.spawn), uturn: at(C.uturn.spawn), slalom: at(C.slalom.spawn), junction: at(C.junction.spawn), sweeper: at(C.sweeper.spawn) };
+    const pos = { straight: { x: this.spawn.position.x, z: this.spawn.position.z, yaw: 0 }, parking: at(C.parking.spawn), uturn: at(C.uturn.spawn), slalom: at(C.slalom.spawn), junction: at(C.junction.spawn), sweeper: at(C.sweeper.spawn), rough: at(C.rough.spawn) };
     return COURSE_ZONES.map(([id, name]) => ({ id, name, ...pos[id] }));
   }
 
@@ -181,6 +181,11 @@ export class ProvingGround {
     mk(plain, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true }));
     mk(mark, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), false);
     this.buildConeMesh();
+  }
+
+  /** A sloped hump across the lane (see prismGeo) with a convex collider. */
+  addBump(x, z, base, top, h, halfW, color) {
+    this.addProp(x, z, prismGeo(base, top, h, halfW), color);
   }
 
   addProp(x, z, prism, color) {
@@ -331,6 +336,7 @@ export class LabReadout {
       `<b>0–60</b> ${f(L.t60)} s &nbsp; <b>0–100</b> ${f(L.t100)} s &nbsp; <b>top</b> ${L.top.toFixed(0)} km/h${L.running ? ' <i>(running)</i>' : ''}`,
       `<b>Brake</b> from ${S.from ? S.from.toFixed(0) : '—'} km/h: ${f(S.dist, 1)} m, avg ${f(S.avg)} g${S.active ? ' <i>(braking)</i>' : ''}`,
       `<b>Turning circle</b> ${this.turn.now === null ? '— <i>(full lock, slowly)</i>' : `${f(this.turn.now, 1)} m`} &nbsp; <b>tightest</b> ${f(this.turn.best, 1)} m`,
+      `<b>Handling</b> ${v.hp?.label ?? 'Normal'}${v.escActive ? ' &nbsp; <i>stability control</i>' : ''}${v.tcsActive ? ' &nbsp; <i>traction control</i>' : ''}`,
       `<b>Lateral</b> ${(Math.abs(v.localAccel.x) / 9.81).toFixed(2)} g (peak ${this.latPeak.toFixed(2)}) &nbsp; <b>Slide</b> ${((this.slide.angle * 180) / Math.PI).toFixed(0)}° &nbsp; <b>drift</b> ${this.slide.t.toFixed(1)} s (best ${this.slide.best.toFixed(1)} s)`,
     ];
   }

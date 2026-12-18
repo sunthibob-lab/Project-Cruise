@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TireModel } from './TireModel.js';
+import { HANDLING, presetTire } from './Handling.js';
 import { Drivetrain } from './Drivetrain.js';
 import { Nitro } from './Nitro.js';
 import { VehicleDamage } from './Damage.js';
@@ -14,6 +15,7 @@ const DEFAULT_RAY_OFFSETS = [0, 0.6, -0.6];
 // Suspension rays see the ground and other cars, never loose debris.
 const RAY_GROUPS = groups(GROUP.VEHICLE, GROUP.STATIC | GROUP.VEHICLE);
 
+const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 const moveToward = (x, target, maxDelta) =>
   x + clamp(target - x, -maxDelta, maxDelta);
@@ -71,6 +73,9 @@ export class Vehicle {
 
     // Front and rear tires are separate models so each axle can have its own peak slip angle and
     // how much grip is left once it lets go (cfg.rearTire overrides cfg.tire for the rear axle).
+    // The handling preset (see Handling.js) scales the tyre shape and the driver aids; setHandling() rebuilds them.
+    this.hp = HANDLING.normal;
+    this.handlingId = 'normal';
     this.tireF = new TireModel(cfg.tire);
     this.tireR = new TireModel({ ...cfg.tire, ...(cfg.rearTire || {}) });
     this.tire = this.tireF;
@@ -180,6 +185,22 @@ export class Vehicle {
     this.damage = new VehicleDamage(this, { lite: liteDamage });
   }
 
+  /** Switch the handling preset ('easy' | 'normal' | 'simulation'). Safe to call while driving. */
+  setHandling(id) {
+    const hp = HANDLING[id] || HANDLING.normal;
+    this.hp = hp;
+    this.handlingId = HANDLING[id] ? id : 'normal';
+    const c = this.cfg;
+    this.tireF = new TireModel(presetTire(c.tire, hp));
+    this.tireR = new TireModel(presetTire({ ...c.tire, ...(c.rearTire || {}) }, hp));
+    this.tire = this.tireF;
+    for (const w of this.wheels) {
+      const base = (w.isFront ? c.frontGripScale * hp.frontGrip : c.rearGripScale * hp.rearGrip);
+      w.gripScale = w.baseGripScale > 0 ? (w.gripScale / w.baseGripScale) * base : base; // keep any damage loss
+      w.baseGripScale = base;
+    }
+  }
+
   /** Teleport and zero all motion. */
   reset(position, yaw) {
     this.understeerCap = this.cfg.maxSteerAngle;
@@ -210,12 +231,94 @@ export class Vehicle {
     this.quaternion.copy(q);
   }
 
-  /** Puts the car back on its wheels where it stands (if stuck / flipped). */
+  /**
+   * Puts the car back on its wheels (if stuck, wedged or flipped). It stays where it is when that spot is clear.
+   * Otherwise (inside or against a building, a wall, a parked car) it moves to the nearest clear spot on open ground.
+   */
   recover() {
     const t = this.body.translation();
     const fwd = this._fwd;
     const yaw = Math.atan2(-fwd.x, -fwd.z);
-    this.reset(new THREE.Vector3(t.x, t.y + 1.2, t.z), yaw);
+    const spot = this.findClearSpot(t.x, t.y, t.z, yaw);
+    if (spot) this.reset(spot.position, spot.yaw);
+    else this.reset(new THREE.Vector3(t.x, t.y + 1.2, t.z), yaw);
+  }
+
+  /** Ground height under (x, z) seen from `fromY` downwards, or null if (x, z) is inside something solid. */
+  groundAt(x, z, fromY) {
+    const R = this.R;
+    const ray = new R.Ray({ x, y: fromY, z }, { x: 0, y: -1, z: 0 });
+    const hit = this.physics.world.castRayAndGetNormal(ray, fromY + 50, true, R.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP.VEHICLE, GROUP.STATIC), undefined, this.body);
+    if (!hit || hit.timeOfImpact < 0.05 || hit.normal.y < 0.8) return null; // started inside a solid, or a steep face
+    return fromY - hit.timeOfImpact;
+  }
+
+  /** True if the chassis box placed with its body origin at `pos` and heading `yaw` would overlap scenery or another car. */
+  chassisBlocked(pos, yaw, margin = 0) {
+    const R = this.R;
+    const [hx, hy, hz] = this.cfg.chassisHalfExtents;
+    const [ox, oy, oz] = this.cfg.chassisOffset;
+    const q = _q.setFromAxisAngle(AXIS_Y, yaw);
+    const off = _v.set(ox, oy, oz).applyQuaternion(q);
+    const shape = new R.Cuboid(hx - 0.05 + margin, hy - 0.08, hz - 0.05 + margin * 2);
+    const hit = this.physics.world.intersectionWithShape(
+      { x: pos.x + off.x, y: pos.y + off.y + 0.12, z: pos.z + off.z }, { x: q.x, y: q.y, z: q.z, w: q.w }, shape,
+      R.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP.VEHICLE, GROUP.STATIC | GROUP.VEHICLE), undefined, this.body);
+    return !!hit;
+  }
+
+  /**
+   * Where to put the car down. Where it stands, if that is clear. Otherwise the nearest spot, searching rings out to
+   * `maxR` metres, that leaves room around the car (so it is not left nose-against a wall) and is preferably at road
+   * level rather than up on a pavement. Tries the nearest grid-aligned heading (city streets run north-south and
+   * east-west) and the current one. Ground much higher than the car (a rooftop) does not count.
+   * Returns { position, yaw } or null.
+   */
+  findClearSpot(x, y, z, yaw, maxR = 40) {
+    const lift = (this.cfg.wheelMounts[0][1] * -1) + this.cfg.suspensionRestLength + this.cfg.wheelRadius; // body origin above ground at full droop
+    const base = Math.max(y, 0);
+    const fromY = base + 3;
+    const snapped = Math.round(yaw / (Math.PI / 2)) * (Math.PI / 2);
+    const yaws = Math.abs(wrapAngle(snapped - yaw)) > 0.05 ? [snapped, yaw] : [yaw];
+    const tryAt = (px, pz, margin, headings) => {
+      const g = this.groundAt(px, pz, fromY);
+      if (g === null || g > base + 1.0) return null;
+      const pos = new THREE.Vector3(px, g + lift + 0.05, pz);
+      for (const yw of headings) if (!this.chassisBlocked(pos, yw, margin)) return { position: pos, yaw: yw, ground: g };
+      return null;
+    };
+    const here = tryAt(x, z, 0, [yaw]);
+    if (here) return here;
+    // First with room to spare around the car; once something is found, look 3 m further for lower ground (the road
+    // rather than the pavement, which sits 15 cm above it) and take the lowest, nearest one.
+    for (const margin of [0.6, 0]) {
+      let best = null, stopAt = Infinity;
+      for (let r = 1.5; r <= Math.min(maxR, stopAt); r += 1.5) {
+        const n = Math.max(8, Math.round((2 * Math.PI * r) / 2));
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2;
+          const s = tryAt(x + Math.cos(a) * r, z + Math.sin(a) * r, margin, yaws);
+          if (s && (!best || s.ground < best.ground - 0.08)) best = s;
+        }
+        if (best && stopAt === Infinity) stopAt = r + 3;
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  /** Deepest overlap (m) of the chassis with static scenery right now (0 if none): a car pushed into a wall. */
+  scenePenetration() {
+    const world = this.physics.world;
+    let depth = 0;
+    world.contactPairsWith(this.collider, (other) => {
+      const pb = other.parent();
+      if (pb && !pb.isFixed()) return;
+      world.contactPair(this.collider, other, (m) => {
+        for (let i = 0; i < m.numContacts(); i++) depth = Math.max(depth, -m.contactDist(i));
+      });
+    });
+    return depth;
   }
 
   // ------------------------------------------------------------------
@@ -283,9 +386,10 @@ export class Vehicle {
     const target = clamp(inp.steer, -1, 1);
     const crossing = target * this.steerInput < 0;
     const returning = Math.abs(target) < Math.abs(this.steerInput) || crossing;
-    const buildRate = THREE.MathUtils.lerp(c.steerSpeed, c.steerSpeedHighSpeed, speedT) / c.maxSteerAngle;
+    const hp = this.hp;
+    const buildRate = THREE.MathUtils.lerp(c.steerSpeed, c.steerSpeedHighSpeed * hp.steerRateHigh, speedT) / c.maxSteerAngle;
     const rate = returning
-      ? c.steerReturnSpeed * (1 + 0.6 * speedT) * (crossing ? 1.35 : 1) * (inp.steerReturn ?? 1)
+      ? c.steerReturnSpeed * (1 + 0.6 * speedT) * (crossing ? 1.35 : 1) * (inp.steerReturn ?? 1) * hp.steerReturn
       : buildRate * (inp.analog ? 2.2 : 1) * (inp.steerRate ?? 1); // steering sensitivity setting
     this.steerInput = moveToward(this.steerInput, target, rate * dt * this.steerFactor); // bent steering = slower response
 
@@ -297,15 +401,15 @@ export class Vehicle {
     //    the tires can deliver: the angle that makes ~80% of the lateral acceleration the tires support
     //    (scaled by how grippy the surface under the front wheels is), plus a little for slip angle.
     let surf = 0, nsurf = 0;
-    for (let i = 0; i < 2; i++) if (this.wheels[i].contact && this.wheels[i].surface) { surf += this.wheels[i].surface.grip * (c.tire.surfaceGrip?.[this.wheels[i].surface.name] ?? 1); nsurf++; }
+    for (let i = 0; i < 2; i++) if (this.wheels[i].contact && this.wheels[i].surface) { surf += this.surfaceGrip(this.wheels[i].surface, c.tire); nsurf++; }
     const surfGrip = nsurf ? surf / nsurf : 1;
     const surfK = Math.pow(Math.min(1.15, surfGrip), 0.8);
     // Never ask for more than the front tires can give: past their peak they plough (understeer) instead.
-    const aLim = Math.min(c.steerLatAccelTarget * (c.steerAuthority ?? 0.8), c.tire.mu * (c.frontGripScale ?? 1) * 9.81 * 0.97) * surfK;
+    const aLim = Math.min(c.steerLatAccelTarget * (c.steerAuthority ?? 0.8), c.tire.mu * (c.frontGripScale ?? 1) * 9.81 * hp.gripMargin) * surfK;
     const v2 = Math.max(speed * speed, 1e-3);
     // The slip-angle allowance lets the front tires work harder in slow and medium corners (easy turning), and
     // fades out from ~70 km/h so quick changes of direction at speed stay calm.
-    const slipFade = THREE.MathUtils.lerp(1, 0.3, clamp((speed - 14) / 16, 0, 1));
+    const slipFade = THREE.MathUtils.lerp(1, 0.3 * hp.hiSpeedAllowance, clamp((speed - 14) / 16, 0, 1));
     // In a slide (or with the handbrake pulled) the smaller drift allowance applies, so the extra lock never
     // throws a handbrake turn or power slide wider.
     const gripping = clamp(1 - (Math.abs(this.rearSlipAngle) - 0.06) / 0.06, 0, 1) * (1 - clamp(this.handbrake * 2, 0, 1));
@@ -316,12 +420,18 @@ export class Vehicle {
     // the rear is sliding or the handbrake is on, so it never fights a drift or a counter-steer.
     const w0 = this.wheels[0], w1 = this.wheels[1];
     const frontSlip = w0.contact && w1.contact ? (Math.abs(w0.slipAngle) + Math.abs(w1.slipAngle)) / 2 : 0;
-    const usOver = this.driftAssist < 0.05 && this.handbrake < 0.1 && speed > 4 ? Math.max(0, frontSlip - c.tire.peakSlipAngle * 1.1) : 0;
+    const usOver = this.driftAssist < 0.05 && this.handbrake < 0.1 && speed > 4 && Math.abs(this.rearSlipAngle) < 0.1 ? Math.max(0, frontSlip - c.tire.peakSlipAngle * 1.1) * hp.understeerAssist : 0;
     // The lock limit moves at a steady rate (not in one jump) so the assist cannot make the wheel hunt.
     const usTarget = usOver > 0.002 ? Math.max(Math.abs(this.steerAngle) - usOver * 0.6, c.maxSteerAngle * 0.25) : c.maxSteerAngle;
     if (usOver > 0.002) this.understeerCap = Math.min(this.understeerCap, Math.abs(this.steerAngle) + 0.01); // hold the lock first
     this.understeerCap = moveToward(this.understeerCap, usTarget, dt * (usTarget < this.understeerCap ? 0.9 : 0.6));
-    const maxSteer = Math.min(c.maxSteerAngle, gripLimited, this.understeerCap) * (0.75 + 0.25 * this.steerFactor);
+    // Countersteering: the speed-sensitive limit above is about not overdriving the FRONT tyres in a normal turn.
+    // When the rear is sliding and the driver steers against the slide, the front wheels must be able to point along
+    // the way the car is really travelling (about the slide angle), as with a real steering rack. Without this, a
+    // player without the countersteer assist could not catch a slide at speed however quickly they reacted.
+    const slideK = clamp((Math.abs(this.rearSlipAngle) - 0.05) / 0.1, 0, 1);
+    const counterCap = shaped * this.rearSlipAngle > 0 ? slideK * Math.min(c.maxSteerAngle, Math.abs(this.rearSlipAngle) * 1.15 + c.tire.peakSlipAngle) : 0;
+    const maxSteer = Math.min(c.maxSteerAngle, Math.max(Math.min(gripLimited, this.understeerCap), counterCap)) * (0.75 + 0.25 * this.steerFactor);
     let angle = -shaped * maxSteer; // +input = right = negative yaw
     // Direct steering-angle command (AI drivers): goes through the same rack-speed
     // limit and Ackermann geometry, just bypasses the keyboard smoothing.
@@ -357,7 +467,7 @@ export class Vehicle {
         const slipRate = (slip - (this._prevRearSlip ?? slip)) / dt;
         const err = slip - dir * beta;
         const over = Math.abs(slip) > beta; // past the target angle: catch it harder than we hold it
-        const assist = clamp(-(err * (c.driftAssist ?? 0.9) * (over ? 1.7 : 1) + slipRate * (c.driftDamping ?? 0.16)), -c.maxSteerAngle, c.maxSteerAngle);
+        const assist = clamp(-(err * (c.driftAssist ?? 0.9) * hp.driftAssist * (over ? 1.7 : 1) + slipRate * (c.driftDamping ?? 0.16)), -c.maxSteerAngle, c.maxSteerAngle);
         // The driver's own input still acts directly, but fades out as the slide gets big enough to become a
         // spin, so steering "into" a slide can open the angle yet never throw the car round.
         const free = -shaped * c.maxSteerAngle * 0.18 * clamp(1 - (Math.abs(slip) - 0.35) / 0.25, 0, 1);
@@ -495,13 +605,14 @@ export class Vehicle {
     this.airborne = groundedCount === 0;
 
     // ---- 2. Suspension forces (spring + damper + anti-roll) ----
-    const arF = (this.wheels[0].compression - this.wheels[1].compression) * c.antiRollFront;
-    const arR = (this.wheels[2].compression - this.wheels[3].compression) * c.antiRollRear;
+    const hp = this.hp;
+    const arF = (this.wheels[0].compression - this.wheels[1].compression) * c.antiRollFront * hp.antiRoll;
+    const arR = (this.wheels[2].compression - this.wheels[3].compression) * c.antiRollRear * hp.antiRoll;
     for (const w of this.wheels) {
       if (!w.contact) continue;
       const spring = w.compression * w.springRate;
       let compVel = (w.compression - w.prevCompression) / dt;
-      const damping = compVel > 0 ? w.damperBump : w.damperRebound;
+      const damping = (compVel > 0 ? w.damperBump : w.damperRebound) * hp.damper;
       const damper = clamp(compVel * damping, -c.maxDamperForce, c.maxDamperForce);
       const ar = (w.isFront ? arF : arR) * (w.isLeft ? 1 : -1);
       let bump = 0;
@@ -526,7 +637,7 @@ export class Vehicle {
     if (this.assists.tcs && Math.abs(this.forwardSpeed) < 70) {
       // During a slide the driver started on purpose the wheels are allowed to spin more (like a car's sport /
       // drift mode), so the throttle keeps a power slide going.
-      const limit = c.tire.peakSlipRatio * 1.6 * (1 + 1.8 * this.slideIntent);
+      const limit = c.tire.peakSlipRatio * 1.6 * hp.tcsLimit * (1 + 1.8 * this.slideIntent);
       if (maxSlip > limit && thr > 0.05) this.tcsFactor = Math.max(0.15, this.tcsFactor - dt * 6);
       else this.tcsFactor = Math.min(1, this.tcsFactor + dt * 2.5);
       thr *= this.tcsFactor;
@@ -539,7 +650,7 @@ export class Vehicle {
     // Stability control: if the rear steps out well beyond a controllable drift angle, the power is cut
     // until it comes back, so a drift can be held but a mistake does not turn into a spin.
     if (this.assists.tcs && this.forwardSpeed > 3 && this.handbrake < 0.2) {
-      const over = clamp((Math.abs(this.rearSlipAngle) - (c.driftHoldAngle ?? 0.26) * 1.25) / 0.3, 0, 0.9);
+      const over = clamp(((Math.abs(this.rearSlipAngle) - (c.driftHoldAngle ?? 0.26) * 1.25) / 0.3) * hp.stabilityCut, 0, 0.9);
       // Full cut while the slide is still opening up; once it is already coming back, keep some power so a
       // big slide settles into a held drift instead of snapping straight.
       const growing = clamp(0.35 + (this.rearSlipGrowth ?? 0) / 0.6, 0.35, 1);
@@ -564,11 +675,11 @@ export class Vehicle {
       // Oversteer: yawing the same way faster than asked, or yawing against the steering (counter-steer).
       // ... or the rear axle already sliding wide (a power slide out of a slow corner).
       const slideOver = Math.max(0, Math.abs(this.rearSlipAngle) - 0.11) * 4 * (Math.sign(this.rearSlipAngle) === -dir ? 1 : 0.3);
-      const excess = Math.max(dir * yawRate - Math.max(dir * rRef, 0) * 1.12 - 0.06, slideOver);
+      const excess = Math.max(dir * yawRate - Math.max(dir * rRef, 0) * hp.escMargin - 0.06, slideOver);
       // Only with the rear actually stepping out (rear axle sliding outwards, > ~2.5 deg): in an ordinary quick
       // direction change the yaw briefly lags the wheel as it crosses the centre, and that is not a skid.
-      if (excess > 0 && this.rearSlipAngle * dir > 0.045) {
-        const T = Math.min(c.escMaxTorque ?? 1600, excess * (c.escGain ?? 4200));
+      if (excess > 0 && this.rearSlipAngle * dir > hp.escSlip && hp.escGain > 0) {
+        const T = Math.min((c.escMaxTorque ?? 1600) * Math.max(1, hp.escGain * 0.8), excess * (c.escGain ?? 4200) * hp.escGain);
         esc[dir > 0 ? 1 : 0] = T; // turning left -> the right front is the outer wheel
         if (T > 150) { this.escActive = true; thr *= 1 - Math.min(0.6, T / 3000); }
       }
@@ -665,7 +776,7 @@ export class Vehicle {
 
       const surf = w.surface;
       // Tire compound vs. surface (e.g. all-terrain tires bite better on grass and dirt).
-      const surfGrip = surf.grip * (cfgT.surfaceGrip?.[surf.name] ?? 1);
+      const surfGrip = this.surfaceGrip(surf, cfgT);
       // A tire that has been sliding is hot and greasy: it keeps `slideHeat.drop` less grip until it grips
       // up again, which makes a slide settle into a controllable drift rather than flick back instantly.
       const heatDrop = 1 - (cfgT.slideHeatDrop ?? 0.1) * w.heat;
@@ -762,6 +873,12 @@ export class Vehicle {
     this.position.set(t.x, t.y, t.z);
     this.quaternion.set(r.x, r.y, r.z, r.w);
     this.damage.detect(this.physics.dt);
+  }
+
+  /** Grip of a surface for this tyre compound; the EASY preset gives back part of the grass / dirt deficit. */
+  surfaceGrip(surf, tireCfg) {
+    const g = surf.grip * (tireCfg.surfaceGrip?.[surf.name] ?? 1);
+    return g < 1 ? g + (1 - g) * this.hp.offroadAid : g;
   }
 
   pointVelocity(p, com, linvel, angvel, out) {

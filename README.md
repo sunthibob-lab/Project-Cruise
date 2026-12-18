@@ -30,7 +30,9 @@ npm run test:transition     # simplified <-> full physics switching (no pops)
 npm run test:handling       # handling numbers for all five cars
 npm run test:fuel           # fuel burn, limp power when empty, refuelling, traffic unaffected
 npm run test:nav            # GPS routing on the road grid, turn instructions, every place reachable
-npm run test:course         # every car through the driving course: U-turn, parking, junction, slalom, fast corner
+npm run test:course         # every car x every handling preset through the course: U-turn, parking, junction, slalom, fast corner, uneven road
+npm run test:presets        # Easy / Normal / Simulation: every car in the handling lab, keyboard countersteer without the assist
+npm run test:collision      # kerbs, wall hits (no bounce, spin or tunnelling), reversing away, freeing a car stuck in a building
 npm run bench:cars          # like test:cars, and rewrites src/vehicle/car-stats.json
 ```
 
@@ -49,6 +51,7 @@ npm run test:gps              # minimap, full map, waypoints (mouse / keys / con
 npm run test:services         # refuel, repair, car wash and dirt, parking (survives a reload), garages, fast travel
 npm run test:garage-extras    # wheels, rim finishes, favourites + filter, specs, drag to rotate, controller
 npm run test:course-browser   # test-area zone picker (mouse / keys / controller), keyboard U-turn, steering settings
+npm run test:presets-browser  # handling preset in Settings; every car x preset on the keys (lane change, turn, uneven road); unsticking
 npm run shots:damage          # close-up damage screenshots -> tests/tmp/
 ```
 
@@ -188,13 +191,56 @@ Press **T** (or *Handling test area* in the pause menu) to go to a proving groun
 - a **U-turn street**, 12 m kerb to kerb with raised kerbs (city streets are 16 m);
 - a **tight slalom**, eight cones 12 m apart;
 - a **tight intersection**: two 9 m streets with raised corners and a 4 m kerb radius;
-- a **high-speed corner**: a 180-degree, 75 m radius sweeper with a run-up straight.
+- a **high-speed corner**: a 180-degree, 75 m radius sweeper with a run-up straight;
+- an **uneven road**: 345 m of rolling swells (10 cm), alternating one-side bumps (6 cm, only the left or right wheels), broken patches (2-4 cm) and two 35 cm crests.
 
 A readout shows 0-60 / 0-100 times, braking distance and average deceleration, the turning circle (wall to wall, while turning slowly on full lock) and the tightest one so far, lateral G and the current and best slide angle. Press **F3** for the full telemetry (per-wheel load and slip). Hard-sliding tires leave skid marks and throw smoke (dust on dirt and grass).
 
 Tests: `npm run lab:handling` prints every number above for all five cars; `npm run test:handling` checks them (progressive acceleration and braking, weight transfer, steering response and overshoot, no spins, drifts, surface grip, differences between cars, identical results at 30-144 fps, a 100 km/h wall hit). `npm run test:handling-browser` (needs `npm run dev`) drives the real page: test area, skid marks and smoke, camera FOV and braking reaction, surfaces, and the return to the city.
 
 `npm run test:course` drives every car through the course with a scripted player that only uses the player's controls (steer, throttle, brake): turning circle forwards and in reverse, a U-turn in the 12 m street without touching a kerb, nose-first into a bay between two cars and back out on full lock, right and left turns at the tight intersection staying in lane, the tight slalom without hitting a cone, and the fast corner at about 82% of the car's grip without leaving the lane or sliding. `npm run test:course-browser` checks the zone picker (mouse, keyboard, controller), a real keyboard U-turn with the turning-circle readout, controller steering, and that the steering settings reach the car and are saved.
+
+#### Handling presets
+
+Settings → Gameplay → **Handling preset** (saved with the other settings; AI traffic always uses Normal). The presets scale parts of the real vehicle model in `src/vehicle/Handling.js`. Nothing moves or rotates the car directly. Choosing a preset also sets the assist toggles below it, which can still be changed one by one.
+
+| | Easy | Normal | Simulation |
+|---|---|---|---|
+| Assists selected | ABS, traction / stability, countersteer | ABS, traction / stability, countersteer | ABS only |
+| Front grip the steering lock may ask for | 95% | 97% | 112% (you can overdrive the fronts and understeer) |
+| Slip-angle allowance kept at high speed | 85% of the car's | 100% | 125% |
+| Key steering speed at high speed | 85% | 100% | 115% |
+| Self-centring | 115% | 100% | 90% |
+| Understeer assist (eases lock when the fronts are past their peak) | 130% | 100% | off |
+| Rear grip | +6% | car's own | -2% |
+| Tyre curve shape C (grip left once sliding) | x0.93 (more) | car's own | x1.05 (less) |
+| Grip lost by a hot, slid tyre | 55% | 100% | 100% |
+| Tyre load sensitivity | 100% | 100% | 140% (weight transfer matters more) |
+| Anti-roll bars | 115% (less roll) | 100% | 78% (more roll and load transfer) |
+| Stability brake gain / rear slip before it acts / yaw margin | 1.6x / 1.7 deg / 4% | 1x / 2.6 deg / 12% | 0.6x / 3.4 deg / 20% (only if turned on) |
+| Throttle cut in big slides | 125% | 100% | 50% |
+| Countersteer assist strength | 120% | 100% | 70% (off by default) |
+| Wheelspin before traction control | 85% | 100% | 130% |
+| Grass / dirt grip deficit given back | 35% | 0 | 0 |
+
+Measured (`npm run test:presets`, every car, Easy / Normal / Simulation):
+
+| | Easy | Normal | Simulation |
+|---|---|---|---|
+| Body slip, full key at 100 km/h | 0.5-1.6 deg | 1.3-2.9 deg | 1.9-3.7 deg |
+| Car settled after letting go at the limit, 120 km/h | 0.22-0.37 s | 0.28-0.48 s | 0.33-0.55 s |
+| Body roll at the limit, 100 km/h | 1.3-3.2 deg | 1.4-3.5 deg | 1.5-3.8 deg |
+| Worst slip in keyboard slalom flicks | 1.4-1.7 deg | 1.4-3.2 deg | 2.0-5.3 deg |
+| Understeer at the limit (front minus rear slip) | 3.0-3.9 deg | 3.2-4.0 deg | 3.6-4.2 deg |
+| Cornering on grass | 0.63-0.80 g | 0.53-0.73 g | 0.53-0.72 g |
+
+All three presets pass the whole driving course with every car, hold a straight line on the uneven road, never spin in the lab's steering, slalom, lift-off and trail-braking runs, and still start a handbrake drift. In Simulation the countersteer assist is off, so a handbrake slide has to be caught with the keys. A keyboard countersteer catches it in every car.
+
+#### Driving-feel update: countersteering, kerbs, walls and getting unstuck
+
+- **Countersteering without the assist** was capped by the speed-sensitive steering limit (about 11-15 deg at 45 km/h), which is less than the slide angle, so a slide could not be caught even with a quick countersteer. When the rear is sliding and the driver steers against it, the lock may now open up to about the slide angle plus the tyre's peak slip angle (up to full lock), as a real steering rack allows. The understeer assist also stays out of the way while the rear is sliding. Before: Street Racer, assists off, handbrake turn plus keyboard countersteer spun (86 deg). After: caught at 33 deg.
+- **Recovery (R)** used to lift the car where it stood, so a car inside or against a building stayed stuck. It now keeps the car where it is when that spot is clear. Otherwise it puts the car down at the nearest spot with room around it (0.6 m), preferring road level to the pavement and a heading along the street grid. The game also frees a car automatically when its body has been more than 25 cm inside solid scenery for half a second, and shows "Stuck? Press R" after 3 s of throttle without moving.
+- **Kerbs and walls** (`npm run test:collision`): every car rides up a 15 cm kerb at 20-80 deg and 25-50 km/h with less than 3 deg of heading change and no launch. Wall hits at 15-35 km/h don't bounce the car back or flip it. A head-on hit at 35 km/h turns the car less than 10 deg. The car can reverse away afterwards. 120 and 200 km/h impacts never push it through a wall.
 
 #### Steering and handling update (what changed and why)
 

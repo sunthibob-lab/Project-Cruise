@@ -53,7 +53,7 @@ await page.waitForTimeout(1200);
 await page.keyboard.press('KeyM');
 await page.waitForTimeout(400);
 const picker = await page.evaluate(() => ({ cur: window.__cruise.menu.current, ids: [...document.querySelectorAll('#dialog .menu-list button, #dialog button')].map((b) => b.id).filter((i) => i.startsWith('btn-zone-')), title: document.querySelector('#dialog h2, #dialog .dlg-title')?.textContent }));
-check('M in the test area opens the zone picker with all six zones', picker.cur === 'dialog' && picker.ids.length === 6, JSON.stringify(picker));
+check('M in the test area opens the zone picker with all seven zones', picker.cur === 'dialog' && picker.ids.length === 7, JSON.stringify(picker));
 
 // ---- every zone by mouse: the car is placed at its start, on its wheels, and the dialog closes ----
 const zones = await page.evaluate(() => window.__cruise.provingGround.zones());

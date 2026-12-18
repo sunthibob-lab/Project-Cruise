@@ -5,15 +5,19 @@
 //   - right and left turns at a tight intersection (9 m streets, 4 m kerb radius) staying in lane
 //   - the 12 m tight slalom at 35 km/h without hitting cones or sliding
 //   - the 75 m radius high-speed corner near each car's grip, staying in its lane without a slide
-// Run: npm run test:course   (ONLY=street to test one car, VERBOSE=1 for traces)
+//   - the uneven road (swells, one-side bumps, broken patches, crests) at 60 and 90 km/h: straight, no bottoming
+// Every car runs it with each handling preset (Easy, Normal, Simulation).
+// Run: npm run test:course   (ONLY=street to test one car, PRESETS=normal for one preset, VERBOSE=1 for traces)
 import * as THREE from 'three';
 import { CARS } from '../src/vehicle/Cars.js';
+import { HANDLING } from '../src/vehicle/Handling.js';
 import { PhysicsWorld } from '../src/physics/PhysicsWorld.js';
 import { ProvingGround, LAB_ORIGIN, turningCircle } from '../src/world/ProvingGround.js';
 import { Rig, deg } from './helpers/rig.mjs';
 import { Driver, makePath, bodyCorners, overlapsRect } from './helpers/driver.mjs';
 
 const only = process.env.ONLY, verbose = !!process.env.VERBOSE;
+const PRESETS = (process.env.PRESETS || 'easy,normal,simulation').split(',');
 let failures = 0;
 const results = {};
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  ${detail}`); if (!ok) failures++; };
@@ -33,15 +37,24 @@ const yawOf = (car) => { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(c
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const kerbHit = (car) => car.wheels.some((w) => w.contact && w.contactPoint.y > 0.08); // a wheel up on a 15 cm kerb
 
-for (const cfg of CARS) {
+for (const preset of PRESETS) for (const cfg of CARS) {
   if (only && cfg.id !== only) continue;
-  const R = (results[cfg.id] = {});
+  const R = (results[`${preset}:${cfg.id}`] = {});
+  // the preset plus the assist toggles it selects in Settings (Simulation: no traction / countersteer assist)
+  const mkRig = (...a) => {
+    const r = new Rig(...a);
+    r.car.setHandling(preset);
+    const as = HANDLING[preset].assists;
+    Object.assign(r.car.assists, { abs: as.abs, tcs: as.tcs, steering: as.steeringAssist });
+    r.settle();
+    return r;
+  };
   const hw = cfg.chassisHalfExtents[0];
 
   // ---- 1. Turning circle at walking pace, full lock (keyboard) ----
   {
     const { physics } = await world();
-    const rig = new Rig(physics, cfg, { x: 0, z: 1500 - 120 }); // open tarmac between the slalom and the skidpad
+    const rig = mkRig(physics, cfg, { x: 0, z: 1500 - 120 }); // open tarmac between the slalom and the skidpad
     const c = rig.car;
     let yr = 0, v = 0, n = 0;
     rig.secs(6, () => {
@@ -61,7 +74,7 @@ for (const cfg of CARS) {
   {
     const { physics, C } = await world();
     const U = C.uturn;
-    const rig = new Rig(physics, cfg, { x: U.x1 - 0.35 - hw, z: U.z1 - 4 });
+    const rig = mkRig(physics, cfg, { x: U.x1 - 0.35 - hw, z: U.z1 - 4 });
     const c = rig.car;
     let minX = Infinity, maxX = -Infinity, turned = 0, prev = yawOf(c), t = 0, kerb = false, stopped = 0, go = false;
     while (turned < Math.PI * 0.97 && t < 20) {
@@ -88,7 +101,7 @@ for (const cfg of CARS) {
     const blocks = P.bays.filter((b) => b.occupied).map((b) => ({ x0: b.x - 0.9, x1: b.x + 0.9, z0: b.z + 0.2 - 2.2, z1: b.z + 0.2 + 2.2 }));
     const kerbBack = bay.z - bay.d / 2 - 0.2;
     const zA = P.aisleZ + 1.5, Rp = 5; // the arc ends with the car straight before its nose reaches the neighbours
-    const rig = new Rig(physics, cfg, { x: bay.x - 26, z: zA, yaw: -Math.PI / 2 });
+    const rig = mkRig(physics, cfg, { x: bay.x - 26, z: zA, yaw: -Math.PI / 2 });
     const c = rig.car;
     const path = makePath([{ line: [bay.x - 26, zA, bay.x - Rp, zA] }, { arc: [bay.x - Rp, zA - Rp, Rp, -Math.PI / 2, 0] }, { line: [bay.x, zA - Rp, bay.x, kerbBack + 2.6] }]);
     // the arc above goes from (bay.x - Rp, zA) heading east to (bay.x, zA - Rp) heading north
@@ -122,7 +135,7 @@ for (const cfg of CARS) {
       const { physics, C } = await world();
       const J = C.junction, h = J.half, r = J.r;
       const x0 = J.cx + h / 2;
-      const rig = new Rig(physics, cfg, { x: x0, z: J.cz + h + 40 });
+      const rig = mkRig(physics, cfg, { x: x0, z: J.cz + h + 40 });
       const c = rig.car;
       let path, inLane;
       if (dir === 'right') {
@@ -155,7 +168,7 @@ for (const cfg of CARS) {
   {
     const { physics, pg, C } = await world();
     const S = C.slalom;
-    const rig = new Rig(physics, cfg, { x: S.x, z: S.cones[0].z + 40 });
+    const rig = mkRig(physics, cfg, { x: S.x, z: S.cones[0].z + 40 });
     const c = rig.car;
     const segs = [{ line: [S.x, S.cones[0].z + 40, S.x, S.cones[0].z + 10] }];
     // weave: pass each cone 1.45 m to alternate sides (smooth sine through the gates; ~0.9 g at 35 km/h)
@@ -186,7 +199,7 @@ for (const cfg of CARS) {
     const { physics, C } = await world();
     const W = C.sweeper, hwL = W.width / 2;
     const vC = Math.sqrt(0.82 * cfg.tire.mu * (cfg.frontGripScale ?? 1) * 9.81 * W.R) * 3.6;
-    const rig = new Rig(physics, cfg, { x: W.runupX, z: W.runupZ[0] + 100 });
+    const rig = mkRig(physics, cfg, { x: W.runupX, z: W.runupZ[0] + 100 });
     const c = rig.car;
     const path = makePath([{ line: [W.runupX, W.runupZ[0] + 100, W.runupX, W.cz] }, { arc: [W.cx, W.cz, W.R, 0, Math.PI] }, { line: [W.exitX, W.cz, W.exitX, W.exitZ[1]] }]);
     const drv = new Driver(rig, path, { kmh: (p, car, d) => (d.idx * 0.25 < 120 ? Math.min(vC, 30 + d.idx * 0.25) : vC), lookahead: (s) => Math.max(8, s * 0.5) });
@@ -204,7 +217,32 @@ for (const cfg of CARS) {
     R.sweeper = { kmh: r1(kmhIn), maxOffCentre: r1(maxOff), laneHalf: hwL - hw, rearSlipDeg: r1(deg(slip)), spun };
   }
 
-  console.log(`\n=== ${cfg.id} ===\n${JSON.stringify(R)}`);
+  // ---- 7. Uneven road at 60 and 90 km/h, hands off the wheel apart from holding the lane ----
+  {
+    R.rough = {};
+    for (const kmh of [60, 90]) {
+      const { physics, C } = await world();
+      const U = C.rough;
+      const rig = mkRig(physics, cfg, { x: U.x, z: U.z0 + 60 });
+      const c = rig.car;
+      const path = makePath([{ line: [U.x, U.z0 + 60, U.x, U.z1 - 40] }]);
+      const drv = new Driver(rig, path, { kmh, lookahead: (s) => Math.max(8, s * 0.6) });
+      let off = 0, yaw = 0, bottom = 0, air = 0, minUp = 1, slip = 0;
+      drv.run(40, () => {
+        const p = c.position;
+        if (p.z > U.z0 || p.z < U.z1) return;
+        off = Math.max(off, Math.abs(p.x - U.x));
+        yaw = Math.max(yaw, Math.abs(rig.yawRate()));
+        slip = Math.max(slip, Math.abs(c.bodySlipAngle));
+        if (c.wheels.some((w) => w.overCompression > 0.005)) bottom++;
+        if (c.airborne) air += rig.dt;
+        minUp = Math.min(minUp, rig.upY());
+      });
+      R.rough[kmh] = { offM: r1(off), yawDegS: r1(deg(yaw)), slipDeg: r1(deg(slip)), bottomSteps: bottom, airS: +air.toFixed(2), minUp: +minUp.toFixed(3) };
+    }
+  }
+
+  console.log(`\n=== ${preset} · ${cfg.id} ===\n${JSON.stringify(R)}`);
 }
 
 // ---------------- checks ----------------
@@ -212,7 +250,8 @@ console.log('');
 const ids = Object.keys(results);
 const all = (fn) => ids.every((id) => fn(results[id]));
 const fmt = (fn) => ids.map((id) => `${id}:${fn(results[id])}`).join(' ');
-check('turning circle (wall to wall) 9.5-12 m; SUV and Muscle widest, Street and Starter tightest', all((r) => r.circle >= 9.5 && r.circle <= 12) && (!results.suv || !results.street || results.suv.circle > results.street.circle) && (!results.muscle || !results.starter || results.muscle.circle > results.starter.circle), fmt((r) => r.circle));
+const cmp = (a, b, fn) => PRESETS.every((h) => { const A = results[`${h}:${a}`], B = results[`${h}:${b}`]; return !A || !B || fn(A, B); });
+check('turning circle (wall to wall) 9.5-12 m; SUV and Muscle widest, Street and Starter tightest', all((r) => r.circle >= 9.5 && r.circle <= 12) && cmp('suv', 'street', (A, B) => A.circle > B.circle) && cmp('muscle', 'starter', (A, B) => A.circle > B.circle), fmt((r) => r.circle));
 check('reversing on full lock turns as tightly as forwards (within 1.5 m)', all((r) => Math.abs(r.reverseCircle - r.circle) < 1.5), fmt((r) => r.reverseCircle));
 check('U-turn in a 12 m street in one go, without touching either kerb', all((r) => r.uturnDone && !r.uturnKerb && r.uturnClearL > 0), fmt((r) => `${r.uturnWidth}m/${r.uturnClearL}`));
 check('parks nose-first in a 2.5 m bay between two cars: no contact, centred within 0.5 m, straight within 6 deg', all((r) => !r.parkHit && r.parkInBay && r.parkAngle < 6), fmt((r) => `${r.parkOffset}m,${r.parkAngle}deg`));
@@ -221,5 +260,7 @@ check('tight intersection: right turn (6.25 m radius, 18 km/h) and left turn (25
 check('turning at the intersection stays gripped (rear slip < 4 deg)', all((r) => r.junctionRight.rearSlipDeg < 4 && r.junctionLeft.rearSlipDeg < 4), fmt((r) => `${r.junctionRight.rearSlipDeg}/${r.junctionLeft.rearSlipDeg}`));
 check('tight 12 m slalom at 29-36 km/h (by car): no cones hit, rear slip < 5 deg', all((r) => r.slalom.conesHit === 0 && r.slalom.rearSlipDeg < 5), fmt((r) => `${r.slalom.kmh}kmh:${r.slalom.conesHit}/${r.slalom.rearSlipDeg}`));
 check('high-speed corner at ~82% of grip: stays in its lane, no slide or spin', all((r) => r.sweeper.maxOffCentre < r.sweeper.laneHalf && !r.sweeper.spun && r.sweeper.rearSlipDeg < 5), fmt((r) => `${r.sweeper.kmh}kmh,${r.sweeper.maxOffCentre}m,${r.sweeper.rearSlipDeg}deg`));
+check('uneven road at 60 km/h: holds its line (< 0.5 m), no yaw kick (< 5 deg/s), never bottoms out', all((r) => r.rough[60].offM < 0.5 && r.rough[60].yawDegS < 5 && r.rough[60].bottomSteps === 0), fmt((r) => `${r.rough[60].offM}m,${r.rough[60].yawDegS}`));
+check('uneven road at 90 km/h: holds its line, stays upright; over the crests it may go light and touch the bump stops briefly (< 0.25 s)', all((r) => r.rough[90].offM < 0.5 && r.rough[90].yawDegS < 5 && r.rough[90].minUp > 0.98 && r.rough[90].bottomSteps * (1 / 120) < 0.25), fmt((r) => `${r.rough[90].airS}s/${r.rough[90].bottomSteps}`));
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nAll driving-course checks passed');
 process.exit(failures ? 1 : 0);

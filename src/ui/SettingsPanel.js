@@ -1,4 +1,5 @@
 import { GRAPHICS_PRESETS, PRESET_KEYS } from './Settings.js';
+import { HANDLING } from '../vehicle/Handling.js';
 
 const pct = (v) => `${Math.round(v * 100)}%`;
 
@@ -10,6 +11,8 @@ export const SCHEMA = [
   {
     tab: 'Gameplay',
     items: [
+      { h: 'Handling' },
+      { k: 'handling', label: 'Handling preset', type: 'choice', options: [['easy', 'Easy'], ['normal', 'Normal'], ['simulation', 'Simulation']], help: 'Easy: most help and stability · Normal: balanced · Simulation: realistic tyres, fewer aids. Also sets the assists below.' },
       { h: 'Driving assists' },
       { k: 'abs', label: 'ABS (anti-lock brakes)', type: 'toggle' },
       { k: 'tcs', label: 'Traction and stability control', type: 'toggle' },
@@ -109,6 +112,11 @@ export class SettingsPanel {
 
   /** Change a setting from the UI. Changing one graphics option turns the preset into "Custom". */
   apply(k, v) {
+    if (k === 'handling') {
+      // A handling preset also sets the assist toggles to its defaults (they can still be changed one by one).
+      this.settings.setMany({ handling: v, ...(HANDLING[v]?.assists || {}) });
+      return;
+    }
     if (k === 'graphics') {
       if (GRAPHICS_PRESETS[v]) this.settings.setMany({ graphics: v, ...GRAPHICS_PRESETS[v] });
       else this.settings.set('graphics', v);

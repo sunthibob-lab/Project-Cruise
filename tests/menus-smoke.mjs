@@ -101,7 +101,7 @@ await G(() => { const i = document.querySelector('#settings input[data-setting="
 s = await G(() => [window.__cruise.vehicle.input.steerRate, window.__cruise.input.steerSensitivity]);
 check('steering sensitivity reaches the car and the controller curve', s[0] === 1.3 && s[1] === 1.3, s.join());
 // Keyboard: ← → change a focused choice.
-await page.focus('#settings .set-row.choice');
+await page.focus('#settings .set-row.choice:has-text("Traffic density")');
 const before = await G(() => window.__cruise.settings.get('traffic'));
 await page.keyboard.press('ArrowRight');
 const after = await G(() => window.__cruise.settings.get('traffic'));
