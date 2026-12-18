@@ -45,8 +45,13 @@ for (const h of P) for (const cfg of CARS) {
 console.log('');
 check('EASY slides least, SIMULATION most: body slip at full key, 100 km/h (every car)', ordered((r) => r.steer['100'].bodySlipDeg), per((r) => r.steer['100'].bodySlipDeg));
 check('EASY settles quickest after letting go at the limit (120 km/h), SIMULATION slowest', ordered((r) => r.recover['120']?.yawSettledS ?? 0, 0.02), per((r) => r.recover['120']?.yawSettledS));
-check('body roll at the limit grows from EASY to SIMULATION (weight transfer)', ordered((r) => r.steer['100'].rollDeg), per((r) => r.steer['100'].rollDeg));
-check('slalom flicks: EASY steps out least on average, SIMULATION most', mean('easy', (r) => Math.max(...Object.values(r.slalom).map((s) => s.maxSlipDeg))) < mean('normal', (r) => Math.max(...Object.values(r.slalom).map((s) => s.maxSlipDeg))) && mean('normal', (r) => Math.max(...Object.values(r.slalom).map((s) => s.maxSlipDeg))) < mean('simulation', (r) => Math.max(...Object.values(r.slalom).map((s) => s.maxSlipDeg))), per((r) => Math.max(...Object.values(r.slalom).map((s) => s.maxSlipDeg))));
+// Easy has more grip (so more total roll at its higher limit): compare roll per g of cornering.
+const rollPerG = (r) => r.steer['100'].rollDeg / Math.max(r.steer['100'].latG, 0.1);
+check('body roll per g grows from EASY to SIMULATION (stiffer anti-roll on Easy)', ordered(rollPerG), per((r) => +rollPerG(r).toFixed(2)));
+// Easy turns in much harder than before, so a few degrees of body slip in a flick is normal there; it must stay
+// about as calm as NORMAL (within 0.5 deg on average, never past 5 deg) and SIMULATION must step out most.
+const flick = (r) => Math.max(...Object.values(r.slalom).map((s) => s.maxSlipDeg));
+check('slalom flicks: EASY about as calm as NORMAL (never past 5 deg), SIMULATION steps out most', mean('easy', flick) <= mean('normal', flick) + 0.5 && ids.every((id) => flick(L.easy[id]) < 5) && mean('normal', flick) < mean('simulation', flick), per(flick));
 check('SIMULATION understeers more at the limit (overdriven front tyres)', ids.every((id) => L.simulation[id].balance.limit.balanceDeg > L.normal[id].balance.limit.balanceDeg), per((r) => r.balance.limit.balanceDeg));
 check('EASY has more grip on grass (easier to get back onto the road)', ids.every((id) => L.easy[id].surfaces.grass.cornerLatG > L.normal[id].surfaces.grass.cornerLatG), per((r) => r.surfaces.grass.cornerLatG));
 for (const h of P) {

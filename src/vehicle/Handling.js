@@ -21,10 +21,13 @@ export const HANDLING = {
   easy: {
     label: 'Easy',
     assists: { abs: true, tcs: true, steeringAssist: true },
-    gripMargin: 0.95, // fraction of the front tyres' grip the steering lock may ask for (normal 0.97)
-    hiSpeedAllowance: 0.85, // slip-angle allowance kept at high speed (x the car's own)
-    steerRateHigh: 0.85, // key build rate at speed
-    steerReturn: 1.15, // self-centring
+    latGrip: 1.4, // cornering grip of the tyres (sideways force only: braking and traction are unchanged)
+    authority: 1.4, // how much of that grip the steering may ask for (x the car's own target)
+    downforce: 2.2, // aero downforce at speed (x the car's own): more grip the faster you go
+    gripMargin: 1.0, // fraction of the front tyres' grip the steering lock may ask for
+    hiSpeedAllowance: 1.5, // slip-angle allowance kept at high speed (x the car's own): turns properly when fast
+    steerRateHigh: 1.7, // key build rate at speed: no lag before the car turns
+    steerReturn: 1.2, // self-centring
     understeerAssist: 1.3, // how hard the lock is eased back when the fronts are past their peak
     frontGrip: 1.0,
     rearGrip: 1.06, // a more planted rear: power or lift-off oversteer is much less likely
@@ -44,10 +47,13 @@ export const HANDLING = {
   normal: {
     label: 'Normal',
     assists: { abs: true, tcs: true, steeringAssist: true },
-    gripMargin: 0.97,
-    hiSpeedAllowance: 1,
-    steerRateHigh: 1,
-    steerReturn: 1,
+    latGrip: 1.2,
+    authority: 1.2,
+    downforce: 1.5,
+    gripMargin: 0.98,
+    hiSpeedAllowance: 1.25,
+    steerRateHigh: 1.35,
+    steerReturn: 1.05,
     understeerAssist: 1,
     frontGrip: 1,
     rearGrip: 1,
@@ -67,9 +73,12 @@ export const HANDLING = {
   simulation: {
     label: 'Simulation',
     assists: { abs: true, tcs: false, steeringAssist: false },
+    latGrip: 1.0, // the cars' real tyres
+    authority: 1.05,
+    downforce: 1.0,
     gripMargin: 1.12, // the lock can overdrive the front tyres: real understeer
-    hiSpeedAllowance: 1.25,
-    steerRateHigh: 1.15,
+    hiSpeedAllowance: 1.35,
+    steerRateHigh: 1.25,
     steerReturn: 0.9,
     understeerAssist: 0, // off
     frontGrip: 1,
@@ -89,7 +98,16 @@ export const HANDLING = {
   },
 };
 
-export const HANDLING_IDS = Object.keys(HANDLING);
+/**
+ * The cars' own tuning with no preset applied (every multiplier 1). AI traffic always drives with this, and the
+ * physics bench / handling-test measure it, so the underlying model can be checked on its own.
+ */
+HANDLING.base = {
+  ...HANDLING.normal,
+  label: 'Base', latGrip: 1, authority: 1, downforce: 1, gripMargin: 0.97, hiSpeedAllowance: 1, steerRateHigh: 1, steerReturn: 1,
+};
+export const HANDLING_IDS = ['easy', 'normal', 'simulation'];
+export const DEFAULT_HANDLING = 'easy';
 
 /** Tyre parameters for one axle under a preset. */
 export function presetTire(base, h) {

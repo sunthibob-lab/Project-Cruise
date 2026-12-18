@@ -11,7 +11,8 @@ export const PRESET_KEYS = ['shadows', 'shadowQuality', 'renderScale', 'viewDist
 
 export const DEFAULTS = {
   // Driving
-  handling: 'normal', // Easy / Normal / Simulation (src/vehicle/Handling.js)
+  handling: 'easy', // Easy (default) / Normal / Simulation (src/vehicle/Handling.js)
+  handlingRev: 2, // bumped when the default preset changed to Easy (see the migration below)
   abs: true,
   tcs: true,
   steeringAssist: true,
@@ -54,7 +55,13 @@ export class Settings {
     } catch {
       stored = {};
     }
-    this.values = { ...DEFAULTS, ...stored };
+    // Settings saved before Easy became the default carry handling 'normal' only because
+    // that was the old default: move them to Easy once (a later choice of Normal is kept).
+    if (stored.handling && !stored.handlingRev) {
+      const easy = { handling: 'easy', abs: true, tcs: true, steeringAssist: true };
+      if (stored.handling === 'normal') Object.assign(stored, easy);
+    }
+    this.values = { ...DEFAULTS, ...stored, handlingRev: DEFAULTS.handlingRev };
     this.listeners = [];
   }
 

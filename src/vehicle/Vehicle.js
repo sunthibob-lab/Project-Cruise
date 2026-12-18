@@ -74,8 +74,8 @@ export class Vehicle {
     // Front and rear tires are separate models so each axle can have its own peak slip angle and
     // how much grip is left once it lets go (cfg.rearTire overrides cfg.tire for the rear axle).
     // The handling preset (see Handling.js) scales the tyre shape and the driver aids; setHandling() rebuilds them.
-    this.hp = HANDLING.normal;
-    this.handlingId = 'normal';
+    this.hp = HANDLING.base;
+    this.handlingId = 'base';
     this.tireF = new TireModel(cfg.tire);
     this.tireR = new TireModel({ ...cfg.tire, ...(cfg.rearTire || {}) });
     this.tire = this.tireF;
@@ -176,6 +176,7 @@ export class Vehicle {
     this._wheelRight = new THREE.Vector3();
     this._force = new THREE.Vector3();
     this.rearSlipAngle = 0;
+    this.aeroGrip = 1; // grip gained from downforce at the current speed (1 = none), for the steering limit
 
     // ---- Damage ----
     this.steerFactor = 1;
@@ -187,9 +188,9 @@ export class Vehicle {
 
   /** Switch the handling preset ('easy' | 'normal' | 'simulation'). Safe to call while driving. */
   setHandling(id) {
-    const hp = HANDLING[id] || HANDLING.normal;
+    const hp = HANDLING[id] || HANDLING.base;
     this.hp = hp;
-    this.handlingId = HANDLING[id] ? id : 'normal';
+    this.handlingId = HANDLING[id] ? id : 'base';
     const c = this.cfg;
     this.tireF = new TireModel(presetTire(c.tire, hp));
     this.tireR = new TireModel(presetTire({ ...c.tire, ...(c.rearTire || {}) }, hp));
@@ -405,7 +406,7 @@ export class Vehicle {
     const surfGrip = nsurf ? surf / nsurf : 1;
     const surfK = Math.pow(Math.min(1.15, surfGrip), 0.8);
     // Never ask for more than the front tires can give: past their peak they plough (understeer) instead.
-    const aLim = Math.min(c.steerLatAccelTarget * (c.steerAuthority ?? 0.8), c.tire.mu * (c.frontGripScale ?? 1) * 9.81 * hp.gripMargin) * surfK;
+    const aLim = Math.min(c.steerLatAccelTarget * (c.steerAuthority ?? 0.8) * hp.authority, c.tire.mu * hp.latGrip * (c.frontGripScale ?? 1) * 9.81 * hp.gripMargin * this.aeroGrip) * surfK;
     const v2 = Math.max(speed * speed, 1e-3);
     // The slip-angle allowance lets the front tires work harder in slow and medium corners (easy turning), and
     // fades out from ~70 km/h so quick changes of direction at speed stay calm.
@@ -544,6 +545,8 @@ export class Vehicle {
       this.bodySlipAngle = this.speed > 1 ? Math.atan2(this.lateralSpeed, Math.abs(this.forwardSpeed)) : 0;
     }
 
+    // Downforce presses the tyres down harder at speed: the steering limit takes the extra grip into account.
+    this.aeroGrip = 1 + (c.downforceCoefficient * this.hp.downforce * this.speed * this.speed) / (c.mass * 9.81);
     this.processControls(dt);
 
     // ---- 1. Suspension ray casts ----
@@ -669,7 +672,7 @@ export class Vehicle {
       const v = this.forwardSpeed;
       const yawRate = angvel.x * up.x + angvel.y * up.y + angvel.z * up.z; // + = turning left
       const ku = c.escUndersteerGradient ?? 0.0018;
-      const rLim = (c.tire.mu * 9.81 * 1.05) / v;
+      const rLim = (c.tire.mu * hp.latGrip * this.aeroGrip * 9.81 * 1.05) / v;
       const rRef = clamp((v * Math.tan(this.steerAngle)) / (c.wheelBase * (1 + ku * v * v)), -rLim, rLim);
       const dir = Math.sign(yawRate);
       // Oversteer: yawing the same way faster than asked, or yawing against the steering (counter-steer).
@@ -780,8 +783,9 @@ export class Vehicle {
       // A tire that has been sliding is hot and greasy: it keeps `slideHeat.drop` less grip until it grips
       // up again, which makes a slide settle into a controllable drift rather than flick back instantly.
       const heatDrop = 1 - (cfgT.slideHeatDrop ?? 0.1) * w.heat;
-      const muLat = tire.frictionCoefficient(w.load, w.nominalLoad, surfGrip) * w.gripScale * heatDrop;
-      const muLong = muLat * cfgT.muLongScale;
+      const muBase = tire.frictionCoefficient(w.load, w.nominalLoad, surfGrip) * w.gripScale * heatDrop;
+      const muLat = muBase * this.hp.latGrip;
+      const muLong = muBase * cfgT.muLongScale;
       const fzLat = muLat * w.load;
       const fzLong = muLong * w.load;
       // Tire relaxation: lateral force follows the slip angle with a lag of about one relaxation
@@ -859,7 +863,7 @@ export class Vehicle {
     if (this.speed > 0.1) {
       const drag = _v.copy(linvel).multiplyScalar(-c.dragCoefficient * this.dragFactor * this.speed * dt);
       body.applyImpulse(drag, true);
-      const down = _v.copy(up).multiplyScalar(-c.downforceCoefficient * v2 * dt);
+      const down = _v.copy(up).multiplyScalar(-c.downforceCoefficient * this.hp.downforce * v2 * dt);
       body.applyImpulse(down, true);
     }
     // Velocity the body would have after the step if nothing else touched it.

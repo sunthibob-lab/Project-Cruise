@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PhysicsWorld } from '../physics/PhysicsWorld.js';
 import { Vehicle } from '../vehicle/Vehicle.js';
+import { DEFAULT_HANDLING } from '../vehicle/Handling.js';
 import { CarVisual } from '../vehicle/CarVisual.js';
 import { CAR_BY_ID, DEFAULT_CAR, restHeight } from '../vehicle/Cars.js';
 import { City, GRID } from '../world/City.js';
@@ -414,7 +415,7 @@ export class Game {
   }
 
   applySettings(s) {
-    if (this.vehicle.handlingId !== (s.handling || 'normal')) this.vehicle.setHandling(s.handling || 'normal');
+    if (this.vehicle.handlingId !== (s.handling || DEFAULT_HANDLING)) this.vehicle.setHandling(s.handling || DEFAULT_HANDLING);
     const a = this.vehicle.assists;
     a.abs = s.abs;
     a.tcs = s.tcs;
