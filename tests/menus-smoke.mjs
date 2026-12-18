@@ -156,8 +156,10 @@ await page.focus('#btn-start');
 await page.keyboard.press('Enter');
 await page.waitForTimeout(800);
 check('Play starts the game and hides the menu', await G(() => window.__cruise.started && !window.__cruise.paused && !document.querySelector('#start').classList.contains('show')));
+// Poll game state rather than waiting a fixed time: software-rendered machines can run at ~10 fps.
+const until = async (fn, ms) => { const t0 = Date.now(); let v = await G(fn); while (!v && Date.now() - t0 < ms) { await page.waitForTimeout(150); v = await G(fn); } return v; };
 await page.keyboard.down('KeyI');
-await page.waitForTimeout(2500);
+await until(() => window.__cruise.vehicle.kmh > 8, 12000);
 await page.keyboard.up('KeyI');
 let kmh = await G(() => window.__cruise.vehicle.kmh);
 check('the remapped key (I) accelerates the car', kmh > 8, `${kmh.toFixed(1)} km/h`);
@@ -167,7 +169,8 @@ await page.keyboard.up('KeyS');
 await page.waitForTimeout(400);
 // Controller driving: RT + left stick.
 await pad({ buttons: { 7: 1 }, axes: [0.6, 0, 0, 0] });
-await page.waitForTimeout(3000);
+await page.waitForTimeout(800);
+await until(() => window.__cruise.vehicle.kmh > 8, 12000);
 s = await G(() => { const v = window.__cruise.vehicle; return { kmh: v.kmh, steer: v.steerInput, analog: v.input.analog }; });
 await pad({ buttons: {}, axes: [0, 0, 0, 0] });
 check('controller RT accelerates and the left stick steers', s.kmh > 8 && s.steer > 0.2 && s.analog, JSON.stringify(s));
@@ -178,7 +181,9 @@ await page.mouse.move(640, 400); await page.mouse.down(); await page.mouse.move(
 await page.waitForTimeout(100);
 const yaw1 = await G(() => window.__cruise.cameraRig.orbitYaw);
 check('dragging the mouse looks around', Math.abs(yaw1 - yaw0) > 0.2, `${yaw0.toFixed(2)} -> ${yaw1.toFixed(2)}`);
-await page.waitForTimeout(3000);
+await page.waitForTimeout(1000);
+await page.evaluate((y) => { window.__yaw1 = y; }, yaw1);
+await until(() => Math.abs(window.__cruise.cameraRig.orbitYaw) < Math.abs(window.__yaw1) * 0.5, 10000);
 const yaw2 = await G(() => window.__cruise.cameraRig.orbitYaw);
 check('free look drifts back behind the car', Math.abs(yaw2) < Math.abs(yaw1) * 0.5, yaw2.toFixed(2));
 // Controller Menu button pauses, B resumes.

@@ -17,6 +17,9 @@ let failures = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  ${detail}`); if (!ok) failures++; };
 const axes = (a) => page.evaluate((a) => { window.__axes = { throttle: 0, brake: 0, steer: 0, handbrake: 0, boost: false, analog: false, ...a }; }, a);
 
+// Waits for `s` seconds of simulated time: on a slow software-rendered page the physics runs slower than the wall clock.
+const simWait = async (s, maxMs = 120000) => { const t0 = await page.evaluate(() => window.__cruise.simTime || 0); await page.waitForFunction((t) => (window.__cruise.simTime || 0) >= t, t0 + s, { timeout: maxMs, polling: 50 }); };
+
 await page.goto(url);
 await page.waitForSelector('#btn-start:not([disabled])', { timeout: 60000 });
 await page.evaluate(() => { try { localStorage.clear(); localStorage.setItem('project-cruise-settings-v1', JSON.stringify({ car: 'muscle' })); } catch {} });
@@ -46,9 +49,9 @@ check('field of view widens with speed', fast.fov > fov0 + 3, `${fov0.toFixed(1)
 const segBefore = await page.evaluate(() => window.__cruise.tireFX.stats.segments);
 await page.evaluate(() => { window.__peak = 0; const v = window.__cruise.vehicle; clearInterval(window.__pk); window.__pk = setInterval(() => { window.__peak = Math.max(window.__peak, Math.abs(v.bodySlipAngle) * 57.3); }, 30); });
 await axes({ throttle: 0.6, steer: 0.6, handbrake: 1 });
-await page.waitForTimeout(1200);
+await simWait(1.2);
 await axes({ throttle: 1, steer: 0.3 });
-await page.waitForTimeout(2000);
+await simWait(2);
 const drift = await page.evaluate(() => { const g = window.__cruise, v = g.vehicle; return { slip: window.__peak, seg: g.tireFX.stats.segments, smoke: g.particles.solid.n, hot: v.wheels[2].heat }; });
 check('handbrake + throttle starts a slide (> 8 deg peak) that leaves skid marks and smoke', drift.slip > 8 && drift.seg > segBefore + 10 && drift.smoke > 20, JSON.stringify({ slip: +drift.slip.toFixed(0), marks: drift.seg - segBefore, smoke: drift.smoke }));
 await page.screenshot({ path: 'tests/tmp/handling-drift.png' });

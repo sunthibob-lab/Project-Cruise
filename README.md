@@ -33,6 +33,7 @@ npm run test:nav            # GPS routing on the road grid, turn instructions, e
 npm run test:course         # every car x every handling preset through the course: U-turn, parking, junction, slalom, fast corner, uneven road
 npm run test:presets        # Easy / Normal / Simulation: every car in the handling lab, keyboard countersteer without the assist
 npm run test:collision      # kerbs, wall hits (no bounce, spin or tunnelling), reversing away, freeing a car stuck in a building
+npm run test:signals        # turn signals: on / switch / off, hazards, blink rate, self-cancel after a turn
 npm run bench:cars          # like test:cars, and rewrites src/vehicle/car-stats.json
 ```
 
@@ -74,6 +75,8 @@ Every keyboard key can be changed in **Settings → Interface → Keyboard keys 
 | Look around | drag the mouse | Right stick |
 | Look back | B (hold) | B |
 | Manual shift (auto gearbox off) | Q / E | LB / RB |
+| Turn signal left / right (cancels itself after the turn) | Z / X | L3 / R3 (stick clicks) |
+| Hazard lights | V | D-pad → |
 | Use a service (refuel, repair, wash, park, garage) | F | D-pad ↑ |
 | Map & GPS | M | D-pad ↓ |
 | Minimap on / off | N | D-pad ← |
@@ -107,8 +110,11 @@ src/
   vehicle/Drivetrain.js   engine torque curve, clutch, gearbox (auto/manual), engine braking
   vehicle/VehicleConfig.js all tuning values for a car
   vehicle/Cars.js         the five garage cars: physics configs, nitro, sound, paint colours
-  vehicle/CarDesigns.js   body designs (shell profiles, lights, wheels, details) for each car
-  vehicle/CarVisual.js    builds a car from its design, driven only by the physics state
+  vehicle/CarDesigns.js   the five original body designs: shell curves, cabin, interior, wheels, lights and trim
+  vehicle/CarBody.js      procedural lofted body, greenhouse (glass, pillars, roof), wheel arches, panels on the surface
+  vehicle/CarParts.js     reflection map, materials, detailed wheels, seats, steering wheel, gauge textures
+  vehicle/CarVisual.js    builds a car from its design, driven only by the physics state (lights, signals, wheels)
+  vehicle/TurnSignals.js  turn signals and hazards with self-cancelling
   vehicle/Nitro.js        nitro tank, regeneration, overheat lockout
   vehicle/Damage.js       crash detection from real momentum change, location-based damage, effects on driving
   vehicle/DamageVisual.js dents/crumples, scuffed paint, broken lights, cracked glass, loose & detached parts, bent wheels
@@ -202,15 +208,18 @@ Tests: `npm run lab:handling` prints every number above for all five cars; `npm 
 
 #### Handling presets
 
-Settings → Gameplay → **Handling preset** (saved with the other settings; AI traffic always uses Normal). The presets scale parts of the real vehicle model in `src/vehicle/Handling.js`. Nothing moves or rotates the car directly. Choosing a preset also sets the assist toggles below it, which can still be changed one by one.
+Settings → Gameplay → **Handling preset**. **Easy is the default.** Settings saved before this change, which still hold the old default (Normal), move to Easy once; choosing Normal again afterwards is kept. AI traffic always uses the older base tuning. The presets scale parts of the real vehicle model in `src/vehicle/Handling.js`. Nothing moves or rotates the car directly. Choosing a preset also sets the assist toggles below it, which can still be changed one by one.
 
 | | Easy | Normal | Simulation |
 |---|---|---|---|
 | Assists selected | ABS, traction / stability, countersteer | ABS, traction / stability, countersteer | ABS only |
-| Front grip the steering lock may ask for | 95% | 97% | 112% (you can overdrive the fronts and understeer) |
-| Slip-angle allowance kept at high speed | 85% of the car's | 100% | 125% |
-| Key steering speed at high speed | 85% | 100% | 115% |
-| Self-centring | 115% | 100% | 90% |
+| Lateral tyre grip (cornering force, not braking or traction) | +40% | +20% | car's own |
+| Downforce (grip that grows with speed squared) | 2.2x | 1.5x | car's own |
+| Steering authority (cornering the steering asks for) | +40% | +20% | +5% |
+| Front grip the steering lock may ask for | 100% | 98% | 112% (you can overdrive the fronts and understeer) |
+| Slip-angle allowance kept at high speed | 150% of the car's | 125% | 135% |
+| Key steering speed at high speed | 170% | 135% | 125% |
+| Self-centring | 120% | 105% | 90% |
 | Understeer assist (eases lock when the fronts are past their peak) | 130% | 100% | off |
 | Rear grip | +6% | car's own | -2% |
 | Tyre curve shape C (grip left once sliding) | x0.93 (more) | car's own | x1.05 (less) |
@@ -223,18 +232,27 @@ Settings → Gameplay → **Handling preset** (saved with the other settings; AI
 | Wheelspin before traction control | 85% | 100% | 130% |
 | Grass / dirt grip deficit given back | 35% | 0 | 0 |
 
+Turning at speed, full key held, steady state (`HS=base,easy,normal,simulation node tests/turning-measure.mjs`; old = the tuning before this update, which AI traffic keeps):
+
+| Turning circle radius | old | Easy | Normal | Simulation |
+|---|---|---|---|---|
+| 100 km/h | 63-83 m | 42-59 m | 50-68 m | 61-81 m |
+| 150 km/h | 139-188 m | 85-132 m | 106-152 m | 129-182 m |
+| Cornering at 150 km/h | 0.89-1.27 g | 1.31-2.06 g | 1.09-1.65 g | 0.90-1.36 g |
+| Time to 63% of the yaw response (60-150 km/h) | 0.22-0.46 s | 0.18-0.28 s | 0.21-0.36 s | 0.21-0.38 s |
+
 Measured (`npm run test:presets`, every car, Easy / Normal / Simulation):
 
 | | Easy | Normal | Simulation |
 |---|---|---|---|
-| Body slip, full key at 100 km/h | 0.5-1.6 deg | 1.3-2.9 deg | 1.9-3.7 deg |
-| Car settled after letting go at the limit, 120 km/h | 0.22-0.37 s | 0.28-0.48 s | 0.33-0.55 s |
-| Body roll at the limit, 100 km/h | 1.3-3.2 deg | 1.4-3.5 deg | 1.5-3.8 deg |
-| Worst slip in keyboard slalom flicks | 1.4-1.7 deg | 1.4-3.2 deg | 2.0-5.3 deg |
-| Understeer at the limit (front minus rear slip) | 3.0-3.9 deg | 3.2-4.0 deg | 3.6-4.2 deg |
-| Cornering on grass | 0.63-0.80 g | 0.53-0.73 g | 0.53-0.72 g |
+| Body slip, full key at 100 km/h | 0.5-1.9 deg | 1.3-2.9 deg | 1.9-3.9 deg |
+| Car settled after letting go at the limit, 120 km/h | 0.22-0.39 s | 0.28-0.48 s | 0.33-0.56 s |
+| Body roll per g of cornering, 100 km/h | 1.0-3.4 deg/g | 1.1-3.6 deg/g | 1.1-3.9 deg/g |
+| Worst slip in keyboard slalom flicks | 1.8-3.0 deg | 1.4-3.2 deg | 2.2-6.3 deg |
+| Understeer at the limit (front minus rear slip) | 3.8-4.5 deg | 3.3-4.0 deg | 3.9-4.5 deg |
+| Cornering on grass | 0.86-1.14 g | 0.53-0.73 g | 0.54-0.73 g |
 
-All three presets pass the whole driving course with every car, hold a straight line on the uneven road, never spin in the lab's steering, slalom, lift-off and trail-braking runs, and still start a handbrake drift. In Simulation the countersteer assist is off, so a handbrake slide has to be caught with the keys. A keyboard countersteer catches it in every car.
+All three presets pass the whole driving course with every car, hold a straight line on the uneven road, never spin in the lab's steering, slalom, lift-off and trail-braking runs, and still start a handbrake drift; the rear-drive cars still hold a power slide on Easy. Easy now turns in so much harder that its peak body slip in quick keyboard flicks is about the same as Normal's (within 0.5 deg on average) rather than lower. In Simulation the countersteer assist is off, so a handbrake slide has to be caught with the keys. A keyboard countersteer catches it in every car.
 
 #### Driving-feel update: countersteering, kerbs, walls and getting unstuck
 
@@ -307,6 +325,27 @@ Five cars, each with its own physics configuration, body, wheels, engine note an
 | Off-Road SUV | AWD | 175 km/h | ~9.4 s | 0.87 g | ~40.1 m | long-travel suspension, all-terrain tires (0.73 g on grass vs ≤0.57 g for the others) |
 
 Top speeds come from each car's gearing plus an electronic limiter. Everything else emerges from torque curves, mass, weight distribution, tires, suspension and brakes. The garage shows the measured numbers from `src/vehicle/car-stats.json`. After changing a car's tuning, run `npm run bench:cars`. `npm run test:cars` fails if the file no longer matches what the cars actually do.
+
+### Car models
+
+Every car is an original procedural model (no real-world brands, logos or bought assets), generated in the browser from a few curves per design in `src/vehicle/CarDesigns.js`:
+
+- **Body**: a smooth lofted shell (side-view roof and sill lines, a plan view with rounded nose and tail, a rounded cross-section with tumblehome and fender flares) with real wheel-arch openings, dark arch liners and separate bumper covers. Door, hood and boot shut lines, door handles and side skirts sit on the surface.
+- **Glass cabin**: windshield, side and rear windows in tinted, reflective glass, with A, B and C pillars and a painted (or black) roof. The windows are see-through, so the interior shows from outside.
+- **Interior**: dashboard with lit gauges and a centre screen, door cards, centre console with gear lever, bucket or bench seats with headrests (rear seats where the car has them), pedals, and a steering wheel that turns with the steering. The cockpit camera sits in the driver's seat, under the headliner, with the pillars framing the view.
+- **Lights**: headlamps with reflector housings, projector or LED elements and a clear lens; daytime running lights; tail lamps that brighten when braking; a third brake light; reverse lights in reverse; amber turn signals front, rear and on the mirrors (also hazards). Number plates are blank.
+- **Wheels**: lathe-modelled tyres with sidewalls, shoulders and tread grooves (chunky all-terrain blocks on the SUV), rims with lips and shaped spokes (six-spoke, mesh, five-spoke, split ten-spoke forged, steel off-road), brake discs, calipers, lug nuts. They spin, steer and move with the suspension from the physics; the garage rim and finish options still work.
+- **Paint**: clear-coated metallic paint, glossy black trim, chrome and carbon, all reflecting a small sky-and-studio reflection map built once at start-up (car materials only, the city's shading is unchanged). Dirt still dulls the paint and the damage system still dents, scuffs and detaches panels.
+
+| Car | Look |
+|---|---|
+| Starter Coupe | modern everyday sports coupe: smooth fastback, swept LED headlights, honeycomb intakes, twin exhausts, small boot lip |
+| Street Racer | aggressive: wide fender flares, mesh intakes, carbon splitter, canards and side skirts, hood and fender vents, big rear wing, centre exhausts, red-trimmed bucket seats |
+| Muscle Car | wide body and long hood: full-width grille with twin round lamps, chrome bumper bars, hood scoop, twin racing stripes, ducktail, full-width tail lamps, big rear tyres, tan interior |
+| Supercar | low mid-engine wedge: pointed nose, slim LED lamps, big intakes, side air intakes, engine-cover louvres, rear light bar, diffuser, quad central exhaust, active-style wing, forged wheels |
+| Off-Road SUV | boxy and tall: upright grille, square lamps, black cladding and flares, skid plate, tow hooks, side steps, roof rails and bars, tailgate spare wheel, all-terrain tyres, rear bench |
+
+Size and cost: 38k-52k triangles per car (the SUV's tread blocks are the largest share), about 50 meshes after merging the static parts per material; a car is built when you pick it, not every frame. Only the player's car (and the garage previews) use these models; AI traffic keeps its cheap instanced models. In the headless software-rendered test browser the garage frame cost went from about 14 ms to 16 ms; that is CPU-side software GL, not a real-GPU number. `npm run test:models` (browser) checks every car's budget, lamps, glass, interior, mirrors, brake / reverse / signal lights, spinning and steering wheels, the steering wheel and the cockpit eye position.
 
 ### Nitro
 

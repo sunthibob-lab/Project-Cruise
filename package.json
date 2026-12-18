@@ -34,7 +34,9 @@
     "test:garage-extras": "node tests/garage-extras-smoke.mjs",
     "test:presets": "node tests/preset-test.mjs",
     "test:presets-browser": "node tests/presets-smoke.mjs",
-    "test:collision": "node tests/collision-test.mjs"
+    "test:collision": "node tests/collision-test.mjs",
+    "test:models": "node tests/car-models-smoke.mjs",
+    "test:signals": "node tests/signals-test.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

@@ -51,13 +51,23 @@ const r1 = await read();
 await page.screenshot({ path: `${out}/presets-settings.png` });
 await page.click(`${rowSel} .stp-next`); await page.waitForTimeout(200);
 const r2 = await read();
-check('Settings → Handling preset starts on Normal and steps to Simulation (traction and countersteer assists off) then Easy (all on)',
-  r0.shown === 'Normal' && r0.car === 'normal' && r1.shown === 'Simulation' && r1.car === 'simulation' && !r1.tcs && !r1.steering && r1.abs && r2.shown === 'Easy' && r2.car === 'easy' && r2.tcs && r2.steering,
+check('Settings → Handling preset starts on Easy (the default) and steps to Normal, then Simulation (traction and countersteer assists off)',
+  r0.shown === 'Easy' && r0.car === 'easy' && r0.tcs && r0.steering && r1.shown === 'Normal' && r1.car === 'normal' && r1.tcs && r1.steering && r2.shown === 'Simulation' && r2.car === 'simulation' && !r2.tcs && !r2.steering && r2.abs,
   JSON.stringify([r0, r1, r2].map((r) => `${r.shown}/${r.car}/tcs:${r.tcs}/cs:${r.steering}`)));
 await page.reload();
 await page.waitForSelector('#btn-start:not([disabled])', { timeout: 60000 });
 const kept = await page.evaluate(() => [window.__cruise.settings.get('handling'), window.__cruise.vehicle.handlingId]);
-check('the chosen preset is saved and applied after a reload', kept[0] === 'easy' && kept[1] === 'easy', kept.join('/'));
+check('the chosen preset is saved and applied after a reload', kept[0] === 'simulation' && kept[1] === 'simulation', kept.join('/'));
+// Settings saved before Easy became the default (handling 'normal', no revision) move to Easy once; a later Normal choice is kept.
+await page.evaluate(() => localStorage.setItem('project-cruise-settings-v1', JSON.stringify({ handling: 'normal', tcs: true, abs: true, steeringAssist: true })));
+await page.reload();
+await page.waitForSelector('#btn-start:not([disabled])', { timeout: 60000 });
+const migrated = await page.evaluate(() => [window.__cruise.settings.get('handling'), window.__cruise.vehicle.handlingId]);
+await page.evaluate(() => window.__cruise.settings.set('handling', 'normal'));
+await page.reload();
+await page.waitForSelector('#btn-start:not([disabled])', { timeout: 60000 });
+const chosen = await page.evaluate(() => window.__cruise.settings.get('handling'));
+check('old saved settings move to Easy once; choosing Normal afterwards is kept', migrated[0] === 'easy' && migrated[1] === 'easy' && chosen === 'normal', `${migrated.join('/')} then ${chosen}`);
 await page.click('#btn-start');
 await page.waitForTimeout(800);
 
@@ -99,8 +109,9 @@ for (const id of cars) for (const preset of ['easy', 'normal', 'simulation']) {
   const r0 = await car();
   let up = 1, off = 0;
   await page.keyboard.down('KeyW');
-  const t0 = Date.now();
-  while (Date.now() - t0 < 75000) {
+  const t0 = Date.now(), s0r = await page.evaluate(() => window.__cruise.simTime || 0);
+  // limit by simulated time (the physics lags the wall clock on a slow software-rendered page), with a wall-clock cap
+  while (Date.now() - t0 < 600000 && (await page.evaluate(() => window.__cruise.simTime || 0)) - s0r < 75) {
     const c = await car();
     up = Math.min(up, c.up); off = Math.max(off, Math.abs(c.x - r0.x));
     if (c.kmh > 62) await page.keyboard.up('KeyW'); else if (c.kmh < 55) await page.keyboard.down('KeyW');
@@ -128,7 +139,8 @@ const freed = await page.evaluate(async () => {
   const b = g.physics.obstacles.filter((o) => o.top > 5 && o.hx > 10).sort((a, b2) => Math.hypot(a.x - v.position.x, a.z - v.position.z) - Math.hypot(b2.x - v.position.x, b2.z - v.position.z))[0];
   v.body.setTranslation({ x: b.x + 3, y: 1.0, z: b.z + 2 }, true);
   v.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-  await new Promise((r) => setTimeout(r, 2500));
+  const t1 = (g.simTime || 0) + 2.5; // 2.5 s of simulated time
+  while ((g.simTime || 0) < t1) await new Promise((r) => setTimeout(r, 50));
   const p = v.position;
   return { inside: Math.abs(p.x - b.x) < b.hx && Math.abs(p.z - b.z) < b.hz, pen: v.scenePenetration(), toast: document.querySelector('#toast')?.textContent || '' };
 });

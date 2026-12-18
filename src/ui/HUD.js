@@ -209,6 +209,10 @@ export class HUD {
       el('line', { x1: x0, y1: y0, x2: x1, y2: y1, stroke: 'rgba(255,255,255,0.35)', 'stroke-width': 1.5 }, svg);
     }
     // Needle
+    // Turn-signal arrows
+    this.sigL = el('path', { d: `M ${cx - 46} ${cy - 62} l 14 -10 v 6 h 12 v 8 h -12 v 6 z`, fill: '#3ddc84', opacity: 0.12 }, svg);
+    this.sigR = el('path', { d: `M ${cx + 46} ${cy - 62} l -14 -10 v 6 h -12 v 8 h 12 v 6 z`, fill: '#3ddc84', opacity: 0.12 }, svg);
+    this.sigLast = '';
     this.needle = el('g', {}, svg);
     el('path', { d: `M ${cx - 3} ${cy} L ${cx} ${cy - 92} L ${cx + 3} ${cy} Z`, fill: '#ff6a3d' }, this.needle);
     el('circle', { cx, cy, r: 6, fill: '#ff6a3d' }, svg);
@@ -304,6 +308,13 @@ export class HUD {
       this.gearBox.setAttribute('stroke', col);
       this.lastGear = gear;
       this.lastShift = shiftNow;
+    }
+    const lit = vehicle.indicatorLit;
+    const sig = lit ? `${lit.L ? 1 : 0}${lit.R ? 1 : 0}` : '00';
+    if (sig !== this.sigLast) {
+      this.sigL.setAttribute('opacity', sig[0] === '1' ? 1 : 0.12);
+      this.sigR.setAttribute('opacity', sig[1] === '1' ? 1 : 0.12);
+      this.sigLast = sig;
     }
     const mode = vehicle.assists.autoGearbox === false ? 'MAN' : 'AUTO';
     if (mode !== this.lastMode) { this.modeText.textContent = mode; this.lastMode = mode; }

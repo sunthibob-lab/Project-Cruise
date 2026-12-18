@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { PhysicsWorld } from '../physics/PhysicsWorld.js';
 import { Vehicle } from '../vehicle/Vehicle.js';
 import { DEFAULT_HANDLING } from '../vehicle/Handling.js';
+import { TurnSignals } from '../vehicle/TurnSignals.js';
+import { initCarEnvironment } from '../vehicle/CarParts.js';
 import { CarVisual } from '../vehicle/CarVisual.js';
 import { CAR_BY_ID, DEFAULT_CAR, restHeight } from '../vehicle/Cars.js';
 import { City, GRID } from '../world/City.js';
@@ -78,6 +80,9 @@ export class Game {
     r.toneMappingExposure = 1.05;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
+
+    initCarEnvironment(r); // reflection map for the car paint, glass and chrome
+    this.signals = new TurnSignals();
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.Fog(0xc9dcea, 180, 820);
@@ -537,6 +542,9 @@ export class Game {
     if (inp.consume('shiftDown')) {
       if (!this.vehicle.assists.autoGearbox) this.vehicle.input.shiftDown = true;
     }
+    if (inp.consume('signalLeft')) this.signals.press(-1);
+    if (inp.consume('signalRight')) this.signals.press(1);
+    if (inp.consume('hazard')) this.signals.toggleHazard();
     this.cameraRig.lookBack = inp.isHeld('lookBack');
   }
 
@@ -579,6 +587,7 @@ export class Game {
       let steps = 0;
       while (this.accumulator >= dt && steps < MAX_STEPS_PER_FRAME) {
         this.fixedStep(dt);
+        this.simTime = (this.simTime || 0) + dt; // simulated seconds (lags real time when frames are slow)
         this.accumulator -= dt;
         steps++;
       }
@@ -607,7 +616,10 @@ export class Game {
     }
     const alpha = this.paused ? 1 : this.accumulator / this.physics.dt;
 
-    this.carVisual.update(alpha);
+    const v0 = this.vehicle;
+    v0.indicatorLit = this.signals.update(frameDt, v0.steerAngle / v0.cfg.maxSteerAngle);
+    v0.indicator = this.signals.state;
+    this.carVisual.update(alpha, frameDt);
     this.trafficRenderer.update(this.traffic.cars, alpha, frameDt);
     this.peds.render(this.vehicle.position);
     const titleView = !this.started || (this.menu.current === 'title');

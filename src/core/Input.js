@@ -14,6 +14,9 @@ export const ACTIONS = {
   boost: { label: 'Nitro boost', group: 'Driving', keys: ['ShiftLeft', 'ShiftRight'], hold: true, pad: 'X' },
   shiftUp: { label: 'Shift up (manual)', group: 'Driving', keys: ['KeyE'], pad: 'RB' },
   shiftDown: { label: 'Shift down (manual)', group: 'Driving', keys: ['KeyQ'], pad: 'LB' },
+  signalLeft: { label: 'Turn signal left', group: 'Driving', keys: ['KeyZ'], pad: 'Left stick click' },
+  signalRight: { label: 'Turn signal right', group: 'Driving', keys: ['KeyX'], pad: 'Right stick click' },
+  hazard: { label: 'Hazard lights', group: 'Driving', keys: ['KeyV'], pad: 'D-pad right' },
   camera: { label: 'Change camera', group: 'Camera', keys: ['KeyC'], pad: 'Y' },
   lookBack: { label: 'Look back', group: 'Camera', keys: ['KeyB'], hold: true, pad: 'B' },
   interact: { label: 'Interact (fuel, repair, wash, park)', group: 'World', keys: ['KeyF'], pad: 'D-pad up' },
@@ -39,7 +42,7 @@ export function keyName(code) {
   return code;
 }
 
-const PAD_EDGES = { 3: 'camera', 9: 'pause', 5: 'shiftUp', 4: 'shiftDown', 8: 'reset', 12: 'interact', 13: 'map', 14: 'minimap' };
+const PAD_EDGES = { 3: 'camera', 9: 'pause', 5: 'shiftUp', 4: 'shiftDown', 8: 'reset', 12: 'interact', 13: 'map', 14: 'minimap', 10: 'signalLeft', 11: 'signalRight', 15: 'hazard' };
 const NAV_BUTTONS = { 12: 'up', 13: 'down', 14: 'left', 15: 'right', 0: 'confirm', 1: 'back', 4: 'tabPrev', 5: 'tabNext', 2: 'alt', 3: 'alt2' };
 
 export class Input {

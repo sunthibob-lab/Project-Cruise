@@ -118,7 +118,7 @@ export class DamageVisual {
         // (flat shading keeps the look identical until they deform).
         o.geometry.computeBoundingBox();
         const size = o.geometry.boundingBox.getSize(_p);
-        if (Math.max(size.x, size.y, size.z) > 0.6) {
+        if (Math.max(size.x, size.y, size.z) > 0.6 && !o.userData.noTessellate) {
           const g = new TessellateModifier(0.3, 6).modify(o.geometry);
           o.geometry.dispose();
           o.geometry = g;

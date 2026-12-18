@@ -169,6 +169,9 @@ check('controller: B closes the map', !(await state()).screen);
 await page.waitForTimeout(300);
 
 // ---- Guidance while driving, units, arrival ----
+
+// Waits for `s` seconds of simulated time: on a slow software-rendered page the physics runs slower than the wall clock.
+const simWait = async (s, maxMs = 120000) => { const t0 = await page.evaluate(() => window.__cruise.simTime || 0); await page.waitForFunction((t) => (window.__cruise.simTime || 0) >= t, t0 + s, { timeout: maxMs, polling: 50 }); };
 await G(() => {
   const g = window.__cruise;
   g.vehicle.reset(g.spawn.position.clone(), g.spawn.yaw); // facing north, toward the target
@@ -177,9 +180,9 @@ await G(() => {
 await page.waitForTimeout(700);
 const before = (await state()).route;
 await page.keyboard.down('KeyW');
-await page.waitForTimeout(6000);
+await simWait(6, 300000);
 await page.keyboard.up('KeyW');
-await page.waitForTimeout(500);
+await simWait(0.5);
 const after = (await state()).route;
 check('distance to the destination drops as you drive toward it', after < before - 2, `${before?.toFixed(0)} -> ${after?.toFixed(0)} m`);
 await G(() => window.__cruise.settings.set('units', 'mph'));

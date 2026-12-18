@@ -56,12 +56,13 @@ check('chosen colour is applied', s.color === 0xff7a1a, s.color.toString(16));
 const bodies0 = s.bodies;
 
 // ---- Nitro ----
+// Wait on game state, not wall-clock time: software-rendered machines can run at ~10 fps.
+const until = async (fn, ms) => { const t0 = Date.now(); let st = await state(); while (!fn(st) && Date.now() - t0 < ms) { await page.waitForTimeout(150); st = await state(); } return st; };
 await page.keyboard.down('KeyW');
-await page.waitForTimeout(2500);
+await until((st) => st.kmh > 20, 12000);
 const before = await state();
 await page.keyboard.down('ShiftLeft');
-await page.waitForTimeout(900);
-s = await state();
+s = await until((st) => st.active && st.level > 0.9 && st.fov > before.fov + 3, 8000);
 await shot('n1-boost-chase');
 check('nitro activates with Shift + throttle', s.active && s.level > 0.9 && s.flames, `level ${s.level} flames ${s.flames}`);
 check('nitro drains the tank', s.tank < 0.97, `tank ${s.tank}`);
@@ -108,10 +109,9 @@ for (const target of ['starter', 'muscle', 'super', 'suv', 'street']) {
   s = await state();
   check(`swap to ${target}: new car, same number of physics bodies, upright`, s.id === target && s.bodies === bodies0 && s.upY > 0.95 && !s.paused, JSON.stringify({ id: s.id, bodies: s.bodies, upY: s.upY, y: s.y }));
   await page.keyboard.down('KeyW');
-  await page.waitForTimeout(2500);
+  await until((st) => st.kmh > 12, 12000);
   await page.keyboard.down('ShiftLeft');
-  await page.waitForTimeout(700);
-  s = await state();
+  s = await until((st) => st.kmh > 15 && st.active, 8000);
   await shot(`c-${target}-boost`);
   check(`${target}: drives and boosts`, s.kmh > 15 && s.active, `${s.kmh} km/h, boost ${s.active}`);
   await page.keyboard.up('ShiftLeft');

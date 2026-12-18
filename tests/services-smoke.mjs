@@ -111,10 +111,13 @@ await G(() => { window.__cruise.input.usingGamepad = false; });
 
 // ---- Dirt and the car wash ----
 // Real dirt build-up: drive on the grass.
+
+// Waits for `s` seconds of simulated time: on a slow software-rendered page the physics runs slower than the wall clock.
+const simWait = async (s, maxMs = 120000) => { const t0 = await page.evaluate(() => window.__cruise.simTime || 0); await page.waitForFunction((t) => (window.__cruise.simTime || 0) >= t, t0 + s, { timeout: maxMs, polling: 50 }); };
 await G(() => { const g = window.__cruise; g.vehicle.reset(g.vehicle.position.clone().set(330, 0.9, -40), Math.PI); g.vehicle.dirt = 0; g.carVisual.setDirt(0); g.cameraRig.initialized = false; });
 await page.waitForTimeout(400);
 await page.keyboard.down('KeyW');
-await page.waitForTimeout(4000);
+await simWait(4);
 await page.keyboard.up('KeyW');
 const grassDirt = await G(() => ({ dirt: window.__cruise.vehicle.dirt, surf: window.__cruise.vehicle.wheels.map((w) => w.surface?.name).join(',') }));
 check('driving on grass gets the car dirty', grassDirt.dirt > 0.004, JSON.stringify(grassDirt));
