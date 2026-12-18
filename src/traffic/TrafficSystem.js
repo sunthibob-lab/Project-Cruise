@@ -504,8 +504,12 @@ export class TrafficSystem {
     const stopped = this.player.speed < 3.5;
     // Busted: stay near a cruiser without moving for ~3 s.
     P.busted = nearest < 11 && stopped ? Math.min(1, P.busted + dt / 3) : Math.max(0, P.busted - dt / 2);
-    // Escaped: out of reach for a while (faster when far away).
-    if (nearest > 160 || P.cars.size === 0) P.escape += dt / 10;
+    // Escaped: out of reach for a while (faster when far away). A player who has stopped is not
+    // getting away: the escape meter holds while the cruisers come to them (a cruiser that drops out,
+    // or the 150 s limit below, still ends a chase that can never reach them).
+    if (P.cars.size === 0) P.escape += dt / 10;
+    else if (stopped) { /* waiting for the police: hold */ }
+    else if (nearest > 160) P.escape += dt / 10;
     else if (nearest > 90) P.escape += dt / 14;
     else P.escape = Math.max(0, P.escape - dt / 3);
     P.escape = Math.min(1, P.escape);

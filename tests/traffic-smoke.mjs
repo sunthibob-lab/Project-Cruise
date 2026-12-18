@@ -131,8 +131,11 @@ await page.evaluate(() => {
   v.body.setTranslation({ x: L[3] + 6, y: 1.2, z: L[3] + 30 }, true);
   v.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
   v.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-  // make sure a cruiser is around: one 120 m up the road
-  const cop = t.spawnAt({ start: { axis: 'z', r: 3, dir: 1, lane: 1, pos: L[3] + 150 }, x: L[3] - 6, z: L[3] + 150, yaw: Math.PI }, 'police', 'normal');
+  // make sure a cruiser is around: one 120 m up the road, in the player's lane, driving towards them
+  // (as in test:pursuit). A cruiser that starts out heading away has to go round a block through
+  // busy junctions, which takes longer than this test can wait at software-rendering frame rates;
+  // that case is covered deterministically by test:pursuit (scenario D).
+  const cop = t.spawnAt({ start: { axis: 'z', r: 3, dir: -1, lane: 1, pos: L[3] + 150 }, x: L[3] + 6, z: L[3] + 150, yaw: 0 }, 'police', 'normal');
   window.__cop = cop;
   t.violationCooldown = 0;
   t.reportViolation('red light');

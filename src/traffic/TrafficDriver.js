@@ -92,6 +92,9 @@ export class TrafficDriver {
       this.A *= 1.35; this.B *= 1.2; this.T *= 0.75; this.S0 = 2.0;
       this.cruise = this.route.cruise = Math.max(old, topSpeed);
       this.route.target = target;
+      // The junction ahead was chosen at random: choose it again towards the target right away
+      // (also when we are already close to its stop line or changing lanes).
+      if (target && (this.route.replan(this.s) || this.route.replanAtStopLine(this.s))) this.replanTimer = 2.5;
     } else if (this.base) {
       Object.assign(this, { A: this.base.A, B: this.base.B, T: this.base.T, S0: this.base.S0 });
       this.cruise = this.route.cruise = this.base.cruise;

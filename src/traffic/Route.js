@@ -138,8 +138,38 @@ export class Route {
     this.laneChanges = this.laneChanges.filter((o) => o.startS < p.s);
     this.signalZones = this.signalZones.filter((z) => z.from < p.s);
     this.state = { axis, r, dir, lane, pos: along };
-    // Is there still an intersection ahead to plan towards?
-    this.appendLeg();
+    // Is there still an intersection ahead to plan towards? (From the stop line itself there is no
+    // room left to change lanes: turn from the lane we are in.)
+    this.appendLeg(false, null, !!p.stop);
+    return true;
+  }
+
+  /**
+   * While chasing, when `replan` is refused (too close to the stop line, or in the middle of a lane
+   * change): keep the route up to the stop line ahead and choose the junction move again from
+   * there, towards the target. The turn starts from whatever lane the route reaches the stop line
+   * in (no room left to change lanes). Returns false when already at / inside the junction.
+   */
+  replanAtStopLine(sNow, margin = 2) {
+    if (!this.target) return false;
+    const { roadLines: L } = this.net;
+    let i = 0;
+    while (i < this.pts.length - 1 && this.pts[i].s <= sNow) i++;
+    // The end of the current straight run: the last point that still lies on a road segment.
+    while (i < this.pts.length - 1 && this.pts[i].seg && this.pts[i + 1].seg) i++;
+    const p = this.pts[i];
+    if (!p.seg || p.s - sNow < margin || i === this.pts.length - 1) return false;
+    const { axis, r, dir } = p.seg;
+    const cross = axis === 'z' ? p.x : p.z;
+    const along = axis === 'z' ? p.z : p.x;
+    let lane = -1;
+    for (const l of [0, 1]) if (Math.abs(cross - laneCoord(axis, L[r], dir, l)) < 0.5) lane = l;
+    if (lane < 0) return false;
+    this.pts.length = i + 1;
+    this.laneChanges = this.laneChanges.filter((o) => o.startS < p.s);
+    this.signalZones = this.signalZones.filter((z) => z.to <= p.s + 0.5);
+    this.state = { axis, r, dir, lane, pos: along };
+    this.appendLeg(false, null, true);
     return true;
   }
 
@@ -160,7 +190,7 @@ export class Route {
     }
   }
 
-  appendLeg(noLaneChange = false, forceLane = null) {
+  appendLeg(noLaneChange = false, forceLane = null, keepLane = false) {
     const { roadLines: L, grid, rand } = this.net;
     const st = this.state;
     const { axis, r, dir, lane } = st;
@@ -234,7 +264,8 @@ export class Route {
         && (b.along - st.pos) * dir > reach && (stopAlong - frontAlong(b)) * dir > 24) || null;
     }
     let endLane = lane;
-    if (forceLane !== null) endLane = forceLane;
+    if (keepLane) endLane = lane; // re-planned at the stop line: turn from the lane we are in
+    else if (forceLane !== null) endLane = forceLane;
     else if (move === 'right') endLane = 1;
     else if (move === 'left') endLane = 0;
     else if (busStop) endLane = 1;

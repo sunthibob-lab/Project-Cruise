@@ -3,6 +3,7 @@
 //     teleporting, leaving the road or touching buildings, and catches up
 //  B. a player who stops next to the police is busted (pursuit ends, sirens off)
 //  C. a player who drives away is lost after a while (pursuit ends, cruisers go back to normal)
+//  D. a cruiser spawned heading away from a waiting player turns back and busts them
 // Run: npm run test:pursuit
 import * as THREE from 'three';
 import { Vehicle } from '../src/vehicle/Vehicle.js';
@@ -131,5 +132,53 @@ function pathDriver(s, pts, speed) {
   // and the system keeps running afterwards
   for (let f = 0; f < 60 * 20; f++) step(s, drive);
   check('escape: traffic keeps running afterwards (no NaN)', traffic.cars.every((c) => Number.isFinite(c.vehicle.position.x + c.vehicle.position.z)));
+}
+
+// ---------------------------------------------------------------- D. cruiser heading away
+// The traffic-smoke setup: the player waits, stopped; the cruiser is spawned 120 m up the road,
+// driving away from them, only 14 m before a stop line (too close for the usual re-plan), so its
+// first junction was chosen at random. The chase must re-choose it at once and turn back towards
+// the player there (not run on to the map edge), and the player must not "escape" while waiting.
+// The first move is forced (the random draw at a signalised junction: < 0.2 right, < 0.4 left, else
+// straight on), so every case is covered: straight on and right lead away from the player, left is
+// planned with a lane change in those 14 m.
+for (const [seed, move, u] of [[201, 'straight', 0.9], [202, 'right', 0.1], [203, 'left', 0.3]]) {
+  const s = await setup(seed);
+  const { L, player, traffic } = s;
+  traffic.removeCar(s.cop);
+  player.reset(new THREE.Vector3(L[3] + 6, 0.8, L[3] + 30), 0);
+  const rand = traffic.net.rand;
+  traffic.net.rand = () => u;
+  const cop = traffic.spawnAt({ start: { axis: 'z', r: 3, dir: 1, lane: 1, pos: L[3] + 150 }, x: L[3] - 6, z: L[3] + 150, yaw: Math.PI }, 'police', 'normal');
+  traffic.net.rand = rand;
+  // The road it is on after that junction: the first segment point beyond it.
+  const firstMove = () => {
+    const pts = cop.driver.route.pts, j = pts.findIndex((p) => !p.seg && p.s > 5);
+    const after = pts.slice(j).find((p) => p.seg)?.seg ?? cop.driver.route.state; // (a fresh re-plan ends after the turn)
+    return !after ? '?' : after.axis === 'z' ? 'straight' : after.dir < 0 ? 'right' : 'left';
+  };
+  const planned = firstMove();
+  traffic.violationCooldown = 0;
+  traffic.reportViolation('red light');
+  // The player is behind it and to the left: straight on / right lead away, left heads back.
+  const chosen = firstMove();
+  let jump = 0;
+  const rp = cop.driver.route.pts;
+  for (let i = 1; i < rp.length; i++) jump = Math.max(jump, Math.hypot(rp[i].x - rp[i - 1].x, rp[i].z - rp[i - 1].z));
+  const hold = () => { player.input.brake = 1; player.input.handbrake = 1; player.input.throttle = 0; };
+  let maxZ = -Infinity, t = 0;
+  for (let f = 0; f < 60 * 90 && traffic.pursuit.active; f++) {
+    step(s, hold);
+    maxZ = Math.max(maxZ, cop.vehicle.position.z);
+    t = f / 60;
+  }
+  const ev = s.events.map((e) => e.e + ':' + (e.outcome || e.reason)).join(' ');
+  console.log(`D ${move}:`, { planned, chosen, outcome: traffic.pursuit.outcome, seconds: +t.toFixed(1), copMaxZ: +maxZ.toFixed(0), events: ev });
+  check(`away (${move}): the cruiser's random first move was ${move}`, planned === move, planned);
+  check(`away (${move}): the chase re-chooses that junction at once, towards the player`, chosen === 'left', chosen);
+  check(`away (${move}): the re-planned route is continuous (no sideways jump)`, jump < 4.5, `${jump.toFixed(2)} m`);
+  check(`away (${move}): it turns back at the first junction`, maxZ < L[5] + 20, `max z ${maxZ.toFixed(0)} (junction at ${L[5]})`);
+  check(`away (${move}): the waiting player is busted, not escaped`, traffic.pursuit.outcome === 'busted' && ev.endsWith('end:busted'), `${ev} after ${t.toFixed(0)} s`);
+  check(`away (${move}): sirens off afterwards`, !traffic.cars.some((c) => c.siren || c.pursuit));
 }
 process.exit(failures ? 1 : 0);
