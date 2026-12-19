@@ -9,7 +9,9 @@ const MAX_PER_STYLE = 64;
  * the police light bar. Wheels of all types share one instanced mesh.
  */
 export class TrafficRenderer {
-  constructor(scene) {
+  /** maxPerStyle: instances available per vehicle style (the parked cars pass their own count). */
+  constructor(scene, maxPerStyle = MAX_PER_STYLE) {
+    this.max = maxPerStyle;
     this.scene = scene;
     const paintMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.25, flatShading: true });
     const detailMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.2, flatShading: true });
@@ -30,20 +32,20 @@ export class TrafficRenderer {
     for (const [name, build] of Object.entries(MODELS)) {
       const g = build();
       const st = {
-        paint: mk(g.paint, paintMat, MAX_PER_STYLE, true),
-        detail: mk(g.detail, detailMat, MAX_PER_STYLE, false, false),
-        lights: mk(g.lights, lightMat, MAX_PER_STYLE, false),
-        sigL: mk(g.sigL, lightMat, MAX_PER_STYLE, false),
-        sigR: mk(g.sigR, lightMat, MAX_PER_STYLE, false),
+        paint: mk(g.paint, paintMat, this.max, true),
+        detail: mk(g.detail, detailMat, this.max, false, false),
+        lights: mk(g.lights, lightMat, this.max, false),
+        sigL: mk(g.sigL, lightMat, this.max, false),
+        sigR: mk(g.sigR, lightMat, this.max, false),
       };
       if (g.barL) {
-        st.barL = mk(g.barL, lightMat, MAX_PER_STYLE, false);
-        st.barR = mk(g.barR, lightMat, MAX_PER_STYLE, false);
-        st.barBase = mk(g.barBase, detailMat, MAX_PER_STYLE, false, false);
+        st.barL = mk(g.barL, lightMat, this.max, false);
+        st.barR = mk(g.barR, lightMat, this.max, false);
+        st.barBase = mk(g.barBase, detailMat, this.max, false, false);
       }
       this.styles[name] = st;
     }
-    this.wheels = mk(wheelModel(), wheelMat, MAX_PER_STYLE * 4 * 2, true, false);
+    this.wheels = mk(wheelModel(), wheelMat, this.max * 4 * 2, true, false);
 
     this._m = new THREE.Matrix4();
     this._w = new THREE.Matrix4();
@@ -70,7 +72,7 @@ export class TrafficRenderer {
       if (!st) continue;
       const i = (counts[car.style] = counts[car.style] || 0);
       counts[car.style]++;
-      if (i >= MAX_PER_STYLE) continue;
+      if (i >= this.max) continue;
       this._pos.lerpVectors(v.prevPosition, v.position, alpha);
       this._quat.slerpQuaternions(v.prevQuaternion, v.quaternion, alpha);
       const m = this._m.compose(this._pos, this._quat, this._one);
@@ -105,7 +107,7 @@ export class TrafficRenderer {
       }
     }
     for (const [name, st] of Object.entries(this.styles)) {
-      const n = Math.min(counts[name] || 0, MAX_PER_STYLE);
+      const n = Math.min(counts[name] || 0, this.max);
       for (const mesh of Object.values(st)) {
         mesh.count = n;
         mesh.instanceMatrix.needsUpdate = true;

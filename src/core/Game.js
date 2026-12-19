@@ -7,6 +7,7 @@ import { initCarEnvironment } from '../vehicle/CarParts.js';
 import { CarVisual } from '../vehicle/CarVisual.js';
 import { CARS, CAR_BY_ID, DEFAULT_CAR, restHeight } from '../vehicle/Cars.js';
 import { City, GRID } from '../world/City.js';
+import { HALF, PITCH, SEA_Y, lineAt } from '../world/Layout.js';
 import { TrafficSystem } from '../traffic/TrafficSystem.js';
 import { TrafficRenderer } from '../traffic/TrafficRenderer.js';
 import { Pedestrians } from '../traffic/Pedestrians.js';
@@ -33,23 +34,50 @@ import { Services } from '../world/Services.js';
 import { Interactions } from '../world/Interactions.js';
 
 const MAX_STEPS_PER_FRAME = 8;
-const TRAFFIC_DENSITY = { off: 0, light: 12, normal: 24, heavy: 40 };
+const TRAFFIC_DENSITY = { off: 0, light: 16, normal: 30, heavy: 48 };
 
-function makeSky() {
-  const geo = new THREE.SphereGeometry(1500, 24, 12);
+/**
+ * Sunset sky dome: a warm gradient, a glowing sun and soft procedural clouds lit from below.
+ * Everything is computed in the shader, so it costs one draw call and no textures.
+ */
+function makeSky(sunDir) {
+  const geo = new THREE.SphereGeometry(1500, 32, 16);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
     uniforms: {
-      top: { value: new THREE.Color(0x3f8fd8) },
-      horizon: { value: new THREE.Color(0xd6e7f2) },
-      ground: { value: new THREE.Color(0x9fb0a0) },
+      top: { value: new THREE.Color(0x2d3f8c) },
+      mid: { value: new THREE.Color(0xd9789a) },
+      horizon: { value: new THREE.Color(0xffc98a) },
+      ground: { value: new THREE.Color(0xe7a27c) },
+      sunDir: { value: sunDir.clone().normalize() },
+      sunColor: { value: new THREE.Color(0xfff0c0) },
     },
     vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-    fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 ground; varying vec3 vDir;
-      void main(){ float h = vDir.y; vec3 c = h > 0.0 ? mix(horizon, top, pow(min(1.0, h * 1.6), 0.7)) : mix(horizon, ground, min(1.0, -h * 6.0));
-      gl_FragColor = vec4(c, 1.0); }`,
+    fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 horizon; uniform vec3 ground; uniform vec3 sunDir; uniform vec3 sunColor;
+      varying vec3 vDir;
+      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
+      float fbm(vec2 p){ float v = 0.0, a = 0.5; for (int k = 0; k < 4; k++){ v += a * noise(p); p *= 2.03; a *= 0.5; } return v; }
+      void main(){
+        vec3 d = normalize(vDir);
+        float h = d.y;
+        vec3 c = h > 0.0
+          ? (h < 0.25 ? mix(horizon, mid, h / 0.25) : mix(mid, top, pow(min(1.0, (h - 0.25) / 0.75), 0.6)))
+          : mix(horizon, ground, min(1.0, -h * 5.0));
+        float sd = max(0.0, dot(d, normalize(sunDir)));
+        c += sunColor * (pow(sd, 900.0) * 3.0 + pow(sd, 40.0) * 0.45 + pow(sd, 6.0) * 0.18);
+        if (h > 0.0) {
+          vec2 uv = d.xz / (h + 0.12) * 1.6;
+          float n = fbm(uv + vec2(3.1, 1.7));
+          float cl = smoothstep(0.5, 0.78, n) * smoothstep(0.0, 0.12, h) * (1.0 - smoothstep(0.55, 0.9, h));
+          vec3 cloud = mix(vec3(1.0, 0.62, 0.55), vec3(1.0, 0.86, 0.7), pow(sd, 3.0));
+          c = mix(c, cloud, cl * 0.75);
+        }
+        gl_FragColor = vec4(c, 1.0);
+      }`,
   });
   const sky = new THREE.Mesh(geo, mat);
   sky.frustumCulled = false;
@@ -85,16 +113,16 @@ export class Game {
     this.signals = new TurnSignals();
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.Fog(0xc9dcea, 180, 820);
-    this.sky = makeSky();
+    this.scene.fog = new THREE.Fog(0xf0b48e, 220, 1100);
+    this.sunOffset = new THREE.Vector3(-115, 80, 90); // low evening sun from the south-west: long warm shadows
+    this.sky = makeSky(this.sunOffset);
     this.scene.add(this.sky);
 
     this.camera = new THREE.PerspectiveCamera(68, 1, 0.08, 2000);
 
-    const hemi = new THREE.HemisphereLight(0xd6ecff, 0x7a8a62, 1.1);
+    const hemi = new THREE.HemisphereLight(0xffd8c0, 0x7a7088, 1.3);
     this.scene.add(hemi);
-    const sun = (this.sun = new THREE.DirectionalLight(0xfff0dc, 2.6));
-    this.sunOffset = new THREE.Vector3(-60, 110, 45);
+    const sun = (this.sun = new THREE.DirectionalLight(0xffc690, 2.9));
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     const sc = sun.shadow.camera;
@@ -105,7 +133,11 @@ export class Game {
 
     // ---- Physics + world ----
     this.physics = await PhysicsWorld.create();
+    const before = new Set(this.scene.children);
     this.city = new City(this.scene, this.physics);
+    // Everything the city and coast added: hidden while the player is in the handling test area (out of
+    // sight there anyway, beyond the fog), so the test area doesn't pay to draw the whole city.
+    this.cityObjects = this.scene.children.filter((o) => !before.has(o));
     this.particles = new Particles(this.scene);
     this.tireFX = new TireFX(this.scene, this.particles);
     this.provingGround = new ProvingGround(this.scene, this.physics);
@@ -126,9 +158,9 @@ export class Game {
     // ---- Traffic ----
     this.traffic = new TrafficSystem(this.physics, { roadLines: this.city.roadLines, grid: GRID, busStops: this.city.roadProps.busStops }, this.city.trafficLights, this.vehicle);
     this.trafficRenderer = new TrafficRenderer(this.scene);
-    this.traffic.setDensity(TRAFFIC_DENSITY[this.settings.get('traffic')] ?? 24);
+    this.traffic.setDensity(TRAFFIC_DENSITY[this.settings.get('traffic')] ?? 30);
     this.traffic.fill();
-    this.peds = new Pedestrians(this.scene, { roadLines: this.city.roadLines, grid: GRID }, this.city.trafficLights, this.traffic, 70);
+    this.peds = new Pedestrians(this.scene, { roadLines: this.city.roadLines, grid: GRID }, this.city.trafficLights, this.traffic, 100);
     for (const p of this.peds.peds) this.traffic.agents.push(p.agent);
     this.peds.onHit = (speed) => {
       // A thump, a jolt and a little lost speed: no physics body is involved, so nothing can glitch.
@@ -445,15 +477,21 @@ export class Game {
       this.sun.shadow.map = null; // rebuilt at the new size on the next render
     }
     const vd = s.viewDistance ?? 1;
-    this.scene.fog.near = 180 * vd;
-    this.scene.fog.far = 820 * vd;
-    if (this.camera.far !== 2000 * Math.max(1, vd)) { this.camera.far = 2000 * Math.max(1, vd); this.camera.updateProjectionMatrix(); }
+    this.scene.fog.near = 220 * vd;
+    this.scene.fog.far = 1100 * vd;
+    // Nothing past the fog is visible, so the far plane follows it (the sky dome is scaled to fit inside).
+    const far = 1100 * vd + 80;
+    if (this.camera.far !== far) {
+      this.camera.far = far;
+      this.camera.updateProjectionMatrix();
+      this.sky.scale.setScalar((far * 0.92) / 1500);
+    }
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * s.renderScale);
     this.audio.setVolume(s.volume, s.volumeEngine ?? 1, s.volumeEffects ?? 1);
     this.ui.style.setProperty('--hud', String(s.hudScale ?? 1));
     this.ui.querySelector('#minimap').classList.toggle('off', !s.minimap || this.inTestArea);
-    if (this.inTestArea) this.savedDensity = TRAFFIC_DENSITY[s.traffic] ?? 24; // traffic stays off in the test area
-    else this.traffic?.setDensity(TRAFFIC_DENSITY[s.traffic] ?? 24);
+    if (this.inTestArea) this.savedDensity = TRAFFIC_DENSITY[s.traffic] ?? 30; // traffic stays off in the test area
+    else this.traffic?.setDensity(TRAFFIC_DENSITY[s.traffic] ?? 30);
     this.resize();
   }
 
@@ -486,6 +524,7 @@ export class Game {
     const to = force ?? !this.inTestArea;
     if (to === this.inTestArea) return;
     this.inTestArea = to;
+    for (const o of this.cityObjects) o.visible = !to;
     const v = this.vehicle;
     if (to) {
       this.savedDensity = this.traffic.target;
@@ -498,7 +537,7 @@ export class Game {
       this.tireFX.clear();
       this.hud.showToast('Handling test area — M to pick a zone · T to return to the city');
     } else {
-      this.traffic.setDensity(this.savedDensity ?? TRAFFIC_DENSITY[this.settings.get('traffic')] ?? 24);
+      this.traffic.setDensity(this.savedDensity ?? TRAFFIC_DENSITY[this.settings.get('traffic')] ?? 30);
       this.resetToSpawn();
       this.hud.setLab(null);
     }
@@ -782,7 +821,29 @@ export class Game {
     this.cameraRig.vibration = Math.max(...d.bend) + (1 - Math.min(...d.tires)) * 0.3;
   }
 
+  /** In the canal or the sea: after a moment the car is towed back to the nearest city street. */
+  checkWater(dt) {
+    const v = this.vehicle;
+    if (this.inTestArea || v.position.y > SEA_Y - 0.1) { this.waterTimer = 0; return; }
+    this.waterTimer = (this.waterTimer || 0) + dt;
+    if (this.waterTimer < 1.2) return;
+    this.waterTimer = 0;
+    const p = v.position;
+    const cx = Math.max(-HALF, Math.min(HALF, p.x)), cz = Math.max(-HALF, Math.min(HALF, p.z));
+    const snap = (c) => lineAt(Math.max(0, Math.min(GRID, Math.round((c + HALF) / PITCH))));
+    const sx = snap(cx), sz = snap(cz);
+    // Onto the nearer road, in its right-hand lane, heading back into the city.
+    const onX = Math.abs(sx - cx) < Math.abs(sz - cz);
+    const x = onX ? sx + 2 * (cz > 0 ? 1 : -1) : cx, z = onX ? cz : sz + 2 * (cx > 0 ? -1 : 1);
+    const yaw = onX ? (cz > 0 ? 0 : Math.PI) : (cx > 0 ? Math.PI / 2 : -Math.PI / 2);
+    this.traffic?.clearArea({ x, z }, 12);
+    v.reset(new THREE.Vector3(x, restHeight(v.cfg) + 0.3, z), yaw);
+    this.cameraRig.initialized = false;
+    this.hud.showToast('Fished out of the water');
+  }
+
   checkStuck(dt) {
+    this.checkWater(dt);
     const v = this.vehicle;
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(v.quaternion);
     if (up.y < 0.3 && v.speed < 2) {

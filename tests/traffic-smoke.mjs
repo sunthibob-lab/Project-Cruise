@@ -91,7 +91,8 @@ await shot('smoke-2-traffic');
 // ---- 3. bus at a bus stop, passengers ----
 const busInfo = await page.evaluate(() => {
   const g = window.__cruise, t = g.traffic;
-  const bs = g.city.roadProps.busStops[4];
+  // the stop on the centre road just south of the middle junction (mid-block, away from the junctions)
+  const bs = g.city.roadProps.busStops.find((b) => b.axis === 'z' && b.r === g.city.roadLines.length >> 1 && Math.abs(b.along + 36) < 1);
   const L = g.city.roadLines;
   // park the player on the road beside the shelter, a bus arrives from 24 m upstream
   const pos = bs.along - bs.dir * 24;

@@ -76,7 +76,7 @@ await page.click('#settings .tab:has-text("Graphics")');
 await page.click('#settings .set-row.choice:has-text("Quality preset") .stp-prev'); // High -> Medium
 await page.click('#settings .set-row.choice:has-text("Quality preset") .stp-prev'); // -> Low
 s = await G(() => { const g = window.__cruise; return { preset: g.settings.get('graphics'), shadows: g.sun.castShadow, scale: g.settings.get('renderScale'), fogFar: g.scene.fog.far, pr: g.renderer.getPixelRatio() }; });
-check('Low preset turns shadows off, lowers resolution and view distance', s.preset === 'low' && !s.shadows && s.scale === 0.75 && s.fogFar < 700, JSON.stringify(s));
+check('Low preset turns shadows off, lowers resolution and view distance', s.preset === 'low' && !s.shadows && s.scale === 0.75 && s.fogFar < 900, JSON.stringify(s));
 await shot('3-graphics-low');
 // Changing one option makes the preset "Custom".
 await G(() => { const i = document.querySelector('#settings input[data-setting="renderScale"]'); i.value = 1.1; i.dispatchEvent(new Event('input')); });

@@ -1,4 +1,4 @@
-import { GRID, PITCH, ROAD } from './Layout.js';
+import { HALF, EDGE } from './Layout.js';
 
 /**
  * Service locations around the city: fuel stations, repair shops, a car wash, parking and garages.
@@ -9,8 +9,7 @@ import { GRID, PITCH, ROAD } from './Layout.js';
  * coordinate, away from junctions). Everything else is derived here so the world builder, the map and
  * the interaction zones all agree on where a place is.
  */
-export const HALF = (GRID * PITCH) / 2; // ring road centreline
-export const EDGE = HALF + ROAD / 2; // outer edge of the ring road / city slab
+export { HALF, EDGE }; // ring road centreline, outer edge of the ring road / city slab
 export const PAD_DEPTH = 34; // forecourt depth, away from the road
 export const PAD_LENGTH = 44; // forecourt length, along the road
 

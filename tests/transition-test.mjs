@@ -23,13 +23,13 @@ for (let i = 0; i < GRID; i++) for (let j = 0; j < GRID; j++) {
   physics.addStaticBox(cx, 10, cz, inner, 10, inner, SURFACES.concrete);
 }
 const signals = new TrafficLights(new THREE.Scene(), physics, L, ROAD);
-// Player parked on the east ring road (x = L[6] column, northbound lane), car runs along the same road.
-const px = L[6] + 2, pz = L[6] - 10;
+// Player parked beside the east ring road (x = L[GRID], northbound lane) half way along it; the car runs along the same road.
+const px = L[GRID] + 2, pz = L[GRID / 2] - 10;
 const player = new Vehicle(physics, SPORT_COUPE, new THREE.Vector3(px + 12, 0.8, pz), 0);
 const traffic = new TrafficSystem(physics, { roadLines: L, grid: GRID }, signals, player, 5);
 traffic.setDensity(1); traffic.target = 1;
 // A car on the same road, 330 m away, driving towards the player (southbound = +z... lane on x = L[6]-dir*off)
-const car = traffic.spawnAt({ start: { axis: 'z', r: 6, dir: -1, lane: 0, pos: pz + 330 }, x: L[6] + 2, z: pz + 330, yaw: 0 }, 'sedan', 'normal');
+const car = traffic.spawnAt({ start: { axis: 'z', r: GRID, dir: -1, lane: 0, pos: pz + 330 }, x: L[GRID] + 2, z: pz + 330, yaw: 0 }, 'sedan', 'normal');
 for (const lc of [...car.driver.route.laneChanges]) car.driver.route.cancelLaneChange(lc);
 
 const dt = physics.dt, frame = 1 / 60;

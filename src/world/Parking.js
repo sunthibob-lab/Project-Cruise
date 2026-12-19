@@ -3,6 +3,7 @@ import { SURFACES } from '../physics/PhysicsWorld.js';
 import { restHeight } from '../vehicle/Cars.js';
 import { TYPES } from '../traffic/TrafficTypes.js';
 import { TrafficRenderer } from '../traffic/TrafficRenderer.js';
+import { noLayBys } from './Districts.js';
 
 /**
  * Roadside lay-bys and the cars parked in them.
@@ -16,7 +17,6 @@ export const SLOT_LEN = 6.4;
 export const BAY_SLOTS = 2;
 export const BAY_LEN = SLOT_LEN * BAY_SLOTS;
 const BAY_OFFSET = -1; // start of the bay relative to the block's mid line (keeps clear of street lamps)
-const NO_BAYS = new Set(['1,4', '4,1', '0,0', '3,2']); // park, lot, plaza blocks
 const PARKED_TYPES = [['sedan', 0.4], ['suv', 0.2], ['pickup', 0.15], ['sports', 0.1], ['van', 0.15]];
 
 function rng(seed) {
@@ -50,7 +50,7 @@ export function computeLayBys(roadLines, roadWidth, blockSize, grid, seed = 77) 
   const out = [];
   for (let i = 0; i < grid; i++) {
     for (let j = 0; j < grid; j++) {
-      if (NO_BAYS.has(`${i},${j}`)) continue;
+      if (noLayBys(i, j)) continue; // parks, the lot, the plaza, the yard and the canal blocks
       const sides = ['n', 's', 'w', 'e'].filter((s) => !avoid.has(`${i},${j},${s}`));
       // two lay-bys per block on randomly chosen sides
       for (let k = 0; k < 2 && sides.length; k++) {
@@ -147,7 +147,7 @@ export class ParkedCars {
       }
     }
     // Static: draw once with a private renderer (no per-frame cost).
-    this.renderer = new TrafficRenderer(scene);
+    this.renderer = new TrafficRenderer(scene, Math.max(64, this.cars.length));
     this.renderer.update(this.cars, 1, 0);
   }
 }

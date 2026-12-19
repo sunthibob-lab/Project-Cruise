@@ -247,7 +247,7 @@ export class Route {
     let lcStart = runLen > 30 ? 0.25 : 0.05, lcEnd = runLen > 30 ? 0.75 : 0.85;
     if (forceLane !== null) {
       lcStart = 0;
-      lcEnd = Math.min(1, 14 / runLen); // tight swerve: used to pull around a blockage
+      lcEnd = Math.min(1, 11 / runLen); // tight swerve: used to pull around a blockage
     }
     if (busStop && endLane !== lane) {
       lcStart = 0.05;

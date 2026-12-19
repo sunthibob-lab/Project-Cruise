@@ -1,3 +1,4 @@
+import { districtName } from '../world/Districts.js';
 import { drawPlaceIcon, drawPlayerArrow, drawPin, drawRoute } from './MapRender.js';
 
 /**
@@ -13,6 +14,8 @@ export class Minimap {
     this.places = places;
     this.canvas = root.querySelector('canvas');
     this.north = root.querySelector('.mm-n');
+    this.districtEl = root.querySelector('.mm-district');
+    this.district = '';
     this.g = this.canvas.getContext('2d');
     this.zoom = 1.0; // px per metre (CSS px)
     this.timer = 0;
@@ -36,6 +39,9 @@ export class Minimap {
     if (this.timer > 0) return;
     this.timer = 1 / 30;
     this.resize();
+    // Name of the district the player is in (only touches the DOM when it changes).
+    const name = districtName(player.x, player.z);
+    if (name !== this.district && this.districtEl) { this.district = name; this.districtEl.textContent = name; }
     const { g, base } = this;
     const css = this.css;
     if (!css) return;

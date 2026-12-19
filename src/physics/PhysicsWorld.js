@@ -7,6 +7,7 @@ export const SURFACES = {
   curb: { name: 'curb', grip: 0.9, rolling: 1.2, bumpiness: 0 },
   grass: { name: 'grass', grip: 0.62, rolling: 5.0, bumpiness: 0.012 },
   dirt: { name: 'dirt', grip: 0.72, rolling: 3.0, bumpiness: 0.008 },
+  sand: { name: 'sand', grip: 0.74, rolling: 3.6, bumpiness: 0.006 },
   default: { name: 'default', grip: 0.9, rolling: 1.0, bumpiness: 0 },
 };
 

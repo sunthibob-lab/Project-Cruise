@@ -9,6 +9,7 @@ const AXIS_Y = new THREE.Vector3(0, 1, 0);
 // Cars farther than this from the player are simulated without a physics body.
 const LITE_ENTER = 200;
 const LITE_EXIT = 150;
+const RECYCLE_DIST = 450; // cars further than this (a couple of pixels tall at 720p) are moved closer to the player
 const SPEEDING = 33; // m/s (~120 km/h) before the police care
 
 function rng(seed) {
@@ -60,6 +61,7 @@ export class TrafficSystem {
     this.time = 0;
     this.enableLite = true;
     this.towFar = 25; // seconds before a wreck out of sight is towed away
+    this.recycleDistant = true; // move cars that are left far behind to roads around the player
     this.towNear = 70; // ... or one that is in sight but more than 35 m away
   }
 
@@ -109,7 +111,7 @@ export class TrafficSystem {
   }
 
   /** Random lane position away from the player and other cars. */
-  findSpawn(minPlayerDist, maxPlayerDist = Infinity) {
+  findSpawn(minPlayerDist, maxPlayerDist = Infinity, strict = false) {
     const { roadLines: L, grid } = this.net;
     const pp = this.player.position;
     for (let attempt = 0; attempt < 40; attempt++) {
@@ -123,7 +125,7 @@ export class TrafficSystem {
       const x = axis === 'z' ? cross : pos;
       const z = axis === 'z' ? pos : cross;
       const dp = Math.hypot(x - pp.x, z - pp.z);
-      if (dp < minPlayerDist || (dp > maxPlayerDist && attempt < 30)) continue;
+      if (dp < minPlayerDist || (dp > maxPlayerDist && (strict || attempt < 30))) continue;
       let clear = true;
       for (const c of this.cars) {
         const p = c.vehicle.position;
@@ -210,8 +212,8 @@ export class TrafficSystem {
     return car;
   }
 
-  respawn(car, reason) {
-    const spawn = this.findSpawn(90, 220);
+  respawn(car, reason, nearOnly = false) {
+    const spawn = this.findSpawn(90, 220, nearOnly);
     if (!spawn) return;
     this.pursuit.cars.delete(car);
     car.pursuit = false;
@@ -323,6 +325,7 @@ export class TrafficSystem {
     const ctx = this.ctx;
     const pp = this.player.position;
     let lite = 0;
+    let recycled = false;
     for (const car of this.cars) {
       const d = car.driver;
       const p = car.vehicle.position;
@@ -362,6 +365,12 @@ export class TrafficSystem {
       else if (d.stuckTime > 90 && distToPlayer > 40) this.respawn(car, 'stuck'); // jam breaker
       else if (failed && car.wreckTime > this.towFar && far) this.respawn(car, 'wrecked'); // tow truck
       else if (failed && car.wreckTime > this.towNear && distToPlayer > 35) this.respawn(car, 'wrecked');
+      // The city is big: cars left far behind are moved to roads around the player (one per frame, and only
+      // when such a road is free), so the streets near the player stay busy at any density.
+      else if (this.recycleDistant && distToPlayer > RECYCLE_DIST && !car.pursuit && !recycled) {
+        recycled = true;
+        this.respawn(car, 'distant', true);
+      }
 
       // Honk at a player who blocks the road for a while, or who just cut us off.
       car.hornCooldown -= dt;

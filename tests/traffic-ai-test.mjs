@@ -20,6 +20,7 @@ async function world(seed = 7) {
   const { physics, roadLines, half, signals, parkedCars, busStops } = await createCity();
   const player = new Vehicle(physics, SPORT_COUPE, new THREE.Vector3(half + 60, 0.8, 0), 0);
   const traffic = new TrafficSystem(physics, { roadLines, grid: GRID, busStops }, signals, player, seed);
+  traffic.recycleDistant = false; // the player is parked out of the way, far from these scenarios
   return { physics, roadLines, signals, player, traffic, half, parkedCars, busStops };
 }
 function run(w, seconds, hook) {

@@ -114,7 +114,17 @@ await G(() => { window.__cruise.input.usingGamepad = false; });
 
 // Waits for `s` seconds of simulated time: on a slow software-rendered page the physics runs slower than the wall clock.
 const simWait = async (s, maxMs = 120000) => { const t0 = await page.evaluate(() => window.__cruise.simTime || 0); await page.waitForFunction((t) => (window.__cruise.simTime || 0) >= t, t0 + s, { timeout: maxMs, polling: 50 }); };
-await G(() => { const g = window.__cruise; g.vehicle.reset(g.vehicle.position.clone().set(330, 0.9, -40), Math.PI); g.vehicle.dirt = 0; g.carVisual.setDirt(0); g.cameraRig.initialized = false; });
+await G(() => {
+  // A stretch of grass between the north ring road and the Coast Highway with no tree in the next 50 m (heading east).
+  const g = window.__cruise, trees = g.city.treePositions;
+  let spot = null;
+  for (let x = -420; x < 300 && !spot; x += 7) {
+    const z = -495;
+    if (!trees.some(([tx, tz]) => tx > x - 4 && tx < x + 55 && Math.abs(tz - z) < 5)) spot = [x, z];
+  }
+  g.vehicle.reset(g.vehicle.position.clone().set(spot[0], 0.9, spot[1]), -Math.PI / 2);
+  g.vehicle.dirt = 0; g.carVisual.setDirt(0); g.cameraRig.initialized = false;
+});
 await page.waitForTimeout(400);
 await page.keyboard.down('KeyW');
 await simWait(4);

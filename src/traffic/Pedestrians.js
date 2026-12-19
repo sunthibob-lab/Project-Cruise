@@ -234,8 +234,8 @@ export class Pedestrians {
   }
 
   /** Put a pedestrian somewhere on the sidewalk network. */
-  place(ped, avoid = null) {
-    for (let k = 0; k < 20; k++) {
+  place(ped, avoid = null, near = null) {
+    for (let k = 0; k < (near ? 60 : 20); k++) {
       const n = Math.floor(this.rand() * this.nodes.length);
       const opts = this.nodes[n].edges.filter((o) => !o.e.cross);
       const o = opts[Math.floor(this.rand() * opts.length)];
@@ -246,6 +246,7 @@ export class Pedestrians {
       if (o.dir < 0) ped.t = e.len - ped.t; // t is always measured from e.a
       this.evalPos(ped);
       if (avoid && Math.hypot(ped.pos.x - avoid.x, ped.pos.z - avoid.z) < 40) continue;
+      if (near && Math.hypot(ped.pos.x - near.x, ped.pos.z - near.z) > 200) continue;
       break;
     }
     ped.state = 'walk';
@@ -289,7 +290,13 @@ export class Pedestrians {
     const pp = player.position;
     const pvel = player.body.linvel();
     let waiting = 0;
+    let recycled = false;
     for (const ped of this.peds) {
+      // Pedestrians far from the player move to sidewalks around the player (one per frame).
+      if (!recycled && ped.state === 'walk' && !ped.edge?.cross && Math.hypot(ped.pos.x - pp.x, ped.pos.z - pp.z) > 300) {
+        recycled = true;
+        this.place(ped, pp, pp);
+      }
       if (ped.state === 'down') {
         ped.timer -= dt;
         if (ped.timer <= 0) this.place(ped, pp);

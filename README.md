@@ -34,6 +34,7 @@ npm run test:course         # every car x every handling preset through the cour
 npm run test:presets        # Easy / Normal / Simulation: every car in the handling lab, keyboard countersteer without the assist
 npm run test:collision      # kerbs, wall hits (no bounce, spin or tunnelling), reversing away, freeing a car stuck in a building
 npm run test:signals        # turn signals: on / switch / off, hazards, blink rate, self-cancel after a turn
+npm run test:world          # open-world layout: districts, coast, highway + links, no overlaps, traffic follows the player
 npm run bench:cars          # like test:cars, and rewrites src/vehicle/car-stats.json
 ```
 
@@ -50,6 +51,7 @@ npm run test:menus            # main menu, settings (saved), presets, key remapp
 npm run test:hud              # fuel gauge and warnings, gear box, condition panel, HUD size, layouts
 npm run test:gps              # minimap, full map, waypoints (mouse / keys / controller), guidance, arrival
 npm run test:services         # refuel, repair, car wash and dirt, parking (survives a reload), garages, fast travel
+node tests/world-smoke.mjs    # district label, canal (fall in, towed out; railings), Coast Highway, beach sand, Ferris wheel, draw calls
 npm run test:garage-extras    # wheels, rim finishes, favourites + filter, specs, drag to rotate, controller
 npm run test:course-browser   # test-area zone picker (mouse / keys / controller), keyboard U-turn, steering settings
 npm run test:presets-browser  # handling preset in Settings; every car x preset on the keys (lane change, turn, uneven road); unsticking
@@ -98,6 +100,27 @@ In menus: arrow keys / D-pad / left stick move, Enter / A select, Esc / B back, 
 - **Services**: nine paved places just outside the city off the ring road (two fuel stations, two repair shops, a car wash, a car park, three garages). Stop in the marked spot and press F / D-pad ↑: refuel the real tank, repair the damage model, wash off dirt (it builds up off-road and dulls the paint), park in a bay (the car waits there after a reload until you drive away), or use a garage (open the garage, or fast-travel to another garage). Driving off cancels.
 - **Garage**: drag to rotate the car; stats and specs (power, torque, weight, gears, tank); paint; six wheel styles and seven rim finishes; favourites with a favourites-only filter. Keyboard: ← → car, ↑ ↓ paint, W / S wheels, E rim, F favourite, Enter drive. Controller: D-pad ← → car, LB / RB paint, X wheels, D-pad ↑ ↓ rim, Y favourite, A drive, B back.
 
+## The world
+
+The city is a 10 × 10 grid of blocks (88 m pitch, about 900 m across) inside a ring road, surrounded by countryside, a beach and the sea, with the **Coast Highway** looping round it all (about 4.4 km). The grid stays uniform so traffic, GPS, signals and pedestrians keep working everywhere; the districts change what stands on the blocks:
+
+| District | Where | Look |
+|---|---|---|
+| Downtown | centre | glass towers with fins and lit crowns, the landmark plaza with a fountain |
+| Neon Row | around downtown | colourful 2–4 storey shops with awnings and neon signs (original names) |
+| Canal Quarter | column 7 | a canal below street level through every block, promenades, railings, moored boats, tall canal houses; streets bridge it |
+| Coral Strand | south edge | pastel beach hotels with balconies, pools and palms |
+| Ironworks | east | warehouses with sawtooth roofs, container stacks, the container yard with a gantry crane |
+| Maple Heights | west | houses with gardens, parks |
+| Old Town | north | mid-rise brick and stucco blocks |
+
+Outside the city: **Coral Beach** (sand surface: less grip, more rolling drag) with palms, umbrellas and lifeguard towers; the canal flowing across it into the sea; a **pier** with food stalls and a turning **Ferris wheel**; **Ironworks Port** with container stacks, ship-to-shore cranes and a moored cargo ship; the **Coast Highway** (three lanes each way, median barrier with gaps at the junctions, guard rails, lamps), joined to the ring road by four link roads, its south leg running over the water past a cable-stayed bridge at the canal mouth. A car that ends up in the canal or the sea is towed back to the nearest street after about a second. The minimap shows the district name.
+
+The look is a warm sunset: a shader sky with a low sun and clouds, warm sun and fill light, long shadows, warm fog. Buildings, sidewalks and signs are merged into one mesh per material per 2 × 2-block chunk, and trees, palms, lamps and benches are instanced per area, so whole chunks are skipped when they're off screen (also in the shadow pass). The camera's far plane follows the fog distance. Neon signs share one texture atlas and are drawn unlit.
+
+**Limits, honestly:** AI traffic and pedestrians use the city grid only, so the Coast Highway, the link roads, the beach and the port have no AI traffic yet. The coast and highway are player roads. In the downtown spawn view the software-rendered test page draws about 480 calls and 0.75 M triangles (shadow pass included); real-GPU frame rates weren't measured here.
+
+
 ## Architecture
 
 ```
@@ -133,12 +156,15 @@ src/
   nav/RoadGraph.js        GPS routing on the road grid, turn instructions
   nav/Navigator.js        destination, re-routing, guidance panel, destination beacon
   vehicle/Fuel.js         fuel tank and burn (player car only)
-  world/Layout.js         city grid dimensions
+  world/Layout.js         world dimensions: city grid, canal, shore, Coast Highway
+  world/Districts.js      the seven city districts (+ beach, harbour, port, highway), block types, district names
+  world/Coast.js          countryside, Coral Beach, sea, pier + Ferris wheel, port, Coast Highway, links, bridge, boundary
+  world/Signs.js          neon shop signs (one canvas atlas, original names)
   world/Places.js         the service places (where they are, what they are)
   world/Services.js       builds the service places: forecourts, buildings, colliders, zones
   world/Interactions.js   refuel / repair / wash / park / garage actions and prompts
   camera/CameraRig.js     chase / far chase / cockpit / hood cameras
-  world/City.js           procedural city (merged meshes + static colliders)
+  world/City.js           procedural city: per-district buildings, canal blocks, palms (meshes merged per 2x2-block chunk)
   world/TrafficLights.js  signal cycle, read by the traffic AI
   traffic/Route.js        lane-level route planner (turns, lane changes, stop lines)
   traffic/TrafficDriver.js AI driver: steering, speed control, signals, yielding, overtaking
@@ -316,8 +342,8 @@ Traffic cars are real physics vehicles. They use the same `Vehicle` controller a
 - **Driving**: pure-pursuit steering from the rear axle, Intelligent Driver Model speed control, and speed limits based on curvature.
 - **Rules**: cars stop for red lights and commit to or stop for yellow lights. They don't enter an intersection they can't clear. At T-junctions they yield to cross traffic.
 - **Obstacles**: cars follow the vehicle ahead in their lane corridor, including the player's car. They honk at a player who blocks them. After a few seconds behind a stationary car, they pull around it at a crawl when the next lane is clear.
-- **Upkeep**: wrecked, flipped or stuck cars are recycled out of the player's sight. New cars spawn 90–220 m away.
-- **Settings**: Pause → Settings → Gameplay → Traffic density (off / light 12 / normal 24 / heavy 40).
+- **Upkeep**: wrecked, flipped or stuck cars are recycled out of the player's sight. New cars spawn 90–220 m away. Cars more than 450 m from the player (a couple of pixels tall) are moved to free roads 90–220 m from the player, one per frame, so the streets around the player stay busy in the bigger city; pedestrians more than 300 m away are moved likewise.
+- **Settings**: Pause → Settings → Gameplay → Traffic density (off / light 16 / normal 30 / heavy 48).
 
 Collisions with traffic trigger crash sounds through Rapier contact-force events.
 

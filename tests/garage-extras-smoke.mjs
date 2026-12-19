@@ -72,23 +72,24 @@ s = await gs();
 check('F marks the car as a favourite (saved)', s.fav === 'true' && s.favs.includes('starter'));
 check('favourite shows on the car dots', await G(() => document.querySelectorAll('.g-dot.fav').length === 1));
 
-// Browse (smooth switch) and favourite a second car.
+// Browse (smooth switch) and favourite a second car. The garage order comes from the game (CARS).
+const ids = await G(() => window.__cruise.garageCars.map((c) => c.id));
 await page.keyboard.press('ArrowRight');
 s = await gs();
-check('→ switches car with the slide animation', s.id === 'street' && s.anim);
+check('→ switches car with the slide animation', s.id === ids[1] && s.anim);
 await page.waitForTimeout(800);
 await page.keyboard.press('ArrowRight');
 await page.waitForTimeout(700);
-await page.keyboard.press('KeyF'); // muscle
+await page.keyboard.press('KeyF'); // the third car
 // Filter: favourites only.
 await page.click('#g-filter');
 s = await gs();
 check('favourites filter: counter shows the favourites only', /\/ 2 ★/.test(s.count), s.count);
 const seen = new Set();
 for (let k = 0; k < 4; k++) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(650); seen.add((await gs()).id); }
-check('favourites filter: browsing cycles only through favourites', seen.size === 2 && seen.has('starter') && seen.has('muscle'), [...seen].join(','));
+check('favourites filter: browsing cycles only through favourites', seen.size === 2 && seen.has(ids[0]) && seen.has(ids[2]), [...seen].join(','));
 await page.click('#g-filter');
-check('filter off: all cars again', /\/ 5$/.test((await gs()).count));
+check('filter off: all cars again', new RegExp(`/ ${ids.length}$`).test((await gs()).count));
 await page.screenshot({ path: `${out}/2-favourites.png` });
 
 // Drag to rotate.
@@ -116,7 +117,7 @@ await tapPad(3); // Y: favourite off
 check('controller Y toggles favourite', (await gs()).fav === 'false');
 await tapPad(15); // right
 await page.waitForTimeout(700);
-check('controller D-pad → browses', (await gs()).id === 'street');
+check('controller D-pad → browses', (await gs()).id === ids[1]);
 await tapPad(14);
 await page.waitForTimeout(700);
 const before = await gs();
@@ -130,7 +131,7 @@ check('controller A drives the car, with the chosen wheels on it', drove.started
 await page.reload();
 await page.waitForSelector('#btn-start:not([disabled])', { timeout: 60000 });
 const after = await G(() => ({ style: window.__cruise.carVisual.wheelStyle, rim: '#' + window.__cruise.carVisual.rimMat.color.getHexString(), favs: window.__cruise.settings.get('favorites') }));
-check('wheels and favourites survive a reload', after.style === before.style && after.rim === before.rim && after.favs.join() === 'muscle', JSON.stringify(after));
+check('wheels and favourites survive a reload', after.style === before.style && after.rim === before.rim && after.favs.join() === ids[2], JSON.stringify(after));
 
 check('no console errors', errors.length === 0, errors.slice(0, 3).join(' | '));
 await browser.close();

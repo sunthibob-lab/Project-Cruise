@@ -82,13 +82,12 @@ export class ProvingGround {
 
     // ---- ground ----
     // Grass field (top 2 cm below the tarmac so the slab always wins the ray cast) and the asphalt slab.
-    p.addStaticBox(O.x, -1.02, O.z - 300, 900, 1, 1100, SURFACES.grass);
+    p.addStaticBox(O.x, -1.02, O.z + 30, 900, 1, 770, SURFACES.grass); // z 760..2300, clear of the coast and sea
     p.addStaticBox(O.x, -0.5, O.z - 320, 200, 0.5, 440, SURFACES.asphalt);
-    // The visible field starts south of the city's boundary wall (z ~ 372), so it never overlaps (and
-    // z-fights with) the city's own ground.
-    const field = new THREE.Mesh(new THREE.PlaneGeometry(1800, 1900).rotateX(-Math.PI / 2),
+    // The field starts south of the world boundary (z ~ 690), so it never overlaps the coast or the sea.
+    const field = new THREE.Mesh(new THREE.PlaneGeometry(1800, 1540).rotateX(-Math.PI / 2),
       new THREE.MeshStandardMaterial({ color: 0x6fae4f, roughness: 1, polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 4 }));
-    field.position.set(O.x, -0.02, O.z - 150);
+    field.position.set(O.x, -0.02, O.z + 30);
     field.receiveShadow = true;
     this.group.add(field);
     const slab = new THREE.Mesh(new THREE.PlaneGeometry(400, 880).rotateX(-Math.PI / 2),

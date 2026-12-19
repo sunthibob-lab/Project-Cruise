@@ -1,3 +1,4 @@
+import { CANAL_I } from './Layout.js';
 import * as THREE from 'three';
 import { SURFACES } from '../physics/PhysicsWorld.js';
 
@@ -54,8 +55,9 @@ export function computeBusStops(L, roadWidth) {
   }
   for (let a = 1; a < n - 1; a += 2) {
     for (let b = 1; b < n - 1; b += 2) {
-      const mid = (L[b] + L[b + 1]) / 2;
-      out.push({ axis: 'x', r: a, dir: 1, lane: 1, along: mid - 8, x: mid - 8, z: L[a] + R + 2.2, yaw: Math.PI, signAt: [mid - 8 - 6, L[a] + R + 0.7, -Math.PI / 2] });
+      // On a canal block the middle of the north side is the canal bridge: the stop moves onto the east promenade.
+      const at = (L[b] + L[b + 1]) / 2 + (b === CANAL_I ? 24 : -8);
+      out.push({ axis: 'x', r: a, dir: 1, lane: 1, along: at, x: at, z: L[a] + R + 2.2, yaw: Math.PI, signAt: [at - 6, L[a] + R + 0.7, -Math.PI / 2] });
     }
   }
   return out;

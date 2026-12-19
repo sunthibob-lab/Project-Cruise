@@ -570,8 +570,9 @@ export class TrafficDriver {
         this.leftYieldNow = true;
         return true;
       }
-      // Green: don't enter the intersection if there's no room on the far side.
-      return leaderGap - dStop < 24 + 2;
+      // Green: don't enter the intersection if there's no room on the far side for the whole vehicle
+      // (about 26 m for a car; a bus needs more, or its tail would stay in the box).
+      return leaderGap - dStop < 21.5 + 2 * this.halfLength;
     }
     if (stop.type === 'bus') return dStop > -0.5;
     if (stop.type === 'yield') {
