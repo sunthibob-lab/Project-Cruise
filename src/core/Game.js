@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { PhysicsWorld } from '../physics/PhysicsWorld.js';
 import { Vehicle } from '../vehicle/Vehicle.js';
-import { DEFAULT_HANDLING } from '../vehicle/Handling.js';
+import { DEFAULT_HANDLING, HANDLING } from '../vehicle/Handling.js';
+import { Wallet } from '../game/Wallet.js';
+import { Skills } from '../game/Skills.js';
 import { TurnSignals } from '../vehicle/TurnSignals.js';
 import { initCarEnvironment } from '../vehicle/CarParts.js';
 import { CarVisual } from '../vehicle/CarVisual.js';
@@ -11,8 +13,8 @@ import { HALF, PITCH, SEA_Y, lineAt } from '../world/Layout.js';
 import { TrafficSystem } from '../traffic/TrafficSystem.js';
 import { TrafficRenderer } from '../traffic/TrafficRenderer.js';
 import { Pedestrians } from '../traffic/Pedestrians.js';
-import { CameraRig } from '../camera/CameraRig.js';
-import { Input } from './Input.js';
+import { CameraRig, CAMERA_DISTANCE } from '../camera/CameraRig.js';
+import { Input, keyName } from './Input.js';
 import { HUD } from '../ui/HUD.js';
 import { Menu } from '../ui/Menu.js';
 import { Settings } from '../ui/Settings.js';
@@ -178,6 +180,17 @@ export class Game {
     this.audio = new EngineAudio();
     this.hud = new HUD(this.ui, this.settings, this.vehicle.cfg.redlineRpm);
     this.hud.setRedline(this.vehicle.cfg.redlineRpm, this.vehicle.cfg.limiterRpm);
+    // Money and skill combos (power slides, near misses, air, top speed).
+    this.wallet = new Wallet();
+    this.skills = new Skills({
+      onBank: (cash, c) => {
+        this.wallet.add(cash, c.kind);
+        this.hud.endCombo(true, cash);
+      },
+      onLost: (c) => { if (!c.empty) this.hud.endCombo(false, 0); },
+    });
+    this.hud.setMoney(this.wallet.money);
+    this.ui.querySelector('#btn-menu').addEventListener('click', () => { if (this.started && !this.menu.active) this.menu.back(); });
     this.audio.setProfile(this.vehicle.cfg.sound);
     this.screenFX = new ScreenFX(document.getElementById('fx'), document.getElementById('boost-vignette'));
     this.input.attachLook(this.canvas);
@@ -403,6 +416,7 @@ export class Game {
       this.input.rumble(0.2 + severity * 0.8, 120 + severity * 300);
     }
     if (ev.kind !== 'ground' && ev.dv > 3.5) this.particles.sparks(p, away, base, severity);
+    if (ev.kind !== 'ground' && (ev.dv > 4 || ev.amount > 0.02)) this.skills.crash();
     if (ev.kind === 'wall' || ev.kind === 'ground' || ev.kind === 'pole') this.particles.dust(p, base, severity);
     if (ev.amount > 0.03) this.particles.chunks(p, away, base, this.carVisual.paint.color, Math.round(4 + severity * 14));
     const glass = ev.broken.filter((b) => /light|windshield|mirror/.test(b));
@@ -465,10 +479,13 @@ export class Game {
     a.autoGearbox = s.autoGearbox;
     this.cameraRig.baseFov = s.fov;
     this.cameraRig.shakeEnabled = s.screenShake !== false;
+    this.cameraRig.distanceScale = s.cameraDistance ?? 1;
     this.input.steerSensitivity = s.steerSensitivity ?? 1;
     this.vehicle.input.steerRate = s.steerSensitivity ?? 1;
     this.vehicle.input.steerReturn = s.steerCentering ?? 1;
     this.input.setBindings(s.keyBindings || {});
+    this.hud?.setKeyHints((a) => keyName(this.input.bindings[a]?.[0]));
+    this.hud?.setHandlingLabel((HANDLING[s.handling || DEFAULT_HANDLING]?.label || 'Easy').toUpperCase());
     this.sun.castShadow = s.shadows;
     const mapSize = { low: 1024, high: 2048, ultra: 4096 }[s.shadowQuality] || 2048;
     if (this.sun.shadow.mapSize.x !== mapSize) {
@@ -568,6 +585,9 @@ export class Game {
       this.cameraRig.next();
       this.hud.showToast(`Camera: ${this.cameraRig.label}`);
     }
+    const zoom = (inp.consume('zoomOut') ? 1 : 0) - (inp.consume('zoomIn') ? 1 : 0) + (inp.zoomSteps || 0);
+    inp.zoomSteps = 0;
+    if (zoom) this.zoomCamera(zoom);
     if (inp.consume('interact')) this.interactions.press();
     if (inp.consume('testArea')) this.toggleTestArea();
     if (inp.consume('minimap')) {
@@ -590,6 +610,14 @@ export class Game {
     if (inp.consume('signalRight')) this.signals.press(1);
     if (inp.consume('hazard')) this.signals.toggleHazard();
     this.cameraRig.lookBack = inp.isHeld('lookBack');
+  }
+
+  /** Step the chase camera distance (+ = further), saved in the settings. */
+  zoomCamera(steps) {
+    if (this.cameraRig.isFirstPerson) return;
+    const cur = this.settings.get('cameraDistance') ?? 1;
+    const v = Math.round(Math.min(CAMERA_DISTANCE.max, Math.max(CAMERA_DISTANCE.min, cur + Math.sign(steps) * 0.1)) * 100) / 100;
+    if (v !== cur) this.settings.set('cameraDistance', v);
   }
 
   loop(now) {
@@ -618,22 +646,27 @@ export class Game {
       vi.boost = axes.boost;
       vi.analog = !!axes.analog;
 
-      this.traffic.update(frameDt);
-      this.peds.update(frameDt);
+      // Physics steps this frame (fixed 120 Hz, capped). Traffic and pedestrians advance by the same
+      // simulated time, so the AI, its timers (pursuit escape, bus dwell) and the simplified cars stay in
+      // step with the physical cars even when frames are slow.
+      const dt = this.physics.dt;
+      this.accumulator += frameDt;
+      const steps = Math.min(MAX_STEPS_PER_FRAME, Math.floor(this.accumulator / dt));
+      const simDt = steps * dt;
+      if (simDt > 0) {
+        this.traffic.update(simDt);
+        this.peds.update(simDt);
+      }
       const pur = this.traffic.pursuit;
       this.hud.setPursuit(pur);
       if (pur.active) {
         this.sirenTimer -= frameDt;
         if (this.sirenTimer <= 0) { this.sirenTimer = 2.7; this.audio.siren?.(pur.nearest); }
       }
-      const dt = this.physics.dt;
-      this.accumulator += frameDt;
-      let steps = 0;
-      while (this.accumulator >= dt && steps < MAX_STEPS_PER_FRAME) {
+      for (let i = 0; i < steps; i++) {
         this.fixedStep(dt);
         this.simTime = (this.simTime || 0) + dt; // simulated seconds (lags real time when frames are slow)
         this.accumulator -= dt;
-        steps++;
       }
       if (steps === MAX_STEPS_PER_FRAME) this.accumulator = 0; // drop time instead of spiraling
       this.city.update(frameDt);
@@ -685,6 +718,9 @@ export class Game {
     this.sun.position.copy(p).add(this.sunOffset);
 
     this.hud.update(frameDt, this.vehicle, this.cameraRig.label, this.fps);
+    if (this.started && !titleView) this.updateSkills(frameDt);
+    this.hud.setMoney(this.wallet.money);
+    this.hud.setObjective(this.objective());
     if (this.started && !titleView) {
       if (!this.paused) this.nav.update(frameDt, this.vehicle, this.inTestArea);
       if (this.settings.get('minimap') && !this.inTestArea && !this.menu.active) {
@@ -776,6 +812,45 @@ export class Game {
   }
 
   /** Player position and heading for the maps (yaw 0 = north / -z). */
+  /** Skill combos from the real car state; near misses against nearby traffic. */
+  updateSkills(dt) {
+    const v = this.vehicle;
+    const driving = !this.paused && !this.menu.active && !this.inTestArea && !v.damage.failed;
+    if (this.paused || this.menu.active) { this.hud.setCombo(this.skills.combo, 0); return; }
+    let down = 0;
+    for (const w of v.wheels) if (w.contact) down++;
+    const up = this._up || (this._up = new THREE.Vector3());
+    up.set(0, 1, 0).applyQuaternion(v.quaternion);
+    const speed = Math.abs(v.forwardSpeed);
+    this.skills.update(dt, { speed: v.speed, slip: v.forwardSpeed > 0 ? v.bodySlipAngle : 0, wheelsDown: down, upright: up.y, alive: driving });
+    if (driving && speed > 12) {
+      const pose = this.playerPose();
+      const lv = v.body.linvel();
+      const he = v.cfg.chassisHalfExtents;
+      const near = this._near || (this._near = []);
+      near.length = 0;
+      const f = this._fwd || (this._fwd = new THREE.Vector3());
+      for (const c of this.traffic.cars) {
+        const cp = c.vehicle.position;
+        if ((cp.x - pose.x) ** 2 + (cp.z - pose.z) ** 2 > 144) continue;
+        f.set(0, 0, -1).applyQuaternion(c.vehicle.quaternion);
+        const cv = c.agent.vel || c.vehicle.body?.linvel?.() || { x: 0, z: 0 };
+        near.push({ key: c, x: cp.x, z: cp.z, yaw: Math.atan2(-f.x, -f.z), vx: cv.x, vz: cv.z, hw: c.agent.halfWidth, hl: c.agent.halfLength });
+      }
+      if (near.length) this.skills.checkNearMiss({ ...pose, vx: lv.x, vz: lv.z, hw: he[0], hl: he[2] }, near);
+    }
+    this.hud.setCombo(this.skills.combo, dt);
+  }
+
+  /** What the objective card shows: the GPS route, a pursuit, or free roam. Missions take this over in Stage 4. */
+  objective() {
+    if (!this.started || this.inTestArea) return null;
+    if (this.traffic.pursuit.active) return { title: 'Police pursuit', text: 'Lose the police', sub: 'Get out of sight, or stop to give up' };
+    const mapKey = keyName(this.input.bindings.map?.[0]);
+    if (this.nav.dest) return { title: 'GPS route', text: `Drive to ${this.nav.dest.name}`, sub: 'Follow the line on the minimap', key: mapKey, keyLabel: 'MAP' };
+    return { title: 'Free roam', text: 'Cruise the city', sub: 'Slides, near misses and jumps pay cash', key: mapKey, keyLabel: 'MAP' };
+  }
+
   playerPose() {
     const v = this.vehicle;
     const p = v.position;

@@ -19,6 +19,8 @@ export const ACTIONS = {
   hazard: { label: 'Hazard lights', group: 'Driving', keys: ['KeyV'], pad: 'D-pad right' },
   camera: { label: 'Change camera', group: 'Camera', keys: ['KeyC'], pad: 'Y' },
   lookBack: { label: 'Look back', group: 'Camera', keys: ['KeyB'], hold: true, pad: 'B' },
+  zoomOut: { label: 'Camera further (or mouse wheel)', group: 'Camera', keys: ['BracketRight', 'Equal'], pad: '' },
+  zoomIn: { label: 'Camera closer (or mouse wheel)', group: 'Camera', keys: ['BracketLeft', 'Minus'], pad: '' },
   interact: { label: 'Interact (fuel, repair, wash, park)', group: 'World', keys: ['KeyF'], pad: 'D-pad up' },
   map: { label: 'Map / set waypoint', group: 'World', keys: ['KeyM'], pad: 'D-pad down' },
   minimap: { label: 'Show / hide minimap', group: 'World', keys: ['KeyN'], pad: 'D-pad left' },
@@ -103,6 +105,9 @@ export class Input {
     canvas.addEventListener('pointerup', end);
     canvas.addEventListener('pointercancel', end);
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    // Mouse wheel: camera distance (+1 = further per notch).
+    this.zoomSteps = 0;
+    canvas.addEventListener('wheel', (e) => { e.preventDefault(); this.zoomSteps += Math.sign(e.deltaY); }, { passive: false });
   }
 
   /** Apply keyboard binding overrides ({ action: [codes] }) on top of the defaults. */

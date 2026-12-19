@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Project Cruise</title>
-    <meta name="claude:search" content="A low-poly 3D city driving game that runs in the browser. Pick one of five cars in a garage, from a starter coupe to a supercar and an off-road SUV, then drive through a colourful city with traffic lights and AI traffic and fire a nitro boost. Real crash physics with visible, location-based damage that changes how the car drives, and a repair option. Chase and cockpit cameras and a speedometer, tachometer, boost meter and vehicle condition HUD. A driving simulator and sandbox car game." />
+    <meta name="claude:search" content="A low-poly 3D open-world driving game that runs in the browser. Pick one of nine cars in a garage, from a starter coupe and a hatchback to a hypercar, an off-road SUV and a pickup, then cruise a sunset city of districts, a canal, a beach with a pier and Ferris wheel, a port and a coast highway, with traffic lights, AI traffic, buses, pedestrians and police. Real vehicle physics with Easy, Normal and Simulation handling, nitro boost and location-based crash damage. A high chase camera, a cockpit view and a clean driving HUD with a minimap, speed and RPM panel, boost meter, money and skill combos for power slides, near misses and jumps. A driving simulator and sandbox car game." />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -13,25 +13,46 @@
     <div id="boost-vignette"></div>
 
     <div id="ui">
-      <!-- Top-left indicators -->
-      <div id="indicators">
-        <div id="camera-chip" class="chip">CAM · Chase</div>
-        <div id="chip-abs" class="chip small">ABS</div>
-        <div id="chip-tcs" class="chip small">TCS</div>
-        <div id="chip-surface" class="chip small dim">ASPHALT</div>
+      <!-- Top-left: objective card (missions and events use it in later stages) -->
+      <div id="objective" class="hud-card">
+        <div class="obj-head"><span class="obj-title">FREE ROAM</span><span class="obj-reward"></span></div>
+        <div class="obj-text">Explore the city</div>
+        <div class="obj-foot"><span class="obj-sub"></span><span class="keychip"><kbd class="obj-key">M</kbd><span class="obj-keylabel">MAP</span></span></div>
       </div>
 
-      <div id="hint">H — controls · M — map · C — camera · Esc — menu</div>
+      <!-- Top-centre: driving mode chips -->
+      <div id="topbar">
+        <div class="hud-pill" id="pill-handling">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="12" r="2.6" fill="currentColor"/><path d="M12 3.5v6M4.6 16.2l5.2-3M19.4 16.2l-5.2-3" stroke="currentColor" stroke-width="2.2"/></svg>
+          <span class="pill-text"><small>Handling</small><b class="pill-v">EASY</b></span>
+        </div>
+        <div class="hud-pill" id="pill-camera">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v11H3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.6" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          <span class="pill-text"><small>Camera</small><b class="pill-v" id="camera-chip">CHASE</b></span>
+          <kbd data-act="camera">C</kbd>
+        </div>
+      </div>
 
-      <!-- Nitro -->
-      <button id="boost" type="button" aria-label="Boost: hold this button or hold Shift">
-        <span class="boost-top"><span class="boost-label">BOOST</span><span class="boost-pct">100%</span></span>
-        <span class="boost-bar"><span class="boost-fill"></span><span class="boost-ticks"></span></span>
-        <span class="boost-status">READY · HOLD SHIFT</span>
-      </button>
+      <!-- Top-right: money and menu -->
+      <div id="wallet">
+        <div class="money"><i aria-hidden="true">$</i><b id="money">$0</b></div>
+        <button id="btn-menu" class="hud-menu" type="button" aria-label="Menu"><span class="burger" aria-hidden="true"></span>MENU<kbd data-act="pause">Esc</kbd></button>
+      </div>
 
-      <!-- Minimap (N toggles) -->
-      <div id="minimap" aria-hidden="true"><canvas></canvas><span class="mm-n">N</span><span class="mm-district"></span></div>
+      <!-- Bottom-right: key hints, from the current key bindings -->
+      <div id="keyhints">
+        <div><kbd data-act="handbrake">Space</kbd>SLIDE</div>
+        <div><kbd data-act="lookBack">B</kbd>REAR</div>
+        <div><kbd data-act="reset">R</kbd>RESET</div>
+        <div><kbd data-act="help">H</kbd>HELP</div>
+      </div>
+
+
+      <!-- Minimap (N toggles) with the district name -->
+      <div id="minimap" aria-hidden="true">
+        <div class="mm-frame"><canvas></canvas><span class="mm-n">N</span></div>
+        <div class="mm-bar"><span class="mm-district"></span><span class="keychip"><kbd data-act="map">M</kbd>MAP</span></div>
+      </div>
 
       <!-- GPS guidance -->
       <div id="gps" aria-live="polite">
@@ -49,17 +70,38 @@
       <!-- Service prompt (fuel, repair, wash, parking, garage) -->
       <div id="prompt" aria-live="polite"><span class="pr-key">F</span><span class="pr-text"></span><span class="pr-bar"><i></i></span></div>
 
-      <!-- Fuel -->
-      <div id="fuel" aria-label="Fuel">
-        <div class="fuel-top"><span class="fuel-label"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h6v12H3zM9 6h2l1.5 1.5V12a1 1 0 0 0 2 0V5l-2-2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4.5 4h3v3h-3z" fill="currentColor"/></svg>FUEL</span><span class="fuel-amt">50 L</span></div>
-        <div class="fuel-bar"><i></i><span class="fuel-mark"></span></div>
-        <div class="fuel-status">FULL</div>
-      </div>
-
-      <!-- Gauge cluster -->
-      <div id="cluster">
-        <div id="shift-light"></div>
-        <div id="gauge"></div>
+      <!-- Bottom-centre: skill popups, speed panel and boost -->
+      <div id="combo" aria-live="polite"><span class="cb-mult">x1</span><span class="cb-name"></span><span class="cb-cash"></span><span class="cb-bar"><i></i></span></div>
+      <div id="dash">
+        <div id="speedo">
+          <span class="sp-stripe" aria-hidden="true"></span>
+          <div class="sp-gear"><small>GEAR</small><b class="sp-gear-v">1</b><em class="sp-mode">AUTO</em></div>
+          <div class="sp-body">
+            <div class="sp-top">
+              <span class="sp-tags"><span id="chip-abs" class="sp-tag">ABS</span><span id="chip-tcs" class="sp-tag">TCS</span></span>
+              <span class="sp-sig L" aria-hidden="true"></span>
+              <span class="sp-speed"><b class="sp-speed-v">0</b><small class="sp-unit">KM/H</small></span>
+              <span class="sp-sig R" aria-hidden="true"></span>
+            </div>
+            <div id="fuel" aria-label="Fuel">
+              <span class="fuel-label" title="Fuel"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h6v12H3zM9 6h2l1.5 1.5V12a1 1 0 0 0 2 0V5l-2-2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4.5 4h3v3h-3z" fill="currentColor"/></svg></span>
+              <span class="fuel-bar"><i></i><span class="fuel-mark"></span></span>
+              <span class="fuel-amt">50 L</span>
+              <span class="fuel-status">FULL</span>
+            </div>
+            <div class="sp-rpm" aria-hidden="true"></div>
+            <div class="sp-foot"><span class="sp-rpm-v">0.9k</span><span>RPM</span></div>
+          </div>
+        </div>
+        <button id="boost" type="button" aria-label="Boost: hold this button or hold Shift">
+          <span class="boost-top">
+            <svg class="boost-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.5 2c.6 3.2-1.4 4.8-2.9 6.6C7.9 10.6 6.5 12.6 6.5 15a5.5 5.5 0 0 0 11 0c0-2.2-1-3.9-2-5.2-.3 1.5-1 2.6-2.2 3.1.7-3.6-.1-7.6-.8-10.9z" fill="currentColor"/><path d="M12 21a3 3 0 0 1-3-3c0-1.6 1.2-2.7 2.1-3.9.3 1 .9 1.6 1.7 1.9.4-.8.5-1.6.4-2.4 1 1 1.8 2.6 1.8 4.4a3 3 0 0 1-3 3z" fill="#fff3b0"/></svg>
+            <span class="boost-pct">100%</span>
+          </span>
+          <span class="boost-keys"><kbd data-act="boost">Shift</kbd><span class="boost-label">BOOST</span></span>
+          <span class="boost-bar"><span class="boost-fill"></span><span class="boost-ticks"></span></span>
+          <span class="boost-status">READY</span>
+        </button>
       </div>
 
       <div id="toast"></div>

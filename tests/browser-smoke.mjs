@@ -24,12 +24,12 @@ await page.keyboard.down('KeyA');
 await page.waitForTimeout(1200);
 await page.keyboard.up('KeyA');
 await page.screenshot({ path: `${outDir}/2-turn.png` });
-for (let i = 1; i <= 3; i++) {
+for (let i = 1; i <= 4; i++) {
   await page.keyboard.press('KeyC');
   await page.waitForTimeout(700);
   await page.screenshot({ path: `${outDir}/3-cam${i}.png` });
 }
-await page.keyboard.press('KeyC');
+await page.keyboard.press('KeyC'); // back to the chase camera
 await page.keyboard.up('KeyW');
 await page.keyboard.press('F3');
 await page.keyboard.down('KeyS');

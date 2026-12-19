@@ -1,4 +1,4 @@
-// Browser test of the driving HUD (needs `npm run dev`): fuel gauge burns while driving and shows low /
+// Browser test of the driving HUD (needs `npm run dev`): fuel bar burns while driving and shows low /
 // empty states with a warning, compact condition panel that opens up on damage, gear box (AUTO / MAN,
 // reverse), HUD size, fuel kept per car across a car swap, free fuel in the test area, and no overlap
 // between HUD panels at common screen sizes. Run: npm run test:hud
@@ -31,7 +31,7 @@ const hud = () => page.evaluate(() => {
     amt: q('#fuel .fuel-amt').textContent, status: q('#fuel .fuel-status').textContent, fuelClass: q('#fuel').className,
     bar: q('#fuel .fuel-bar i').style.transform, toast: q('#toast').classList.contains('show') ? q('#toast').textContent : '',
     condClass: q('#condition').className, rowsShown: getComputedStyle(q('#condition .cond-rows')).display !== 'none',
-    gear: [...q('#gauge svg').querySelectorAll('text')].map((t) => t.textContent),
+    gear: [q('#speedo .sp-gear-v').textContent, q('#speedo .sp-mode').textContent],
     car: g.vehicle.cfg.id,
   };
 });
@@ -90,13 +90,13 @@ check('repair folds the condition panel back', (await hud()).condClass.includes(
 
 // Reverse shows R.
 await page.keyboard.down('KeyS');
-const rev = await waitFor(() => [...document.querySelectorAll('#gauge text')].some((t) => t.textContent === 'R'), null, 15000);
+const rev = await waitFor(() => document.querySelector('#speedo .sp-gear-v').textContent === 'R', null, 15000);
 await page.keyboard.up('KeyS');
 check('reversing shows R in the gear box', rev);
 
 // Manual gearbox shows MAN.
 await page.evaluate(() => window.__cruise.settings.set('autoGearbox', false));
-check('manual gearbox shows MAN', await waitFor(() => [...document.querySelectorAll('#gauge text')].some((t) => t.textContent === 'MAN')));
+check('manual gearbox shows MAN', await waitFor(() => document.querySelector('#speedo .sp-mode').textContent === 'MAN'));
 await page.evaluate(() => window.__cruise.settings.set('autoGearbox', true));
 
 // Fuel is kept per car across a swap.
@@ -125,7 +125,7 @@ await page.evaluate(() => window.__cruise.settings.set('hudScale', 1));
 
 // No overlapping HUD panels at common sizes.
 const overlaps = () => page.evaluate(() => {
-  const ids = ['#indicators', '#condition', '#fuel', '#boost', '#cluster', '#hint'];
+  const ids = ['#objective', '#topbar', '#wallet', '#condition', '#dash', '#keyhints', '#minimap', '#combo'];
   const r = ids.map((id) => [id, document.querySelector(id)]).filter(([, e]) => e && getComputedStyle(e).display !== 'none').map(([id, e]) => [id, e.getBoundingClientRect()]);
   const bad = [];
   for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) {

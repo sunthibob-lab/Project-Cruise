@@ -23,6 +23,12 @@ let failures = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  ${detail}`); if (!ok) failures++; };
 const shot = (name) => page.screenshot({ path: `${outDir}/${name}.png` });
 const sleep = (ms) => page.waitForTimeout(ms);
+// Wait for a condition, giving up after `simSeconds` of simulated time (the game runs slower than real
+// time under software rendering, so real-time timeouts would fail on a slow machine).
+const waitSim = async (fn, simSeconds, arg) => {
+  const t0 = await page.evaluate(() => window.__cruise.simTime || 0);
+  await page.waitForFunction(([src, t0, lim, arg]) => (window.__cruise.simTime || 0) > t0 + lim || new Function('arg', `return (${src})(arg)`)(arg), [fn.toString(), t0, simSeconds, arg], { timeout: 900000, polling: 250 }).catch(() => {});
+};
 
 await page.goto(url);
 await page.waitForSelector('#btn-start:not([disabled])', { timeout: 60000 });
@@ -76,7 +82,8 @@ check('bus stops with shelters and signs', city.shelters >= 15 && city.props > 1
 await shot('smoke-1-city');
 
 // ---- 2. traffic + pedestrians running together ----
-await sleep(12000);
+// Until pedestrians have crossed (or 40 simulated seconds), on top of the warm-up above.
+await waitSim(() => window.__cruise.peds.stats.crossings > 0, 40);
 let info = await page.evaluate(() => {
   const g = window.__cruise, t = g.traffic, types = {};
   for (const c of t.cars) types[c.style] = (types[c.style] || 0) + 1;
@@ -107,10 +114,10 @@ const busInfo = await page.evaluate(() => {
   window.__bus = bus;
   // a few walkers waiting at the shelter
   g.peds.peds.slice(0, 5).forEach((p, i) => { p.pos.set(bs.x - 1.2 + i * 0.7, 0.15, bs.z + (bs.axis === 'z' ? 3 : 0)); g.peds.attach(p); });
-  g.cameraRig.mode = 'far';
+  g.cameraRig.setMode('far');
   return { stop: bs };
 });
-await page.waitForFunction(() => window.__busEvents.some((e) => e.type === 'arrive'), null, { timeout: 90000, polling: 250 }).catch(() => {});
+await waitSim(() => window.__busEvents.some((e) => e.type === 'arrive'), 60);
 await sleep(2500);
 await shot('smoke-3-bus-stop');
 const bus = await page.evaluate(() => {
@@ -120,20 +127,21 @@ const bus = await page.evaluate(() => {
 });
 console.log('bus:', JSON.stringify(bus));
 check('bus reaches its stop and dwells (hazards on)', bus.arrived >= 1 && bus.speed < 0.5 && bus.hazards, JSON.stringify({ arrived: bus.arrived, speed: bus.speed }));
-await page.waitForFunction(() => window.__busEvents.some((e) => e.type === 'depart'), null, { timeout: 60000, polling: 250 }).catch(() => {});
+await waitSim(() => window.__busEvents.some((e) => e.type === 'depart'), 45);
 const departed = await page.evaluate(() => window.__busEvents.some((e) => e.type === 'depart'));
 check('bus drives off again after its stop', departed);
 
 // ---- 4. police pursuit ----
 await page.evaluate(() => {
   const g = window.__cruise, t = g.traffic, L = g.city.roadLines;
-  g.cameraRig.mode = 'chase';
+  g.cameraRig.setMode('chase');
   const v = g.vehicle;
   v.body.setTranslation({ x: L[3] + 6, y: 1.2, z: L[3] + 30 }, true);
   v.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
   v.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-  // make sure a cruiser is around: one 120 m up the road
-  const cop = t.spawnAt({ start: { axis: 'z', r: 3, dir: 1, lane: 1, pos: L[3] + 150 }, x: L[3] - 6, z: L[3] + 150, yaw: Math.PI }, 'police', 'normal');
+  // make sure a cruiser is around: one 60 m behind the player in the same lane, coming up behind it
+  // (a cruiser that starts out heading away, near the escape distance, makes the outcome a coin toss)
+  const cop = t.spawnAt({ start: { axis: 'z', r: 3, dir: -1, lane: 1, pos: L[3] + 90 }, x: L[3] + 6, z: L[3] + 90, yaw: 0 }, 'police', 'normal');
   window.__cop = cop;
   t.violationCooldown = 0;
   t.reportViolation('red light');
@@ -142,7 +150,7 @@ await sleep(1500);
 const hud = await page.evaluate(() => ({ shown: document.querySelector('#pursuit').classList.contains('show'), units: document.querySelector('.p-units').textContent, active: window.__cruise.traffic.pursuit.active, siren: [...window.__cruise.traffic.pursuit.cars].some((c) => c.siren) }));
 check('pursuit starts and the HUD indicator shows', hud.active && hud.shown && hud.siren, JSON.stringify(hud));
 await shot('smoke-4-pursuit');
-await page.waitForFunction(() => window.__pursuitEvents.some((e) => e.e === 'end'), null, { timeout: 120000, polling: 300 }).catch(() => {});
+await waitSim(() => window.__pursuitEvents.some((e) => e.e === 'end'), 90);
 const end = await page.evaluate(() => ({ events: window.__pursuitEvents.map((e) => e.e + (e.outcome ? ':' + e.outcome : '')), banner: document.querySelector('#pursuit-banner').className, text: document.querySelector('#pursuit-banner').textContent, copSiren: window.__cruise.traffic.cars.some((c) => c.siren), hudShown: document.querySelector('#pursuit').classList.contains('show') }));
 console.log('pursuit end:', JSON.stringify(end));
 check('stopping next to the police ends the pursuit (busted) with a banner', end.events.includes('end:busted') && /show/.test(end.banner) && /BUSTED/.test(end.text), JSON.stringify(end));

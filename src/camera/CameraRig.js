@@ -1,7 +1,23 @@
 import * as THREE from 'three';
 
-const MODES = ['chase', 'far', 'cockpit', 'hood'];
-const MODE_LABELS = { chase: 'Chase', far: 'Far chase', cockpit: 'Cockpit', hood: 'Hood' };
+const MODES = ['chase', 'near', 'far', 'cockpit', 'hood'];
+const MODE_LABELS = { chase: 'Chase', near: 'Close chase', far: 'Far chase', cockpit: 'Cockpit', hood: 'Hood' };
+
+/**
+ * Third-person framings, for a 4.4 m, 1.27 m tall coupe (scaled to each car's size):
+ * dist   metres behind the car, at rest
+ * up     camera height above the roof
+ * ahead  how far ahead of the car the camera aims (more road ahead, the car sits lower in the frame)
+ * aim    aim height above the roof
+ * The default chase sits high and well back, looking down the road past the car.
+ */
+const CHASE = {
+  chase: { dist: 7.2, up: 1.9, ahead: 2.0, aim: -0.2, speedDist: 0.026 },
+  near: { dist: 5.4, up: 1.085, ahead: 0, aim: 0.435, speedDist: 0.022 },
+  far: { dist: 9.2, up: 2.9, ahead: 4.5, aim: -0.1, speedDist: 0.03 },
+};
+/** Camera distance setting range (a multiplier on the framing above). */
+export const CAMERA_DISTANCE = { min: 0.7, max: 1.6 };
 
 const damp = (k, dt) => 1 - Math.exp(-k * dt);
 
@@ -34,6 +50,8 @@ export class CameraRig {
     this.orbitIdle = 0;
     this.initialized = false;
     this.ray = null;
+    this.distanceScale = 1; // settings: camera distance (mouse wheel / [ ] change it while driving)
+    this.clip = Infinity; // smoothed distance the camera may sit from the car before it would enter a wall
 
     this._carPos = new THREE.Vector3();
     this._carQuat = new THREE.Quaternion();
@@ -127,7 +145,6 @@ export class CameraRig {
   }
 
   updateChase(dt, vehicle, visual, carPos, carYaw, speed) {
-    const far = this.mode === 'far';
     // Look a little into the direction of travel when sliding.
     let targetHeading = carYaw;
     if (speed > 4 && vehicle.forwardSpeed > 0) {
@@ -144,20 +161,25 @@ export class CameraRig {
     if (this.lookBack) targetHeading += Math.PI;
 
     // Frame the car by its size: tuned for a 4.4 m, 1.27 m tall coupe.
+    const F = CHASE[this.mode] || CHASE.chase;
     const dims = visual.dims || { length: 4.38, roofY: 0.665, groundY: -0.6 };
     const roofH = dims.roofY - dims.groundY;
     const sizeK = dims.length - 4.38;
+    const zoom = THREE.MathUtils.clamp(this.distanceScale || 1, CAMERA_DISTANCE.min, CAMERA_DISTANCE.max);
     // Momentum: accelerating pulls the camera back and a little up, braking lets it swing forward and
     // settle lower (like the real car's nose dipping), within a small, bounded range.
     const gLong = THREE.MathUtils.clamp(this.longG, -1.3, 1);
-    const dist = (far ? 8.2 : 5.4) + sizeK * (far ? 1.1 : 0.9) + (roofH - 1.27) * 0.6 + Math.min(speed, 60) * (far ? 0.03 : 0.022)
+    const dist = (F.dist + sizeK * 0.9 + (roofH - 1.27) * 0.6) * zoom + Math.min(speed, 60) * F.speedDist
       + THREE.MathUtils.clamp(gLong * 0.55, -0.6, 0.45);
-    const h = dims.groundY + roofH + (far ? 2.235 : 1.085) + sizeK * 0.1 + Math.min(speed, 60) * 0.004 - THREE.MathUtils.clamp(gLong * 0.07, -0.05, 0.09);
-    const lookH = dims.groundY + roofH + 0.185;
+    // Height grows with the zoom a little less than the distance, so zooming out also looks down more.
+    const h = dims.groundY + roofH + F.up * (0.55 + 0.45 * zoom) + sizeK * 0.1 + Math.min(speed, 60) * 0.004
+      - THREE.MathUtils.clamp(gLong * 0.07, -0.05, 0.09);
+    const aimH = dims.groundY + roofH + F.aim;
 
     if (!this.initialized) {
       this.heading = targetHeading;
       this.height = carPos.y + h;
+      this.clip = Infinity;
       this.initialized = true;
     }
     let dh = targetHeading - this.heading;
@@ -171,25 +193,33 @@ export class CameraRig {
     const hd = this.heading + this.orbitYaw;
     const pitchLift = Math.sin(this.orbitPitch) * dist;
     const flat = Math.cos(this.orbitPitch);
+    const sx = Math.sin(hd), cz = Math.cos(hd);
     const desired = this._target.set(
-      carPos.x + Math.sin(hd) * dist * flat + Math.cos(hd) * side,
+      carPos.x + sx * dist * flat + cz * side,
       this.height + pitchLift,
-      carPos.z + Math.cos(hd) * dist * flat - Math.sin(hd) * side,
+      carPos.z + cz * dist * flat - sx * side,
     );
-    const look = this._v.set(carPos.x, carPos.y + lookH, carPos.z);
-
-    // Keep the camera out of buildings.
+    // Keep the camera out of buildings: a ray from just above the car's roof towards the camera. The
+    // allowed distance shrinks at once when something is in the way and grows back smoothly, so the
+    // camera never pops through a wall and doesn't jump back out when the obstacle clears.
+    const origin = this._v.set(carPos.x, carPos.y + dims.groundY + roofH + 0.25, carPos.z);
     const R = this.physics.RAPIER;
-    const dir = new THREE.Vector3().subVectors(desired, look);
+    const dir = this._dir || (this._dir = new THREE.Vector3());
+    dir.subVectors(desired, origin);
     const len = dir.length();
     dir.divideScalar(len);
-    if (!this.ray) this.ray = new R.Ray(look, dir);
-    this.ray.origin = { x: look.x, y: look.y, z: look.z };
+    if (!this.ray) this.ray = new R.Ray(origin, dir);
+    this.ray.origin = { x: origin.x, y: origin.y, z: origin.z };
     this.ray.dir = { x: dir.x, y: dir.y, z: dir.z };
-    const hit = this.physics.world.castRay(this.ray, len, true, R.QueryFilterFlags.EXCLUDE_DYNAMIC);
-    if (hit && hit.timeOfImpact < len) {
-      desired.copy(look).addScaledVector(dir, Math.max(1.2, hit.timeOfImpact - 0.3));
-    }
+    const hit = this.physics.world.castRay(this.ray, len + 0.4, true, R.QueryFilterFlags.EXCLUDE_DYNAMIC);
+    const free = hit ? Math.max(1.2, hit.timeOfImpact - 0.4) : Infinity;
+    if (free < this.clip) this.clip = free;
+    else this.clip = Math.min(free, (Number.isFinite(this.clip) ? this.clip : len) + (len + 1) * damp(2.5, dt));
+    if (this.clip < len) desired.copy(origin).addScaledVector(dir, this.clip);
+
+    // Aim point: on the car, or a little ahead of it along the camera's heading (more road in view).
+    const ahead = F.ahead * (0.8 + 0.2 * zoom) + Math.min(speed, 40) * 0.03 * (F.ahead > 0 ? 1 : 0);
+    const look = origin.set(carPos.x - sx * ahead, carPos.y + aimH, carPos.z - cz * ahead);
 
     this.camera.position.copy(desired);
     // Subtle high-speed shake, a touch more under nitro.
@@ -202,7 +232,7 @@ export class CameraRig {
       this.camera.position.y += Math.sin(this.shakeT * 31 + 1.3) * s;
     }
     this.camera.up.set(0, 1, 0);
-    this.camera.lookAt(look.x, look.y + (far ? 0.4 : 0.25), look.z);
+    this.camera.lookAt(look.x, look.y, look.z);
   }
 
   updateFirstPerson(dt, vehicle, visual, carPos, carQuat, speed) {

@@ -212,7 +212,7 @@ check('route straight behind the car is a short drive, not a loop of the city', 
 // ---- Layout ----
 await G(() => window.__cruise.nav.setDestination(window.__cruise.menu.mapScreen.places[0]));
 const overlaps = () => G(() => {
-  const ids = ['#indicators', '#condition', '#fuel', '#boost', '#cluster', '#hint', '#minimap', '#gps'];
+  const ids = ['#objective', '#topbar', '#wallet', '#condition', '#dash', '#keyhints', '#minimap', '#gps'];
   const r = ids.map((id) => [id, document.querySelector(id)]).filter(([, e]) => e && getComputedStyle(e).display !== 'none').map(([id, e]) => [id, e.getBoundingClientRect()]);
   const bad = [];
   for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) {

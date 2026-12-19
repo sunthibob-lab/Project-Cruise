@@ -23,6 +23,7 @@ export const DEFAULTS = {
   // Camera
   fov: 68,
   cameraSensitivity: 1,
+  cameraDistance: 1, // chase camera distance multiplier (CAMERA_DISTANCE in CameraRig.js)
   screenShake: true,
   // Graphics
   graphics: 'high',

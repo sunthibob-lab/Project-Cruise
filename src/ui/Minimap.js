@@ -2,8 +2,8 @@ import { districtName } from '../world/Districts.js';
 import { drawPlaceIcon, drawPlayerArrow, drawPin, drawRoute } from './MapRender.js';
 
 /**
- * Round minimap in the corner of the HUD. Heading-up: the map turns with the car, which stays in the
- * centre pointing up. It zooms out with speed, shows service places, the GPS route and destination
+ * Minimap in the bottom-left corner of the HUD (a rounded rectangle). Heading-up: the map turns with
+ * the car, which sits a little below the centre pointing up, so more of the road ahead is in view. It zooms out with speed, shows service places, the GPS route and destination
  * (pinned to the rim when off the map), and police cars during a pursuit.
  * Redrawn at most ~30 times a second.
  */
@@ -23,14 +23,35 @@ export class Minimap {
   }
 
   resize() {
-    const css = this.root.clientWidth;
+    const frame = this.canvas.parentElement;
+    const w = frame.clientWidth, h = frame.clientHeight;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const px = Math.round(css * dpr);
-    if (px && px !== this.canvas.width) {
-      this.canvas.width = this.canvas.height = px;
+    const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
+    if (pw && ph && (pw !== this.canvas.width || ph !== this.canvas.height)) {
+      this.canvas.width = pw;
+      this.canvas.height = ph;
     }
-    this.css = css;
+    this.w = w;
+    this.h = h;
     this.dpr = dpr;
+  }
+
+  /** Rounded-rectangle path of the map frame. */
+  frame(g, inset = 0) {
+    const r = 12;
+    g.beginPath();
+    g.roundRect(inset, inset, this.w - inset * 2, this.h - inset * 2, Math.max(0, r - inset));
+  }
+
+  /** Point (x, y) pulled back toward (cx, cy) so it sits inside the frame with a margin; also returns whether it moved. */
+  clampToFrame(x, y, cx, cy, m) {
+    const dx = x - cx, dy = y - cy;
+    let t = 1;
+    if (dx > 0) t = Math.min(t, (this.w - m - cx) / dx);
+    if (dx < 0) t = Math.min(t, (m - cx) / dx);
+    if (dy > 0) t = Math.min(t, (this.h - m - cy) / dy);
+    if (dy < 0) t = Math.min(t, (m - cy) / dy);
+    return t < 1 ? [cx + dx * t, cy + dy * t, true] : [x, y, false];
   }
 
   /** player: { x, z, yaw, speed }  nav: { points, dest }  police: [{x, z}] */
@@ -42,13 +63,12 @@ export class Minimap {
     // Name of the district the player is in (only touches the DOM when it changes).
     const name = districtName(player.x, player.z);
     if (name !== this.district && this.districtEl) { this.district = name; this.districtEl.textContent = name; }
-    const { g, base } = this;
-    const css = this.css;
-    if (!css) return;
+    const { g, base, w, h } = this;
+    if (!w || !h) return;
     const dpr = this.dpr;
-    const R = css / 2;
-    // Zoom: about 110 m radius when slow, out to ~200 m at speed.
-    const want = R / (110 + Math.min(90, player.speed * 2.2));
+    const cx = w / 2, cy = h * 0.6; // the player
+    // Zoom: about 110 m from the player to the nearest edge when slow, out to ~200 m at speed.
+    const want = Math.min(cx, cy) / (110 + Math.min(90, player.speed * 2.2));
     this.zoom += (want - this.zoom) * Math.min(1, dt * 2);
     const k = this.zoom;
     const yaw = player.yaw;
@@ -56,20 +76,19 @@ export class Minimap {
     // World -> minimap CSS px (heading-up). Derivation: rotate the map by +yaw about the player.
     const toMini = (x, z) => {
       const dx = (x - player.x) * k, dz = (z - player.z) * k;
-      return [R + dx * cos - dz * sin, R + dx * sin + dz * cos];
+      return [cx + dx * cos - dz * sin, cy + dx * sin + dz * cos];
     };
 
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.clearRect(0, 0, css, css);
+    g.clearRect(0, 0, w, h);
     g.save();
-    g.beginPath();
-    g.arc(R, R, R - 1, 0, Math.PI * 2);
+    this.frame(g);
     g.clip();
     g.fillStyle = '#16241c';
-    g.fillRect(0, 0, css, css);
+    g.fillRect(0, 0, w, h);
     // Base map, rotated about the player.
     g.save();
-    g.translate(R, R);
+    g.translate(cx, cy);
     g.rotate(yaw);
     g.scale(k / base.s, k / base.s);
     g.translate(-(player.x + base.W) * base.s, -(player.z + base.W) * base.s);
@@ -80,7 +99,7 @@ export class Minimap {
     // Places (upright icons).
     for (const p of this.places) {
       const [x, y] = toMini(p.x, p.z);
-      if (Math.hypot(x - R, y - R) < R - 8) drawPlaceIcon(g, p, x, y, 7, nav?.dest?.placeId === p.id);
+      if (x > 8 && x < w - 8 && y > 8 && y < h - 8) drawPlaceIcon(g, p, x, y, 7, nav?.dest?.placeId === p.id);
     }
     // Police.
     if (police?.length) {
@@ -94,23 +113,19 @@ export class Minimap {
       }
     }
     g.restore();
-    // Destination: on the map, or pinned to the rim in its direction.
+    // Destination: on the map, or pinned to the edge in its direction.
     if (nav?.dest) {
-      let [x, y] = toMini(nav.dest.x, nav.dest.z);
-      const d = Math.hypot(x - R, y - R);
-      const lim = R - 12;
-      const off = d > lim;
-      if (off) { x = R + ((x - R) / d) * lim; y = R + ((y - R) / d) * lim; }
+      const [px, py] = toMini(nav.dest.x, nav.dest.z);
+      const [x, y, off] = this.clampToFrame(px, py, cx, cy, 12);
       drawPin(g, x, y + (off ? 8 : 0), off ? 6 : 7);
     }
-    drawPlayerArrow(g, R, R, 0, 8);
-    // Rim and the north marker.
-    g.beginPath();
-    g.arc(R, R, R - 1, 0, Math.PI * 2);
+    drawPlayerArrow(g, cx, cy, 0, 8);
+    // Frame edge and the north marker (world north, -z, on the edge).
+    this.frame(g, 1);
     g.lineWidth = 2;
     g.strokeStyle = 'rgba(255,255,255,0.18)';
     g.stroke();
-    const nx = R + Math.sin(yaw) * (R - 9), ny = R - Math.cos(yaw) * (R - 9); // world north (-z) on the rim
-    if (this.north) this.north.style.transform = `translate(${nx - 7}px, ${ny - 7}px)`;
+    const [nx, ny] = this.clampToFrame(cx + Math.sin(yaw) * 1000, cy - Math.cos(yaw) * 1000, cx, cy, 9);
+    if (this.north) this.north.style.transform = `translate(${(nx - 7).toFixed(1)}px, ${(ny - 7).toFixed(1)}px)`;
   }
 }

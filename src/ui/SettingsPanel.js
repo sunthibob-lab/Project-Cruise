@@ -30,6 +30,7 @@ export const SCHEMA = [
     items: [
       { h: 'View' },
       { k: 'fov', label: 'Field of view', type: 'range', min: 55, max: 90, step: 1, fmt: (v) => `${v}°` },
+      { k: 'cameraDistance', label: 'Chase camera distance', type: 'range', min: 0.7, max: 1.6, step: 0.05, fmt: pct, help: 'Also the mouse wheel or [ and ] while driving' },
       { k: 'cameraSensitivity', label: 'Free-look sensitivity', type: 'range', min: 0.3, max: 2, step: 0.05, fmt: pct, help: 'Drag the mouse or use the right stick to look around' },
       { h: 'Comfort' },
       { k: 'screenShake', label: 'Screen shake', type: 'toggle', help: 'Crash and high-speed camera shake' },

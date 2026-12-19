@@ -35,6 +35,7 @@ npm run test:presets        # Easy / Normal / Simulation: every car in the handl
 npm run test:collision      # kerbs, wall hits (no bounce, spin or tunnelling), reversing away, freeing a car stuck in a building
 npm run test:signals        # turn signals: on / switch / off, hazards, blink rate, self-cancel after a turn
 npm run test:world          # open-world layout: districts, coast, highway + links, no overlaps, traffic follows the player
+npm run test:skills         # skill combos (slide, air, top speed, near-miss geometry), multiplier, crash, wallet saving
 npm run bench:cars          # like test:cars, and rewrites src/vehicle/car-stats.json
 ```
 
@@ -48,10 +49,11 @@ npm run test:damage-browser   # crash into a building: HUD, visuals, failure, re
 npm run test:traffic-browser  # everything together: traffic, peds, parked cars, buses, pursuit, mode switches
 npm run test:handling-browser # handling test area, skid marks, camera reaction, surfaces
 npm run test:menus            # main menu, settings (saved), presets, key remapping, controller navigation, layouts
-npm run test:hud              # fuel gauge and warnings, gear box, condition panel, HUD size, layouts
+npm run test:hud              # fuel bar and warnings, gear box, condition panel, HUD size, layouts
+npm run test:camera-hud       # chase camera framing, camera modes and distance, camera vs walls, speed panel, slide + near-miss cash, money
 npm run test:gps              # minimap, full map, waypoints (mouse / keys / controller), guidance, arrival
 npm run test:services         # refuel, repair, car wash and dirt, parking (survives a reload), garages, fast travel
-node tests/world-smoke.mjs    # district label, canal (fall in, towed out; railings), Coast Highway, beach sand, Ferris wheel, draw calls
+npm run test:world-browser    # district label, canal (fall in, towed out; railings), Coast Highway, beach sand, Ferris wheel, draw calls
 npm run test:garage-extras    # wheels, rim finishes, favourites + filter, specs, drag to rotate, controller
 npm run test:course-browser   # test-area zone picker (mouse / keys / controller), keyboard U-turn, steering settings
 npm run test:presets-browser  # handling preset in Settings; every car x preset on the keys (lane change, turn, uneven road); unsticking
@@ -73,7 +75,8 @@ Every keyboard key can be changed in **Settings → Interface → Keyboard keys 
 | Steer | A D / ← → | Left stick |
 | Handbrake | Space | A |
 | Nitro boost (hold, with throttle) | Shift, or hold the BOOST button | X |
-| Camera (chase, far, cockpit, hood) | C | Y |
+| Camera (chase, close chase, far chase, cockpit, hood) | C | Y |
+| Camera closer / further | [ / ] or the mouse wheel | |
 | Look around | drag the mouse | Right stick |
 | Look back | B (hold) | B |
 | Manual shift (auto gearbox off) | Q / E | LB / RB |
@@ -93,8 +96,10 @@ In menus: arrow keys / D-pad / left stick move, Enter / A select, Esc / B back, 
 ## Player experience
 
 - **Main menu**: Play / Continue, Garage, Settings, Controls, with the car slowly circling behind it. Quit to title from the pause menu keeps your drive; Continue resumes it.
-- **Settings** (saved in `localStorage`): gameplay assists, steering sensitivity, traffic density; field of view, camera sensitivity, screen shake; graphics presets (Low / Medium / High / Ultra, or Custom when you change one option: shadows, shadow detail, render scale, view distance); master, engine and effects volume; HUD size, minimap, units, telemetry.
-- **HUD**: speed and rev gauge with a gear box (AUTO / MAN, reverse), fuel gauge with range and low / empty warnings, nitro meter, condition panel that opens up only when the car is damaged, minimap, GPS guidance. It scales with the HUD size setting and has layouts for short and phone-sized screens.
+- **Settings** (saved in `localStorage`): gameplay assists, steering sensitivity, traffic density; field of view, chase camera distance, camera sensitivity, screen shake; graphics presets (Low / Medium / High / Ultra, or Custom when you change one option: shadows, shadow detail, render scale, view distance); master, engine and effects volume; HUD size, minimap, units, telemetry.
+- **Camera**: the default chase camera sits high and well behind the car, aimed a little past it, so the car sits in the lower-middle of the screen with the road ahead in view. It swings smoothly with the car (and partly into the direction of travel in a slide), pulls back a little with speed and under acceleration, and has close and far variants plus cockpit and hood views. The chase distance is a setting (70-160%) and can be changed while driving with [ and ] or the mouse wheel. A ray from the roof to the camera keeps it out of buildings: it moves in at once when something is in the way and eases back out, so it never pops through a wall.
+- **HUD** (dark translucent panels with yellow key chips): an objective card top left (free roam, GPS route or police pursuit; missions use it later), handling and camera chips top centre, money and a MENU button top right, a rectangular heading-up minimap with the district name bottom left, a speed panel bottom centre (gear with AUTO / MAN and reverse, big speed in km/h or mph, turn signals, ABS / TCS lights, a slim fuel bar with range and low / empty warnings, and a segmented RPM bar that turns amber, then red, and flashes at the shift point), the boost panel beside it, and key hints bottom right (slide, rear view, reset, help; they follow your key bindings). The condition panel under the money opens up only when the car is damaged. It scales with the HUD size setting and has layouts for small, short and phone-sized screens.
+- **Skill cash**: driving tricks read from the real car state pay money. POWER SLIDE (body slip over ~11° at speed) and TOP SPEED (over 150 km/h) pay by the second, BIG AIR pays for time with all four wheels off the ground, and a NEAR MISS (passing a traffic car within 1 m at speed without touching it) pays $20. Tricks chain into a combo shown above the speed panel; each new trick raises the multiplier (up to x5), and the combo is banked 2.5 s after the last one. A crash, or landing a jump on the roof or side, loses it. Money is saved in `localStorage` separately from the settings.
 - **Fuel**: each car has its own tank (45-75 L). Burn follows throttle, revs and nitro; on reserve the engine stumbles, and with a dry tank it keeps limp power so you can still reach a station. The handling test area has free fuel.
 - **GPS**: routes follow the road grid (fewest turns, no U-turn starts) and re-route twice a second. Heading-up minimap with the route, places and police; a full north-up map (M) where you click a place or anywhere on the map, or move a cursor with the arrow keys / D-pad and press Enter / A. Turn-by-turn guidance with distances, a light beacon over the destination, and an arrival message.
 - **Services**: nine paved places just outside the city off the ring road (two fuel stations, two repair shops, a car wash, a car park, three garages). Stop in the marked spot and press F / D-pad ↑: refuel the real tank, repair the damage model, wash off dirt (it builds up off-road and dulls the paint), park in a bay (the car waits there after a reload until you drive away), or use a garage (open the garage, or fast-travel to another garage). Driving off cancels.
@@ -151,7 +156,9 @@ src/
   ui/Menu.js              menu screens (title, pause, settings, controls, map, dialogs), keyboard / controller navigation
   ui/SettingsPanel.js     tabbed settings, graphics presets
   ui/ControlsPanel.js     key remapping, controller layout
-  ui/HUD.js               gauge cluster, fuel, nitro, condition, pursuit
+  ui/HUD.js               speed panel (gear, speed, fuel, RPM bar), boost, objective card, money, key hints, skill popups, condition, pursuit
+  game/Skills.js          skill combos (power slide, big air, top speed, near miss) and their cash
+  game/Wallet.js          the player's money (saved in localStorage)
   ui/MapRender.js, Minimap.js, MapScreen.js   city map drawn once, the minimap and the full map
   nav/RoadGraph.js        GPS routing on the road grid, turn instructions
   nav/Navigator.js        destination, re-routing, guidance panel, destination beacon
@@ -163,7 +170,7 @@ src/
   world/Places.js         the service places (where they are, what they are)
   world/Services.js       builds the service places: forecourts, buildings, colliders, zones
   world/Interactions.js   refuel / repair / wash / park / garage actions and prompts
-  camera/CameraRig.js     chase / far chase / cockpit / hood cameras
+  camera/CameraRig.js     chase / close / far chase, cockpit and hood cameras; distance setting; keeps out of walls
   world/City.js           procedural city: per-district buildings, canal blocks, palms (meshes merged per 2x2-block chunk)
   world/TrafficLights.js  signal cycle, read by the traffic AI
   traffic/Route.js        lane-level route planner (turns, lane changes, stop lines)
@@ -446,6 +453,7 @@ Impacts give sparks, dust, glass and paint chunks, a crunch and metal-ring sound
 - **Buses**: 18 stops (sign, shelter, yellow bay bars). A bus whose route passes a stop moves to the outer lane, slows, stops with hazards on for 6-11 s, then signals and rejoins. Passengers walk to the door and board; arriving buses let some out. Buses stop in the lane, not in a lay-by, and not when turning left before the stop.
 - **Police pursuit**: a red light or speeding near a cruiser starts a pursuit. Up to four cruisers within 140 m join, plan a route toward the player through the grid (greedy junction choice, periodic re-plans), brake for corners and cars, and rubber-band so they stay close. HUD shows units, escape and busted meters. Stop next to a cruiser for 3 s to be BUSTED; get more than 90-160 m away for long enough to ESCAPE. No roadblocks, no ramming.
 - **Simplified <-> full physics**: cars more than 200 m away switch to a physics-free "lite" mode (and back under 150 m). The switch keeps position, heading, speed and suspension: measured pops are under 1 cm, 0.6 degrees and 0.03 m/s (`npm run test:transition`).
+- **One clock**: traffic and pedestrians advance by the simulated time the physics ran that frame (fixed 120 Hz steps, at most 8 a frame), not by the raw frame time. So when frames are slow, the AI, its timers (pursuit escape, bus dwell) and the lite cars slow down with the physical cars instead of running ahead of them.
 - **Props**: 50 km/h speed-limit signs, yield signs, bus stops with shelters.
 
 Tests: `npm run test:traffic` (30-car soak), `test:traffic-ai` (wrecks, ramming, pedestrians, parked cars, bus stops, passengers, cost), `test:pursuit` (chase / busted / escape), `test:transition` (lite <-> full), `test:traffic-browser` (everything together in the real page; needs `npm run dev`).

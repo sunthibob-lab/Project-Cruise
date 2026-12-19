@@ -1,37 +1,31 @@
-const SVGNS = 'http://www.w3.org/2000/svg';
-const START = 135; // degrees (SVG, 0 = +x, clockwise)
-const SWEEP = 270;
-
-function polar(cx, cy, r, deg) {
-  const a = (deg * Math.PI) / 180;
-  return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
-}
-function arcPath(cx, cy, r, a0, a1) {
-  const [x0, y0] = polar(cx, cy, r, a0);
-  const [x1, y1] = polar(cx, cy, r, a1);
-  const large = a1 - a0 > 180 ? 1 : 0;
-  return `M ${x0} ${y0} A ${r} ${r} 0 ${large} 1 ${x1} ${y1}`;
-}
-function el(tag, attrs, parent) {
-  const e = document.createElementNS(SVGNS, tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-  parent?.appendChild(e);
-  return e;
-}
+const RPM_SEGMENTS = 20;
+const money = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
 
 /** good / moderate / severe / critical for a 0..1 health value. */
 const condClass = (x) => (x >= 0.75 ? 'good' : x >= 0.5 ? 'moderate' : x >= 0.25 ? 'severe' : 'critical');
 
-/** Speedometer / tachometer cluster, indicators and telemetry overlay. */
+/**
+ * Driving HUD: speed panel (gear, speed, fuel, segmented RPM bar), boost, objective card, mode chips,
+ * money, key hints, skill popups, condition, pursuit, toasts and the telemetry overlay.
+ * Everything only touches the DOM when what it shows changes.
+ */
 export class HUD {
   constructor(root, settings, redline = 7000) {
     this.settings = settings;
     this.root = root;
-    this.buildGauge(redline);
+    this.buildSpeedo(redline);
     this.cameraChip = root.querySelector('#camera-chip');
+    this.handlingChip = root.querySelector('#pill-handling .pill-v');
     this.absChip = root.querySelector('#chip-abs');
     this.tcsChip = root.querySelector('#chip-tcs');
-    this.surfaceChip = root.querySelector('#chip-surface');
+    // Objective card
+    const ob = root.querySelector('#objective');
+    this.obj = { root: ob, title: ob.querySelector('.obj-title'), reward: ob.querySelector('.obj-reward'), text: ob.querySelector('.obj-text'), sub: ob.querySelector('.obj-sub'), key: ob.querySelector('.obj-key'), keyLabel: ob.querySelector('.obj-keylabel'), last: '' };
+    this.moneyEl = root.querySelector('#money');
+    this.moneyShown = null;
+    // Skill popup
+    const cb = root.querySelector('#combo');
+    this.combo = { root: cb, mult: cb.querySelector('.cb-mult'), name: cb.querySelector('.cb-name'), cash: cb.querySelector('.cb-cash'), bar: cb.querySelector('.cb-bar i'), last: '', hold: 0 };
     this.telemetry = root.querySelector('#telemetry');
     this.toast = root.querySelector('#toast');
     this.toastTimer = 0;
@@ -161,7 +155,7 @@ export class HUD {
     if (st === 'active') text = 'BOOSTING';
     else if (st === 'cooldown') text = `OVERHEATED ${nitro.cooldown.toFixed(1)}s`;
     else if (nitro.overheated) text = 'RECHARGING';
-    else if (st === 'full') text = 'READY · HOLD SHIFT';
+    else if (st === 'full') text = 'READY';
     else if (st === 'recharging') text = 'RECHARGING';
     else text = 'READY';
     if (text !== b.lastStatus) {
@@ -173,62 +167,118 @@ export class HUD {
     b.root.classList.toggle('low', !nitro.overheated && nitro.tank < 0.25);
   }
 
-  /** Rebuild the tachometer for a car's rev range. */
+  /** Set up the RPM bar for a car's rev range. */
   setRedline(redline, limiter = redline + 300) {
     this.maxRpm = Math.ceil((limiter + 200) / 1000) * 1000;
-    this.buildGauge(redline);
+    this.buildSpeedo(redline);
   }
 
-  buildGauge(redline) {
+  /** Speed panel: the segmented RPM bar (green, then amber, red from the redline) and cached elements. */
+  buildSpeedo(redline) {
     const MAX_RPM = (this.maxRpm ||= 8000);
-    const host = this.root.querySelector('#gauge');
-    host.replaceChildren();
-    const svg = el('svg', { viewBox: '0 0 240 240', width: '100%', height: '100%' }, host);
-    const cx = 120, cy = 120;
-    el('circle', { cx, cy, r: 112, fill: 'rgba(10,14,20,0.55)', stroke: 'rgba(255,255,255,0.08)', 'stroke-width': 2 }, svg);
-    // RPM track
-    el('path', { d: arcPath(cx, cy, 100, START, START + SWEEP), stroke: 'rgba(255,255,255,0.12)', 'stroke-width': 10, fill: 'none', 'stroke-linecap': 'round' }, svg);
-    const redA = START + (redline / MAX_RPM) * SWEEP;
-    el('path', { d: arcPath(cx, cy, 100, redA, START + SWEEP), stroke: 'rgba(255,60,60,0.45)', 'stroke-width': 10, fill: 'none' }, svg);
-    this.rpmArc = el('path', { d: arcPath(cx, cy, 100, START, START + 1), stroke: '#4fd1ff', 'stroke-width': 10, fill: 'none', 'stroke-linecap': 'round' }, svg);
-    // Ticks + labels
-    for (let k = 0; k <= MAX_RPM / 1000; k++) {
-      const a = START + (k * 1000 / MAX_RPM) * SWEEP;
-      const [x0, y0] = polar(cx, cy, 88, a);
-      const [x1, y1] = polar(cx, cy, 80, a);
-      el('line', { x1: x0, y1: y0, x2: x1, y2: y1, stroke: k * 1000 >= redline ? '#ff5050' : 'rgba(255,255,255,0.7)', 'stroke-width': 2 }, svg);
-      const [tx, ty] = polar(cx, cy, 68, a);
-      const t = el('text', { x: tx, y: ty + 4, 'text-anchor': 'middle', 'font-size': 11, fill: 'rgba(255,255,255,0.6)', 'font-family': 'inherit' }, svg);
-      t.textContent = k;
+    const sp = this.root.querySelector('#speedo');
+    const bar = sp.querySelector('.sp-rpm');
+    bar.replaceChildren();
+    this.segs = [];
+    for (let k = 0; k < RPM_SEGMENTS; k++) {
+      const i = document.createElement('i');
+      const rpm = ((k + 1) / RPM_SEGMENTS) * MAX_RPM;
+      i.className = rpm > redline ? 'red' : rpm > redline - 1500 ? 'amber' : '';
+      bar.appendChild(i);
+      this.segs.push(i);
     }
-    for (let k = 0; k < MAX_RPM / 500; k++) {
-      if (k % 2 === 0) continue;
-      const a = START + (k * 500 / MAX_RPM) * SWEEP;
-      const [x0, y0] = polar(cx, cy, 88, a);
-      const [x1, y1] = polar(cx, cy, 84, a);
-      el('line', { x1: x0, y1: y0, x2: x1, y2: y1, stroke: 'rgba(255,255,255,0.35)', 'stroke-width': 1.5 }, svg);
-    }
-    // Needle
-    // Turn-signal arrows
-    this.sigL = el('path', { d: `M ${cx - 46} ${cy - 62} l 14 -10 v 6 h 12 v 8 h -12 v 6 z`, fill: '#3ddc84', opacity: 0.12 }, svg);
-    this.sigR = el('path', { d: `M ${cx + 46} ${cy - 62} l -14 -10 v 6 h -12 v 8 h 12 v 6 z`, fill: '#3ddc84', opacity: 0.12 }, svg);
+    this.segsLit = -1;
+    this.speedo = sp;
+    this.speedText = sp.querySelector('.sp-speed-v');
+    this.unitText = sp.querySelector('.sp-unit');
+    this.gearText = sp.querySelector('.sp-gear-v');
+    this.modeText = sp.querySelector('.sp-mode');
+    this.rpmText = sp.querySelector('.sp-rpm-v');
+    this.sigL = sp.querySelector('.sp-sig.L');
+    this.sigR = sp.querySelector('.sp-sig.R');
     this.sigLast = '';
-    this.needle = el('g', {}, svg);
-    el('path', { d: `M ${cx - 3} ${cy} L ${cx} ${cy - 92} L ${cx + 3} ${cy} Z`, fill: '#ff6a3d' }, this.needle);
-    el('circle', { cx, cy, r: 6, fill: '#ff6a3d' }, svg);
-    // Digital speed + gear
-    this.speedText = el('text', { x: cx, y: cy + 46, 'text-anchor': 'middle', 'font-size': 40, 'font-weight': 700, fill: '#fff', 'font-family': 'inherit' }, svg);
-    this.unitText = el('text', { x: cx, y: cy + 62, 'text-anchor': 'middle', 'font-size': 11, fill: 'rgba(255,255,255,0.55)', 'letter-spacing': 2, 'font-family': 'inherit' }, svg);
-    this.rpmText = el('text', { x: cx - 26, y: cy + 95, 'text-anchor': 'end', 'font-size': 9, 'font-weight': 700, fill: 'rgba(255,255,255,0.5)', 'letter-spacing': 1, 'font-family': 'inherit', 'font-variant-numeric': 'tabular-nums' }, svg);
-    // Gear box: the gear in a rounded box, with the gearbox mode (AUTO / MAN) beside it.
-    this.gearBox = el('rect', { x: cx - 19, y: cy + 74, width: 38, height: 32, rx: 8, fill: 'rgba(79,209,255,0.12)', stroke: 'rgba(79,209,255,0.55)', 'stroke-width': 1.5 }, svg);
-    this.gearText = el('text', { x: cx, y: cy + 99, 'text-anchor': 'middle', 'font-size': 24, 'font-weight': 700, fill: '#4fd1ff', 'font-family': 'inherit' }, svg);
-    this.modeText = el('text', { x: cx + 26, y: cy + 95, 'text-anchor': 'start', 'font-size': 9, 'font-weight': 700, fill: 'rgba(255,255,255,0.5)', 'letter-spacing': 1, 'font-family': 'inherit' }, svg);
-    this.lastGear = this.lastMode = this.lastRpm = null;
-    this.cx = cx;
-    this.cy = cy;
-    this.shiftLight = this.root.querySelector('#shift-light');
+    this.lastGear = this.lastMode = this.lastRpm = this.lastSpeed = this.lastUnit = null;
     this.redline = redline;
+  }
+
+  /** Objective card: { title, text, reward, sub, key, keyLabel }; null hides it. */
+  setObjective(o) {
+    const ob = this.obj;
+    const k = o ? `${o.title}|${o.text}|${o.reward || ''}|${o.sub || ''}|${o.key || ''}|${o.keyLabel || ''}` : '';
+    if (k === ob.last) return;
+    ob.last = k;
+    ob.root.classList.toggle('off', !o);
+    if (!o) return;
+    ob.title.textContent = o.title;
+    ob.text.textContent = o.text;
+    ob.reward.textContent = o.reward || '';
+    ob.sub.textContent = o.sub || '';
+    ob.key.parentElement.hidden = !o.key;
+    ob.key.textContent = o.key || '';
+    ob.keyLabel.textContent = o.keyLabel || '';
+  }
+
+  /** Money display; flashes when it goes up. */
+  setMoney(n) {
+    if (n === this.moneyShown) return;
+    const up = this.moneyShown !== null && n > this.moneyShown;
+    this.moneyShown = n;
+    this.moneyEl.textContent = money(n);
+    if (up) {
+      const w = this.moneyEl.parentElement;
+      w.classList.toggle('gain', false);
+      void w.offsetWidth;
+      w.classList.toggle('gain', true);
+    }
+  }
+
+  /** Key chips (any element with data-act) show the current key for that action. */
+  setKeyHints(nameFor) {
+    // Chips are small: 'L Shift' reads as 'Shift'.
+    for (const k of this.root.querySelectorAll('kbd[data-act]')) k.textContent = nameFor(k.dataset.act).replace(/^[LR] (?=Shift|Ctrl|Alt)/, '');
+  }
+
+  setHandlingLabel(label) {
+    if (this.handlingChip.textContent !== label) this.handlingChip.textContent = label;
+  }
+
+  /**
+   * Skill popup above the speed panel, e.g. "x2 POWER SLIDE +$14" with a bar for the combo timer.
+   * c: { name, mult, cash, timer (0..1) } while a combo runs, or null.
+   */
+  setCombo(c, dt) {
+    const cb = this.combo;
+    if (c) {
+      cb.hold = 1.4;
+      const k = `${c.name}|${c.mult}|${Math.round(c.cash)}`;
+      if (k !== cb.last) {
+        cb.last = k;
+        cb.mult.textContent = `x${c.mult}`;
+        cb.name.textContent = c.name;
+        cb.cash.textContent = `+${money(c.cash)}`;
+      }
+      cb.bar.style.transform = `scaleX(${Math.max(0, Math.min(1, c.timer)).toFixed(3)})`;
+      if (!cb.on || cb.ended) {
+        cb.on = true;
+        cb.ended = false;
+        cb.root.className = 'show';
+      }
+    } else if (cb.on) {
+      cb.hold -= dt;
+      if (cb.hold <= 0) { cb.on = false; cb.ended = false; cb.root.className = ''; }
+    }
+  }
+
+  /** The combo ended: show it was paid (banked) or lost (crash), then fade. */
+  endCombo(banked, cash) {
+    const cb = this.combo;
+    if (!cb.on) return;
+    cb.ended = true;
+    cb.root.className = `show ${banked ? 'banked' : 'lost'}`;
+    cb.cash.textContent = banked ? `+${money(cash)}` : 'CRASHED';
+    cb.bar.style.transform = 'scaleX(0)';
+    cb.last = '';
+    cb.hold = 1.4;
   }
 
   buildTelemetry() {
@@ -251,6 +301,7 @@ export class HUD {
     if (p.active !== u.on) {
       u.on = p.active;
       this.pursuitEl.classList.toggle('show', p.active);
+      this.root.classList.toggle('pursuit-on', p.active);
     }
     if (!p.active) return;
     u.esc.style.transform = `scaleX(${p.escape.toFixed(3)})`;
@@ -267,10 +318,10 @@ export class HUD {
       this.labLines = this.labEl.querySelector('.lab-lines');
     }
     if (!lines) {
-      if (this.labOn) { this.labEl.classList.remove('show'); this.labOn = false; }
+      if (this.labOn) { this.labEl.classList.toggle('show', false); this.root.classList.toggle('lab-on', false); this.labOn = false; }
       return;
     }
-    if (!this.labOn) { this.labEl.classList.add('show'); this.labOn = true; }
+    if (!this.labOn) { this.labEl.classList.toggle('show', true); this.root.classList.toggle('lab-on', true); this.labOn = true; }
     if (this.frame % 3 === 0) this.labLines.innerHTML = lines.map((l) => `<div>${l}</div>`).join('');
   }
 
@@ -292,28 +343,30 @@ export class HUD {
     const mph = this.settings.get('units') === 'mph';
     const speed = Math.abs(vehicle.forwardSpeed) * (mph ? 2.23694 : 3.6);
     const rpm = vehicle.rpm;
-    const a = START + Math.min(1, rpm / this.maxRpm) * SWEEP;
-    this.rpmArc.setAttribute('d', arcPath(this.cx, this.cy, 100, START, Math.max(START + 0.5, a)));
-    this.rpmArc.setAttribute('stroke', rpm > this.redline - 400 ? '#ff4d4d' : '#4fd1ff');
-    this.needle.setAttribute('transform', `rotate(${a + 90} ${this.cx} ${this.cy})`);
-    this.speedText.textContent = Math.round(speed);
-    this.unitText.textContent = mph ? 'MPH' : 'KM/H';
     const dtr = vehicle.drivetrain;
-    const gear = dtr.isShifting ? '·' : vehicle.gearLabel;
     const shiftNow = rpm > this.redline - 350 && dtr.gear > 0;
+    const lit = Math.round(Math.min(1, rpm / this.maxRpm) * RPM_SEGMENTS);
+    if (lit !== this.segsLit) {
+      for (let k = 0; k < RPM_SEGMENTS; k++) this.segs[k].classList.toggle('on', k < lit);
+      this.segsLit = lit;
+    }
+    const sp = Math.round(speed);
+    if (sp !== this.lastSpeed) { this.speedText.textContent = sp; this.lastSpeed = sp; }
+    const unit = mph ? 'MPH' : 'KM/H';
+    if (unit !== this.lastUnit) { this.unitText.textContent = unit; this.lastUnit = unit; }
+    const gear = dtr.isShifting ? '·' : vehicle.gearLabel;
     if (gear !== this.lastGear || shiftNow !== this.lastShift) {
       this.gearText.textContent = gear;
-      const col = shiftNow ? '#ff4d4d' : gear === 'R' ? '#ffb03d' : '#4fd1ff';
-      this.gearText.setAttribute('fill', col);
-      this.gearBox.setAttribute('stroke', col);
+      this.speedo.classList.toggle('shift', shiftNow);
+      this.speedo.classList.toggle('reverse', gear === 'R');
       this.lastGear = gear;
       this.lastShift = shiftNow;
     }
-    const lit = vehicle.indicatorLit;
-    const sig = lit ? `${lit.L ? 1 : 0}${lit.R ? 1 : 0}` : '00';
+    const sigs = vehicle.indicatorLit;
+    const sig = sigs ? `${sigs.L ? 1 : 0}${sigs.R ? 1 : 0}` : '00';
     if (sig !== this.sigLast) {
-      this.sigL.setAttribute('opacity', sig[0] === '1' ? 1 : 0.12);
-      this.sigR.setAttribute('opacity', sig[1] === '1' ? 1 : 0.12);
+      this.sigL.classList.toggle('on', sig[0] === '1');
+      this.sigR.classList.toggle('on', sig[1] === '1');
       this.sigLast = sig;
     }
     const mode = vehicle.assists.autoGearbox === false ? 'MAN' : 'AUTO';
@@ -322,18 +375,16 @@ export class HUD {
       const r = `${(Math.round(rpm / 100) / 10).toFixed(1)}k`;
       if (r !== this.lastRpm) { this.rpmText.textContent = r; this.lastRpm = r; }
     }
-    this.shiftLight.classList.toggle('on', shiftNow);
     this.updateFuel(vehicle.fuel, Math.abs(vehicle.forwardSpeed), dt);
 
-    this.cameraChip.textContent = `CAM · ${cameraLabel}`;
+    const cam = cameraLabel.toUpperCase();
+    if (this.cameraChip.textContent !== cam) this.cameraChip.textContent = cam;
     this.updateBoost(vehicle.nitro);
     if (vehicle.damage) this.updateCondition(vehicle.damage);
     this.absChip.classList.toggle('active', vehicle.absActive);
     this.absChip.classList.toggle('off', !vehicle.assists.abs);
     this.tcsChip.classList.toggle('active', vehicle.tcsActive);
     this.tcsChip.classList.toggle('off', !vehicle.assists.tcs);
-    const surf = vehicle.wheels.find((w) => w.contact)?.surface?.name;
-    this.surfaceChip.textContent = surf ? surf.toUpperCase() : 'AIRBORNE';
 
     if (this.pursuitBannerTimer > 0) {
       this.pursuitBannerTimer -= dt;

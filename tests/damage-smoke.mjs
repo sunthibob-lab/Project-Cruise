@@ -134,15 +134,13 @@ s = await state();
 await page.keyboard.up('KeyW');
 check('disabled car: throttle has no effect', s.kmh < 2 && !s.engineOn, `${s.kmh} km/h`);
 // Cockpit view still shows the damage (crack overlay).
-await page.keyboard.press('KeyC');
-await page.keyboard.press('KeyC');
+await page.evaluate(() => window.__cruise.cameraRig.setMode('cockpit'));
 await page.waitForTimeout(700);
 await shot('d5-cockpit-cracked');
 const camMode = await page.evaluate(() => window.__cruise.cameraRig.mode);
 s = await state();
-check('damage persists across camera views', s.crack && s.dented > 100, `camera ${camMode}`);
-await page.keyboard.press('KeyC');
-await page.keyboard.press('KeyC');
+check('damage persists across camera views', s.crack && s.dented > 100 && camMode === 'cockpit', `camera ${camMode}`);
+await page.evaluate(() => window.__cruise.cameraRig.setMode('chase'));
 
 // ---- Repair from the failure banner ----
 await page.click('#btn-repair-now');
@@ -152,9 +150,11 @@ check('REPAIR VEHICLE: banner gone, 100%, engine back', !s.banner && s.overall =
 check('repair: dents, cracks and parts restored', s.dented === 0 && !s.crack && s.hidden === 0, JSON.stringify({ dented: s.dented, hidden: s.hidden }));
 // The car is still resting against the wall it hit: turn it round (in place) before driving off.
 await page.evaluate(() => { const g = window.__cruise, v = g.vehicle, W = window.__wall; v.reset(v.position.clone().addScaledVector(new v.position.constructor(W.dir.x, 0, W.dir.z), -3), W.yaw + Math.PI); });
+const t0 = await page.evaluate(() => window.__cruise.simTime);
 await page.keyboard.down('KeyW');
-// Wait on the car, not the clock: under software rendering the game may run well below real time.
-await page.waitForFunction(() => window.__cruise.vehicle.kmh > 10, null, { timeout: 10000, polling: 200 }).catch(() => {});
+// Wait on the car and on simulated time, not the clock: under software rendering the game may run well
+// below real time. 5 simulated seconds of full throttle is plenty to pass 10 km/h.
+await page.waitForFunction((t0) => window.__cruise.vehicle.kmh > 10 || window.__cruise.simTime > t0 + 5, t0, { timeout: 180000, polling: 200 }).catch(() => {});
 s = await state();
 const why = await page.evaluate(() => { const g = window.__cruise, v = g.vehicle; return { gear: v.gearLabel, rpm: Math.round(v.rpm), thr: v.throttle, sim: g.simTime.toFixed(1), fps: g.fps.toFixed(1), pos: v.position.toArray().map((x) => x.toFixed(1)).join(','), wheels: v.wheels.map((w) => w.surface?.name).join(','), dmg: JSON.stringify({ e: v.damage.engine, t: v.damage.tires, failed: v.damage.failed }) }; });
 await page.keyboard.up('KeyW');
