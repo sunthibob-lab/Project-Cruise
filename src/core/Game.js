@@ -5,7 +5,7 @@ import { DEFAULT_HANDLING } from '../vehicle/Handling.js';
 import { TurnSignals } from '../vehicle/TurnSignals.js';
 import { initCarEnvironment } from '../vehicle/CarParts.js';
 import { CarVisual } from '../vehicle/CarVisual.js';
-import { CAR_BY_ID, DEFAULT_CAR, restHeight } from '../vehicle/Cars.js';
+import { CARS, CAR_BY_ID, DEFAULT_CAR, restHeight } from '../vehicle/Cars.js';
 import { City, GRID } from '../world/City.js';
 import { TrafficSystem } from '../traffic/TrafficSystem.js';
 import { TrafficRenderer } from '../traffic/TrafficRenderer.js';
@@ -280,6 +280,11 @@ export class Game {
    * below it) when the new car fits there; otherwise uses the spawn point and
    * clears traffic from it.
    */
+  /** The garage line-up (used by tests and menus). */
+  get garageCars() {
+    return CARS;
+  }
+
   setPlayerCar(id, color) {
     const cfg = CAR_BY_ID[id] || CAR_BY_ID[DEFAULT_CAR];
     const old = this.vehicle;

@@ -27,7 +27,8 @@ for (const id of ids) {
   const st = all[id].steer;
   check(`${id}: steering lock shrinks with speed (yaw rate at full key falls 30->100 km/h)`, st['30'].yawEndDegS > 2 * st['100'].yawEndDegS, `${st['30'].yawEndDegS} -> ${st['100'].yawEndDegS} deg/s`);
 }
-check('turn-in is responsive (yaw 63% in <= 0.45 s at 30, 60 and 100 km/h)', ids.every((id) => ['30', '60', '100'].every((k) => all[id].steer[k].t63s <= 0.45)), fmt((c) => c.steer['100'].t63s));
+const OFFROAD = ['suv', 'pickup']; // all-terrain tyres
+check('turn-in is responsive (yaw 63% in <= 0.45 s at 30, 60 and 100 km/h)', ids.every((id) => ['30', '60', '100'].every((k) => all[id].steer[k].t63s <= 0.45)), fmt((c) => ['30', '60', '100'].map((k) => c.steer[k].t63s).join('/')));
 check('no snap: yaw rate overshoot <= 1.3x at every speed', ids.every((id) => Object.values(all[id].steer).every((s) => s.yawPeakOverEnd <= 1.3)), fmt((c) => Math.max(...Object.values(c.steer).map((s) => s.yawPeakOverEnd))));
 check('full key never spins the car (body slip < 35 deg)', ids.every((id) => Object.values(all[id].steer).every((s) => !s.spun && s.bodySlipDeg < 35)), '');
 check('slalom flicks at 60-120 km/h never spin (slip < 20 deg)', ids.every((id) => Object.values(all[id].slalom).every((s) => !s.spun && s.maxSlipDeg < 20)), fmt((c) => Math.max(...Object.values(c.slalom).map((s) => s.maxSlipDeg))));
@@ -37,7 +38,7 @@ check('lift-off and trail-braking in a corner do not spin any car', ids.every((i
 // ---- 3. Tires / balance ----
 check('all cars understeer slightly at the limit (front slips more), 0.5-4 deg', ids.every((id) => all[id].balance.limit.balanceDeg > 0.5 && all[id].balance.limit.balanceDeg < 4), fmt((c) => c.balance.limit.balanceDeg));
 check('normal driving is grippy: 70% key at 45 km/h on tarmac holds without sliding', ids.every((id) => all[id].surfaces.asphalt.cornerSlipDeg < 6), fmt((c) => c.surfaces.asphalt.cornerSlipDeg));
-check('grip depends on the surface: dirt and grass corner worse than tarmac, and road cars stop 15%+ longer', ids.every((id) => all[id].surfaces.grass.cornerLatG < all[id].surfaces.asphalt.cornerLatG && all[id].surfaces.dirt.cornerLatG < all[id].surfaces.asphalt.cornerLatG) && ids.filter((i) => i !== 'suv').every((id) => all[id].surfaces.dirt.stop60m > 1.15 * all[id].surfaces.asphalt.stop60m && all[id].surfaces.grass.stop60m > 1.2 * all[id].surfaces.asphalt.stop60m), fmt((c) => `${c.surfaces.asphalt.stop60m}/${c.surfaces.dirt.stop60m}/${c.surfaces.grass.stop60m}`));
+check('grip depends on the surface: dirt and grass corner worse than tarmac, and road cars stop 15%+ longer', ids.every((id) => all[id].surfaces.grass.cornerLatG < all[id].surfaces.asphalt.cornerLatG && all[id].surfaces.dirt.cornerLatG < all[id].surfaces.asphalt.cornerLatG) && ids.filter((i) => !OFFROAD.includes(i)).every((id) => all[id].surfaces.dirt.stop60m > 1.15 * all[id].surfaces.asphalt.stop60m && all[id].surfaces.grass.stop60m > 1.2 * all[id].surfaces.asphalt.stop60m), fmt((c) => `${c.surfaces.asphalt.stop60m}/${c.surfaces.dirt.stop60m}/${c.surfaces.grass.stop60m}`));
 
 // ---- 4. Suspension ----
 check('body roll 0.8-6 deg at the limit; no rollover', ids.every((id) => { const r = all[id].steer['100'].rollDeg; return r >= 0.8 && r <= 6 && all[id].slalom['90'].minUp > 0.9; }), fmt((c) => c.steer['100'].rollDeg));
@@ -57,7 +58,7 @@ check('SUV rolls and dives more than the Supercar (softer suspension)', all.suv.
 check('Street Racer turns in faster than Muscle / SUV', all.street.steer['60'].t63s < all.muscle.steer['60'].t63s && all.street.steer['60'].t63s < all.suv.steer['60'].t63s, `${all.street.steer['60'].t63s} vs ${all.muscle.steer['60'].t63s}`);
 check('Muscle is the heaviest in a slide; Supercar is the most stable', all.muscle.drift.powerDrift.slideS > all.super.drift.powerDrift.slideS * 3, `${all.muscle.drift.powerDrift.slideS} vs ${all.super.drift.powerDrift.slideS}`);
 const gripRatio = (id) => all[id].surfaces.grass.cornerLatG / all[id].surfaces.asphalt.cornerLatG;
-check('SUV (all-terrain tires) loses the least grip on grass', ids.filter((i) => i !== 'suv').every((i) => gripRatio('suv') > gripRatio(i)), ids.map((i) => `${i}:${gripRatio(i).toFixed(2)}`).join(' '));
+check('SUV and Pickup (all-terrain tires) lose the least grip on grass', ids.filter((i) => !OFFROAD.includes(i)).every((i) => OFFROAD.every((o) => gripRatio(o) > gripRatio(i))), ids.map((i) => `${i}:${gripRatio(i).toFixed(2)}`).join(' '));
 
 // ---- 7. Same behaviour at any frame rate ----
 // Run the game's own loop (fixed 120 Hz step + accumulator) with different render frame times and the same

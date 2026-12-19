@@ -208,6 +208,11 @@ if (!only) {
   check('Supercar brakes shortest', R.super.brake100 < Math.min(R.street.brake100, R.muscle.brake100, R.starter.brake100, R.suv.brake100));
   check('SUV has the most grip on grass', R.suv.grassLateralG > Math.max(R.starter.grassLateralG, R.street.grassLateralG, R.muscle.grassLateralG, R.super.grassLateralG));
   check('SUV accelerates slowest on asphalt', R.suv.zeroTo100 > Math.max(R.starter.zeroTo100, R.street.zeroTo100, R.muscle.zeroTo100, R.super.zeroTo100));
+  const all = Object.keys(R);
+  check('Hypercar is the fastest car: quickest 0-100, highest top speed, most grip, shortest stop', all.every((id) => id === 'hyper' || (R.hyper.zeroTo100 < R[id].zeroTo100 && R.hyper.topSpeed > R[id].topSpeed && R.hyper.lateralG > R[id].lateralG && R.hyper.brake100 < R[id].brake100)));
+  check('Sport Sedan sits between the everyday cars and the supercars (0-100 under 5 s, slower than the Supercar)', R.sedan.zeroTo100 < 5 && R.sedan.zeroTo100 > R.super.zeroTo100 && R.sedan.topSpeed > R.street.topSpeed);
+  check('City Hatch is quicker than the Starter but slower than the sports cars', R.hatch.zeroTo100 < R.starter.zeroTo100 && R.hatch.zeroTo100 > R.street.zeroTo100);
+  check('Pickup and SUV are the off-road pair: best grip on grass of the road cars, worst on tarmac', ['pickup', 'suv'].every((o) => ['starter', 'hatch', 'sedan', 'street', 'muscle', 'super', 'hyper'].every((id) => R[o].grassLateralG > R[id].grassLateralG && R[o].lateralG < R[id].lateralG)));
 }
 
 if (WRITE && !only) {

@@ -100,10 +100,11 @@ for (const preset of PRESETS) for (const cfg of CARS) {
     const P = C.parking, bay = P.bays[4];
     const blocks = P.bays.filter((b) => b.occupied).map((b) => ({ x0: b.x - 0.9, x1: b.x + 0.9, z0: b.z + 0.2 - 2.2, z1: b.z + 0.2 + 2.2 }));
     const kerbBack = bay.z - bay.d / 2 - 0.2;
+    const halfLen = cfg.chassisHalfExtents[2] - cfg.chassisOffset[2]; // nose to centre: the path stops each car with its nose ~0.45 m off the kerb
     const zA = P.aisleZ + 1.5, Rp = 5; // the arc ends with the car straight before its nose reaches the neighbours
     const rig = mkRig(physics, cfg, { x: bay.x - 26, z: zA, yaw: -Math.PI / 2 });
     const c = rig.car;
-    const path = makePath([{ line: [bay.x - 26, zA, bay.x - Rp, zA] }, { arc: [bay.x - Rp, zA - Rp, Rp, -Math.PI / 2, 0] }, { line: [bay.x, zA - Rp, bay.x, kerbBack + 2.6] }]);
+    const path = makePath([{ line: [bay.x - 26, zA, bay.x - Rp, zA] }, { arc: [bay.x - Rp, zA - Rp, Rp, -Math.PI / 2, 0] }, { line: [bay.x, zA - Rp, bay.x, kerbBack + halfLen + 0.45] }]);
     // the arc above goes from (bay.x - Rp, zA) heading east to (bay.x, zA - Rp) heading north
     const drv = new Driver(rig, path, { kmh: (p) => (p < 0.55 ? 9 : p < 0.9 ? 6 : 3), lookahead: (s) => Math.max(2.6, s * 0.6) });
     let hit = false, kerb = false;
@@ -119,7 +120,7 @@ for (const preset of PRESETS) for (const cfg of CARS) {
     let turned = 0, prev = yawOf(c), t = 0, hit2 = false;
     const z0 = c.position.z;
     while (t < 15 && turned < Math.PI / 2) {
-      const straight = c.position.z < z0 + 4.6;
+      const straight = c.position.z < z0 + 4.6 + 2 * Math.max(0, halfLen - 2.15); // longer cars back out further before turning
       rig.step(1, () => rig.input({ brake: Math.abs(c.forwardSpeed) < 5 / 3.6 ? 0.45 : 0, throttle: 0, steer: straight ? 0 : 1 }));
       t += rig.dt;
       const y = yawOf(c); turned += Math.abs(wrap(y - prev)); prev = y;
@@ -181,7 +182,7 @@ for (const preset of PRESETS) for (const cfg of CARS) {
     const path = [...makePath(segs), ...pts];
     const coneHome = pg.cones.map((k) => ({ ...k.body.translation() }));
         // Speeds by type: the light, grippy cars go quicker; the heavy Muscle and the tall SUV a little slower.
-    const slalomKmh = { starter: 32, street: 34, muscle: 29, super: 36, suv: 29 }[cfg.id] ?? 30;
+    const slalomKmh = { starter: 32, hatch: 33, sedan: 31, street: 34, muscle: 29, super: 36, hyper: 34, suv: 29, pickup: 27 }[cfg.id] ?? 30; // the long-wheelbase trucks run it slower
     const drv = new Driver(rig, path, { kmh: slalomKmh, lookahead: (s) => Math.max(3.5, s * 0.36) });
     let slip = 0, body = 0;
     const zIn = S.cones[0].z + 6, zOut = S.cones[S.cones.length - 1].z - 6;
@@ -251,14 +252,16 @@ const ids = Object.keys(results);
 const all = (fn) => ids.every((id) => fn(results[id]));
 const fmt = (fn) => ids.map((id) => `${id}:${fn(results[id])}`).join(' ');
 const cmp = (a, b, fn) => PRESETS.every((h) => { const A = results[`${h}:${a}`], B = results[`${h}:${b}`]; return !A || !B || fn(A, B); });
-check('turning circle (wall to wall) 9.5-12 m; SUV and Muscle widest, Street and Starter tightest', all((r) => r.circle >= 9.5 && r.circle <= 12) && cmp('suv', 'street', (A, B) => A.circle > B.circle) && cmp('muscle', 'starter', (A, B) => A.circle > B.circle), fmt((r) => r.circle));
+// the parking-speed lock boost: on Easy every car turns tighter than on Simulation
+const lockOk = () => !PRESETS.includes('easy') || !PRESETS.includes('simulation') || CARS.every((c) => !results[`easy:${c.id}`] || results[`easy:${c.id}`].circle < results[`simulation:${c.id}`].circle);
+check('turning circle (wall to wall) 8.5-13 m; Pickup, SUV and Muscle widest, City Hatch tightest; Easy turns tighter than Simulation', all((r) => r.circle >= 8.5 && r.circle <= 13) && cmp('pickup', 'starter', (A, B) => A.circle > B.circle) && cmp('suv', 'street', (A, B) => A.circle > B.circle) && cmp('muscle', 'starter', (A, B) => A.circle > B.circle) && cmp('starter', 'hatch', (A, B) => A.circle > B.circle) && lockOk(), fmt((r) => r.circle));
 check('reversing on full lock turns as tightly as forwards (within 1.5 m)', all((r) => Math.abs(r.reverseCircle - r.circle) < 1.5), fmt((r) => r.reverseCircle));
 check('U-turn in a 12 m street in one go, without touching either kerb', all((r) => r.uturnDone && !r.uturnKerb && r.uturnClearL > 0), fmt((r) => `${r.uturnWidth}m/${r.uturnClearL}`));
 check('parks nose-first in a 2.5 m bay between two cars: no contact, centred within 0.5 m, straight within 6 deg', all((r) => !r.parkHit && r.parkInBay && r.parkAngle < 6), fmt((r) => `${r.parkOffset}m,${r.parkAngle}deg`));
 check('reverses out of the bay on full lock without touching the parked cars', all((r) => r.reverseOutDone && !r.reverseOutHit), '');
 check('tight intersection: right turn (6.25 m radius, 18 km/h) and left turn (25 km/h) stay in lane, off the kerbs', all((r) => !r.junctionRight.kerb && !r.junctionLeft.kerb && r.junctionRight.laneExits === 0 && r.junctionLeft.laneExits === 0), fmt((r) => `${r.junctionRight.maxOffLine}/${r.junctionLeft.maxOffLine}`));
 check('turning at the intersection stays gripped (rear slip < 4 deg)', all((r) => r.junctionRight.rearSlipDeg < 4 && r.junctionLeft.rearSlipDeg < 4), fmt((r) => `${r.junctionRight.rearSlipDeg}/${r.junctionLeft.rearSlipDeg}`));
-check('tight 12 m slalom at 29-36 km/h (by car): no cones hit, rear slip < 5 deg', all((r) => r.slalom.conesHit === 0 && r.slalom.rearSlipDeg < 5), fmt((r) => `${r.slalom.kmh}kmh:${r.slalom.conesHit}/${r.slalom.rearSlipDeg}`));
+check('tight 12 m slalom at 27-36 km/h (by car): no cones hit, rear slip < 5 deg', all((r) => r.slalom.conesHit === 0 && r.slalom.rearSlipDeg < 5), fmt((r) => `${r.slalom.kmh}kmh:${r.slalom.conesHit}/${r.slalom.rearSlipDeg}`));
 check('high-speed corner at ~82% of grip: stays in its lane, no slide or spin', all((r) => r.sweeper.maxOffCentre < r.sweeper.laneHalf && !r.sweeper.spun && r.sweeper.rearSlipDeg < 5), fmt((r) => `${r.sweeper.kmh}kmh,${r.sweeper.maxOffCentre}m,${r.sweeper.rearSlipDeg}deg`));
 check('uneven road at 60 km/h: holds its line (< 0.5 m), no yaw kick (< 5 deg/s), never bottoms out', all((r) => r.rough[60].offM < 0.5 && r.rough[60].yawDegS < 5 && r.rough[60].bottomSteps === 0), fmt((r) => `${r.rough[60].offM}m,${r.rough[60].yawDegS}`));
 check('uneven road at 90 km/h: holds its line, stays upright; over the crests it may go light and touch the bump stops briefly (< 0.25 s)', all((r) => r.rough[90].offM < 0.5 && r.rough[90].yawDegS < 5 && r.rough[90].minUp > 0.98 && r.rough[90].bottomSteps * (1 / 120) < 0.25), fmt((r) => `${r.rough[90].airS}s/${r.rough[90].bottomSteps}`));

@@ -20,7 +20,7 @@ await page.evaluate(() => { try { localStorage.clear(); } catch {} });
 await page.click('#btn-start');
 await page.waitForTimeout(1500);
 
-const ids = ['starter', 'street', 'muscle', 'super', 'suv'];
+const ids = await page.evaluate(() => window.__cruise.garageCars.map((c) => c.id));
 const stats = {};
 for (const id of ids) {
   const buildMs = await page.evaluate((id) => { const t0 = performance.now(); window.__cruise.setPlayerCar(id); return performance.now() - t0; }, id);

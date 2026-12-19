@@ -14,7 +14,7 @@ export class EngineAudio {
 
   /** Engine character for the current car (cylinder count sets the firing frequency). */
   setProfile(p = {}) {
-    this.profile = { cylinders: 4, tone: 1, gain: 1, sub: 0.45, bright: 0.06, rumble: 0, ...p };
+    this.profile = { cylinders: 4, tone: 1, gain: 1, sub: 0.45, bright: 0.06, rumble: 0, turbo: 0, whine: 0, ...p };
     this.applyProfile();
   }
 
@@ -69,6 +69,22 @@ export class EngineAudio {
       osc.start();
       return { osc, mult: o.mult, gain: g };
     });
+    // Turbo whistle (spools with rpm and throttle) and an electric-motor whine (follows road speed):
+    // both are quiet sine tones mixed straight into the car bus; the car's profile sets how loud.
+    const tone = (type) => {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      osc.connect(g);
+      g.connect(this.vehicleBus);
+      osc.start();
+      return { osc, g };
+    };
+    this.turbo = tone('sine');
+    this.whine = tone('triangle');
+    this.spool = 0;
+
     // V8-style burble: slow amplitude wobble of the engine note.
     this.lfo = ctx.createOscillator();
     this.lfoDepth = ctx.createGain();
@@ -415,6 +431,23 @@ export class EngineAudio {
     this.engineGain.gain.setTargetAtTime(eg, t, dead ? 0.25 : misfire ? 0.01 : 0.04);
     if (misfire && !this.wasMisfire && thr > 0.2) this.noiseBurst(0.06, 0.12, 'lowpass', 900); // backfire pop
     this.wasMisfire = misfire;
+
+    // Turbo: spool follows throttle x rpm with lag; lifting off at high boost gives a blow-off hiss.
+    const redline = vehicle.cfg?.redlineRpm || 7000;
+    const spoolTarget = dead ? 0 : thr * Math.min(1, Math.max(0, (rpm - 1500) / (redline * 0.55)));
+    const lastSpool = this.spool;
+    this.spool += (spoolTarget - this.spool) * (spoolTarget > this.spool ? 0.05 : 0.2);
+    if (p.turbo) {
+      this.turbo.osc.frequency.setTargetAtTime(1800 + this.spool * 3200 + rpm * 0.12, t, 0.05);
+      this.turbo.g.gain.setTargetAtTime(p.turbo * 0.022 * this.spool * this.spool, t, 0.05);
+      if (lastSpool > 0.6 && spoolTarget < 0.15) { this.noiseBurst(0.28, 0.05 * p.turbo, 'highpass', 2600, 0.7); this.spool = 0.2; }
+    } else this.turbo.g.gain.setTargetAtTime(0, t, 0.05);
+    // Electric whine: rises with road speed, louder under load (hybrid / EV drive).
+    if (p.whine) {
+      const kmh = Math.abs(vehicle.speed || 0) * 3.6;
+      this.whine.osc.frequency.setTargetAtTime(260 + kmh * 16, t, 0.04);
+      this.whine.g.gain.setTargetAtTime(dead ? 0 : p.whine * (0.006 + 0.016 * thr) * Math.min(1, kmh / 20 + 0.15), t, 0.06);
+    } else this.whine.g.gain.setTargetAtTime(0, t, 0.05);
 
     // Nitro sounds
     const boosting = !!vehicle.nitro?.active;

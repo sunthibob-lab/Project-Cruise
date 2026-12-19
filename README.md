@@ -2,7 +2,7 @@
 
 A low-poly 3D city driving game for the browser. It uses **Three.js** for rendering, **Rapier** for rigid-body physics and **Vite** for the dev environment.
 
-Drive one of five cars through a procedural city with signalled junctions, AI traffic (seven vehicle types), pedestrians, parked cars, bus stops and police. Crashes damage the car realistically, nitro gives a boost, fuel runs down as you drive, and a GPS with a minimap and a full map routes you to fuel stations, repair shops, a car wash, parking and garages around the city. A garage lets you swap cars, paint, wheels and favourites. Menus, settings and key remapping work with mouse, keyboard and an Xbox / standard controller, and everything you choose is saved in the browser. Everything runs client-side; there is no server, account or API key.
+Drive one of nine cars through a procedural city with signalled junctions, AI traffic (seven vehicle types), pedestrians, parked cars, bus stops and police. Crashes damage the car realistically, nitro gives a boost, fuel runs down as you drive, and a GPS with a minimap and a full map routes you to fuel stations, repair shops, a car wash, parking and garages around the city. A garage lets you swap cars, paint, wheels and favourites. Menus, settings and key remapping work with mouse, keyboard and an Xbox / standard controller, and everything you choose is saved in the browser. Everything runs client-side; there is no server, account or API key.
 
 ## Quick start
 
@@ -21,7 +21,7 @@ Headless tests run in plain Node and need nothing else:
 
 ```bash
 npm run test:physics        # vehicle dynamics bench (19 checks)
-npm run test:cars           # all five garage cars: top speed, 0-100, braking, grip, nitro (42)
+npm run test:cars           # all nine garage cars: top speed, 0-100, braking, grip, nitro (42)
 npm run test:damage         # crash & damage physics (47)
 npm run test:traffic        # traffic soak (CARS=30 MINUTES=3 SEED=1; LITE=0 disables simplified physics)
 npm run test:traffic-ai     # wrecks, ramming, pedestrians, parked cars, bus stops, passengers, cost
@@ -109,8 +109,8 @@ src/
   vehicle/TireModel.js    combined-slip normalized Pacejka tire curve
   vehicle/Drivetrain.js   engine torque curve, clutch, gearbox (auto/manual), engine braking
   vehicle/VehicleConfig.js all tuning values for a car
-  vehicle/Cars.js         the five garage cars: physics configs, nitro, sound, paint colours
-  vehicle/CarDesigns.js   the five original body designs: shell curves, cabin, interior, wheels, lights and trim
+  vehicle/Cars.js         the nine garage cars: physics configs, nitro, sound, paint colours
+  vehicle/CarDesigns.js   the nine original body designs: shell curves, cabin, interior, wheels, lights and trim
   vehicle/CarBody.js      procedural lofted body, greenhouse (glass, pillars, roof), wheel arches, panels on the surface
   vehicle/CarParts.js     reflection map, materials, detailed wheels, seats, steering wheel, gauge textures
   vehicle/CarVisual.js    builds a car from its design, driven only by the physics state (lights, signals, wheels)
@@ -231,6 +231,15 @@ Settings → Gameplay → **Handling preset**. **Easy is the default.** Settings
 | Countersteer assist strength | 120% | 100% | 70% (off by default) |
 | Wheelspin before traction control | 85% | 100% | 130% |
 | Grass / dirt grip deficit given back | 35% | 0 | 0 |
+| Extra steering lock at parking speed (fades out by ~32 km/h) | +10% | +5% | 0 |
+
+Turning circle at walking pace, wall to wall (`npm run test:course`, all nine cars). The parking-speed lock makes Easy about 0.5 m tighter than Simulation in every car; the City Hatch turns tightest and the Pickup Truck widest:
+
+| Preset | Hatch | Street | Starter | Super | Hyper | Sedan | Muscle | SUV | Pickup |
+|---|---|---|---|---|---|---|---|---|---|
+| Easy | 8.8 m | 9.2 m | 9.5 m | 10.2 m | 10.4 m | 10.5 m | 11.1 m | 11.3 m | 12.0 m |
+| Normal | 9.1 m | 9.4 m | 9.8 m | 10.5 m | 10.6 m | 10.8 m | 11.5 m | 11.6 m | 12.3 m |
+| Simulation | 9.4 m | 9.7 m | 10.0 m | 10.8 m | 11.0 m | 11.1 m | 11.8 m | 12.0 m | 12.7 m |
 
 Turning at speed, full key held, steady state (`HS=base,easy,normal,simulation node tests/turning-measure.mjs`; old = the tuning before this update, which AI traffic keeps):
 
@@ -314,15 +323,21 @@ Collisions with traffic trigger crash sounds through Rapier contact-force events
 
 ### Garage
 
-Five cars, each with its own physics configuration, body, wheels, engine note and paint colours. Choose from the title screen or the pause menu (Garage). Picking a car replaces the player's physics vehicle: the old body is removed, and the new car is placed upright on the ground where you were. If it doesn't fit there, it goes to the start point and nearby traffic is cleared. The chase, cockpit and hood cameras frame each car by its size.
+Nine cars, each with its own physics configuration, body, wheels, engine note and paint colours. Choose from the title screen or the pause menu (Garage). Picking a car replaces the player's physics vehicle: the old body is removed, and the new car is placed upright on the ground where you were. If it doesn't fit there, it goes to the start point and nearby traffic is cleared. The chase, cockpit and hood cameras frame each car by its size.
 
-| Car | Drive | Top speed | 0-100 km/h | Grip | 100-0 km/h | Character |
-|---|---|---|---|---|---|---|
-| Starter Coupe | FWD | 160 km/h | ~8.8 s | 0.92 g | ~38.6 m | balanced, understeers gently |
-| Street Racer | RWD | 220 km/h | ~5.4 s | 1.04 g | ~35.1 m | light, revs to 8000, quick steering |
-| Muscle Car | RWD | 200 km/h | ~5.2 s | 0.87 g | ~39.0 m | 560 Nm V8, heavy nose, loose rear |
-| Supercar | AWD | 290 km/h | ~3.4 s | 1.11 g | ~32.0 m | downforce, carbon brakes |
-| Off-Road SUV | AWD | 175 km/h | ~9.4 s | 0.87 g | ~40.1 m | long-travel suspension, all-terrain tires (0.73 g on grass vs ≤0.57 g for the others) |
+| Car | Drive | Top speed | 0-100 km/h | Grip | 100-0 km/h | Grass grip | Character |
+|---|---|---|---|---|---|---|---|
+| Starter Coupe | FWD | 159 km/h | 8.8 s | 1.04 g | 40.0 m | 0.59 g | balanced, understeers gently |
+| City Hatch | FWD | 184 km/h | 8.1 s | 1.04 g | 39.8 m | 0.59 g | small turbo four, short wheelbase: the tightest turning circle, easy to park |
+| Sport Sedan | AWD | 249 km/h | 4.4 s | 1.11 g | 36.4 m | 0.65 g | four doors, 500 Nm turbo six, planted and steady at speed |
+| Street Racer | RWD | 219 km/h | 5.5 s | 1.17 g | 35.6 m | 0.67 g | light turbo four, revs to 8000, quick steering |
+| Muscle Car | RWD | 199 km/h | 5.2 s | 0.95 g | 39.7 m | 0.55 g | 560 Nm V8, heavy nose, loose rear |
+| Supercar | AWD | 289 km/h | 3.4 s | 1.27 g | 32.6 m | 0.72 g | mid-engine V10, downforce, carbon brakes |
+| Hypercar | AWD | 329 km/h | 3.2 s | 1.31 g | 31.9 m | 0.74 g | hybrid: twin-turbo V8 plus electric torque from standstill, the most grip and downforce |
+| Off-Road SUV | AWD | 174 km/h | 9.4 s | 0.93 g | 42.4 m | 0.79 g | long-travel suspension, all-terrain tyres |
+| Pickup Truck | AWD | 179 km/h | 6.2 s | 0.93 g | 42.1 m | 0.77 g | 2.3 t, 600 Nm V8, all-terrain tyres, the toughest body |
+
+Measured by `npm run bench:cars` (the bench uses the base tyre tuning, without the Easy / Normal grip bonus). Each car also has its own engine sound: cylinder count and tone set the note, and the turbo cars (City Hatch, Sport Sedan, Street Racer, Hypercar) add a spooling whistle and a blow-off hiss when you lift; the Hypercar adds an electric whine that rises with road speed.
 
 Top speeds come from each car's gearing plus an electronic limiter. Everything else emerges from torque curves, mass, weight distribution, tires, suspension and brakes. The garage shows the measured numbers from `src/vehicle/car-stats.json`. After changing a car's tuning, run `npm run bench:cars`. `npm run test:cars` fails if the file no longer matches what the cars actually do.
 
@@ -344,8 +359,12 @@ Every car is an original procedural model (no real-world brands, logos or bought
 | Muscle Car | wide body and long hood: full-width grille with twin round lamps, chrome bumper bars, hood scoop, twin racing stripes, ducktail, full-width tail lamps, big rear tyres, tan interior |
 | Supercar | low mid-engine wedge: pointed nose, slim LED lamps, big intakes, side air intakes, engine-cover louvres, rear light bar, diffuser, quad central exhaust, active-style wing, forged wheels |
 | Off-Road SUV | boxy and tall: upright grille, square lamps, black cladding and flares, skid plate, tow hooks, side steps, roof rails and bars, tailgate spare wheel, all-terrain tyres, rear bench |
+| City Hatch | friendly modern hatchback: tall roof, short overhangs, slim swept lamps on a gloss-black band, contrast mirror caps, wrap-around tail lamps, roof spoiler over the hatch glass, teal-trimmed seats |
+| Sport Sedan | four-door saloon: upright chrome-framed grille, slim lamps, deep air dam, chrome window line, four doors with chrome handles, light strip between the tail lamps, quad exhausts, lip spoiler, leather bench |
+| Hypercar | very low with a long tail: thin lamp blades, huge side intakes, splitter with fences, hood duct, glass canopy roof with a scoop, central fin, engine-cover louvres, full-width light blade, high exhausts, swan-neck wing |
+| Pickup Truck | tall square nose with a chrome grille block, square lamps, steel-look bumpers with tow hooks, crew cab, black cladding, side steps, covered load bed with rails, cab-back light bar, tall tail lamps, all-terrain tyres |
 
-Size and cost: 38k-52k triangles per car (the SUV's tread blocks are the largest share), about 50 meshes after merging the static parts per material; a car is built when you pick it, not every frame. Only the player's car (and the garage previews) use these models; AI traffic keeps its cheap instanced models. In the headless software-rendered test browser the garage frame cost went from about 14 ms to 16 ms; that is CPU-side software GL, not a real-GPU number. `npm run test:models` (browser) checks every car's budget, lamps, glass, interior, mirrors, brake / reverse / signal lights, spinning and steering wheels, the steering wheel and the cockpit eye position.
+Size and cost: 38k-52k triangles per car (the all-terrain tread blocks are the largest share), about 50 meshes after merging the static parts per material; a car is built when you pick it, not every frame. Only the player's car (and the garage previews) use these models; AI traffic keeps its cheap instanced models. In the headless software-rendered test browser the garage frame cost went from about 14 ms to 16 ms; that is CPU-side software GL, not a real-GPU number. `npm run test:models` (browser) checks every car's budget, lamps, glass, interior, mirrors, brake / reverse / signal lights, spinning and steering wheels, the steering wheel and the cockpit eye position.
 
 ### Nitro
 

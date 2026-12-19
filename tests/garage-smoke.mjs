@@ -33,17 +33,18 @@ await page.evaluate(() => { try { localStorage.clear(); } catch {} });
 await page.click('#btn-start-garage');
 await page.waitForTimeout(800);
 await shot('g0-garage');
+const carIds = await page.evaluate(() => window.__cruise.garageCars.map((c) => c.id));
 const names = [];
-for (let i = 0; i < 5; i++) {
+for (let i = 0; i < carIds.length; i++) {
   names.push(await page.textContent('.g-name'));
   await page.waitForTimeout(650);
   await shot(`g1-car${i}`);
   await page.click('#g-next');
 }
-check('garage browses five distinct cars', new Set(names).size === 5, names.join(' | '));
+check(`garage browses ${carIds.length} distinct cars`, carIds.length >= 9 && new Set(names).size === carIds.length, names.join(' | '));
 check('garage wraps around to the first car', (await page.textContent('.g-name')) === names[0]);
 // Pick the Street Racer in its second colour.
-await page.click('#g-next');
+for (let i = 0; i < carIds.indexOf('street'); i++) { await page.click('#g-next'); await page.waitForTimeout(300); }
 await page.waitForTimeout(700);
 await page.click('.g-swatch:nth-child(2)');
 await page.waitForTimeout(200);
@@ -92,7 +93,7 @@ check('on-screen BOOST button fires the nitro', s.active, `active ${s.active}`);
 await page.keyboard.up('KeyW');
 
 // ---- Every car, swapped from the pause menu ----
-for (const target of ['starter', 'muscle', 'super', 'suv', 'street']) {
+for (const target of ['starter', 'muscle', 'hyper', 'pickup', 'super', 'suv', 'street']) {
   await page.keyboard.down('KeyS');
   await page.waitForTimeout(900);
   await page.keyboard.up('KeyS');
@@ -100,7 +101,7 @@ for (const target of ['starter', 'muscle', 'super', 'suv', 'street']) {
   await page.waitForTimeout(200);
   await page.click('#btn-garage');
   await page.waitForTimeout(300);
-  for (let i = 0; i < 5 && (await state()) && (await page.textContent('.g-name')) !== names[['starter', 'street', 'muscle', 'super', 'suv'].indexOf(target)]; i++) {
+  for (let i = 0; i < carIds.length && (await state()) && (await page.textContent('.g-name')) !== names[carIds.indexOf(target)]; i++) {
     await page.click('#g-next');
     await page.waitForTimeout(150);
   }

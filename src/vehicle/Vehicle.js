@@ -388,6 +388,9 @@ export class Vehicle {
     const crossing = target * this.steerInput < 0;
     const returning = Math.abs(target) < Math.abs(this.steerInput) || crossing;
     const hp = this.hp;
+    // Parking lock: at walking pace the preset may allow a little more lock (tighter U-turns and parking);
+    // it fades out completely by ~32 km/h, so it never changes how the car turns at speed.
+    const lockMax = c.maxSteerAngle * (1 + ((hp.lockBoost ?? 1) - 1) * clamp(1 - (speed - 3) / 6, 0, 1));
     const buildRate = THREE.MathUtils.lerp(c.steerSpeed, c.steerSpeedHighSpeed * hp.steerRateHigh, speedT) / c.maxSteerAngle;
     const rate = returning
       ? c.steerReturnSpeed * (1 + 0.6 * speedT) * (crossing ? 1.35 : 1) * (inp.steerReturn ?? 1) * hp.steerReturn
@@ -423,7 +426,7 @@ export class Vehicle {
     const frontSlip = w0.contact && w1.contact ? (Math.abs(w0.slipAngle) + Math.abs(w1.slipAngle)) / 2 : 0;
     const usOver = this.driftAssist < 0.05 && this.handbrake < 0.1 && speed > 4 && Math.abs(this.rearSlipAngle) < 0.1 ? Math.max(0, frontSlip - c.tire.peakSlipAngle * 1.1) * hp.understeerAssist : 0;
     // The lock limit moves at a steady rate (not in one jump) so the assist cannot make the wheel hunt.
-    const usTarget = usOver > 0.002 ? Math.max(Math.abs(this.steerAngle) - usOver * 0.6, c.maxSteerAngle * 0.25) : c.maxSteerAngle;
+    const usTarget = usOver > 0.002 ? Math.max(Math.abs(this.steerAngle) - usOver * 0.6, c.maxSteerAngle * 0.25) : lockMax;
     if (usOver > 0.002) this.understeerCap = Math.min(this.understeerCap, Math.abs(this.steerAngle) + 0.01); // hold the lock first
     this.understeerCap = moveToward(this.understeerCap, usTarget, dt * (usTarget < this.understeerCap ? 0.9 : 0.6));
     // Countersteering: the speed-sensitive limit above is about not overdriving the FRONT tyres in a normal turn.
@@ -432,7 +435,7 @@ export class Vehicle {
     // player without the countersteer assist could not catch a slide at speed however quickly they reacted.
     const slideK = clamp((Math.abs(this.rearSlipAngle) - 0.05) / 0.1, 0, 1);
     const counterCap = shaped * this.rearSlipAngle > 0 ? slideK * Math.min(c.maxSteerAngle, Math.abs(this.rearSlipAngle) * 1.15 + c.tire.peakSlipAngle) : 0;
-    const maxSteer = Math.min(c.maxSteerAngle, Math.max(Math.min(gripLimited, this.understeerCap), counterCap)) * (0.75 + 0.25 * this.steerFactor);
+    const maxSteer = Math.min(lockMax, Math.max(Math.min(gripLimited, this.understeerCap), counterCap)) * (0.75 + 0.25 * this.steerFactor);
     let angle = -shaped * maxSteer; // +input = right = negative yaw
     // Direct steering-angle command (AI drivers): goes through the same rack-speed
     // limit and Ackermann geometry, just bypasses the keyboard smoothing.
@@ -479,7 +482,7 @@ export class Vehicle {
     this.rearSlipGrowth = dt > 0 ? (Math.abs(this.rearSlipAngle) - Math.abs(this._prevRearSlip ?? this.rearSlipAngle)) / dt : 0;
     this._prevRearSlip = this.rearSlipAngle;
     this.driftAssist += (driftTarget - this.driftAssist) * Math.min(1, dt * 8);
-    angle = clamp(angle, -c.maxSteerAngle, c.maxSteerAngle);
+    angle = clamp(angle, -lockMax, lockMax);
     // Steering rack speed limit (slower at speed: the rack is heavier and the car is heavier).
     this.steerAngle = moveToward(this.steerAngle, angle, dt * (directSteer ? 7 : 8 - 2.5 * speedT) * this.steerFactor);
 

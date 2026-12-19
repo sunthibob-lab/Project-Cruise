@@ -26,6 +26,7 @@ export const HANDLING = {
     downforce: 2.2, // aero downforce at speed (x the car's own): more grip the faster you go
     gripMargin: 1.0, // fraction of the front tyres' grip the steering lock may ask for
     hiSpeedAllowance: 1.5, // slip-angle allowance kept at high speed (x the car's own): turns properly when fast
+    lockBoost: 1.1, // extra steering lock at parking speed (fades out by ~32 km/h): tighter U-turns and parking
     steerRateHigh: 1.7, // key build rate at speed: no lag before the car turns
     steerReturn: 1.2, // self-centring
     understeerAssist: 1.3, // how hard the lock is eased back when the fronts are past their peak
@@ -52,6 +53,7 @@ export const HANDLING = {
     downforce: 1.5,
     gripMargin: 0.98,
     hiSpeedAllowance: 1.25,
+    lockBoost: 1.05,
     steerRateHigh: 1.35,
     steerReturn: 1.05,
     understeerAssist: 1,
