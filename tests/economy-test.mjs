@@ -23,13 +23,13 @@ const TIME = {}; // id -> { gold, silver }
 for (const e of EVENTS) {
   if (e.course && e.type !== 'speed') {
     const ideal = new Track(e.course.corners, e.course).idealTime(1, 3.6, 46) * (e.laps || 1);
-    TIME[e.id] = { gold: ideal * 1.12, silver: ideal * 1.3 };
+    TIME[e.id] = { gold: ideal * 1.12, silver: ideal * 1.3, bronze: ideal * 1.55 };
   } else if (e.type === 'speed') {
     const ideal = new Track(e.course.corners, e.course).idealTime(1, 3.6, 46);
-    TIME[e.id] = { gold: ideal * 1.12, silver: ideal * 1.3 };
-  } else if (e.type === 'drift') TIME[e.id] = { gold: e.duration, silver: e.duration };
-  else if (e.type === 'dodge') TIME[e.id] = { gold: e.medals.gold, silver: e.medals.silver };
-  else if (e.type === 'delivery') TIME[e.id] = { gold: 750 / 14, silver: 750 / 11 }; // a typical 750 m route
+    TIME[e.id] = { gold: ideal * 1.12, silver: ideal * 1.3, bronze: ideal * 1.55 };
+  } else if (e.type === 'drift') TIME[e.id] = { gold: e.duration, silver: e.duration, bronze: e.duration };
+  else if (e.type === 'dodge') TIME[e.id] = { gold: e.medals.gold, silver: e.medals.silver, bronze: e.medals.bronze };
+  else if (e.type === 'delivery') TIME[e.id] = { gold: 750 / 14, silver: 750 / 11, bronze: 750 / 9 }; // a typical 750 m route
 }
 const DELIVERY = (pace) => { // the pay formula in EventManager.finish for a 750 m route, full cargo
   const R = EVENTS.find((e) => e.type === 'delivery').rewards, L = 750, limit = L / 11 + 25;
@@ -45,6 +45,7 @@ check('every event pays within 15% of the median per minute at gold pace', perMi
 check('... and the median is $650-850 a minute', median >= 650 && median <= 850);
 check('races against AI pay at least as well as solo time trials', perMin.find((p) => p.id === 'downtown-dash').v >= perMin.find((p) => p.id === 'ring-trial').v);
 check('medals pay gold > silver > bronze on every event', EVENTS.filter((e) => e.type !== 'delivery').every((e) => tierReward(e, 'gold') > tierReward(e, 'silver') && tierReward(e, 'silver') > tierReward(e, 'bronze')));
+check('a flat medal curve: silver pays 65-75% of gold, bronze 45-55% (casual players still progress)', EVENTS.filter((e) => e.type !== 'delivery').every((e) => { const g = tierReward(e, 'gold'), s = tierReward(e, 'silver') / g, b = tierReward(e, 'bronze') / g; return s >= 0.65 && s <= 0.75 && b >= 0.45 && b <= 0.55; }));
 
 // ---- 2. First-medal bonuses ----
 {
@@ -103,13 +104,17 @@ check('medals pay gold > silver > bronze on every event', EVENTS.filter((e) => e
 // A player drives the eight events in turn (plus TRAVEL between them), always at the same medal,
 // and buys the next car on the list as soon as they can. Skill cash: $/s while travelling.
 // It's a model with stated assumptions, not a playtest; it keeps prices and prizes in proportion.
+// Measured in the playtest (tests/playtest-economy.mjs): a tank lasts about 15 minutes of event driving,
+// and crashes in traffic wear the car down, so every 15 minutes there is a ~70 s stop to refuel / repair.
+const SERVICE_EVERY = 15 * 60, SERVICE_TIME = 70;
 function pace(tier, skillPerSec) {
   const order = ['hatch', 'street', 'muscle', 'sedan', 'super', 'hyper'];
   const best = {}, bought = {};
-  let money = 0, t = 0, next = 0;
+  let money = 0, t = 0, next = 0, lastService = 0;
   for (let lap = 0; lap < 60 && next < order.length; lap++) {
     for (const e of EVENTS) {
       t += TIME[e.id][tier] + OVERHEAD + TRAVEL;
+      if (t - lastService > SERVICE_EVERY) { t += SERVICE_TIME; lastService = t; }
       money += prize(e, tier) + skillPerSec * TRAVEL;
       if (e.type !== 'delivery') { money += firstMedalBonus(e, best[e.id], tier); best[e.id] = tier; }
       while (next < order.length && money >= CAR_PRICES[order[next]]) { money -= CAR_PRICES[order[next]]; bought[order[next]] = t / 60; next++; }
@@ -117,13 +122,14 @@ function pace(tier, skillPerSec) {
   }
   return bought;
 }
-const typical = pace('silver', 1), skilled = pace('gold', 2);
+const casual = pace('bronze', 0.5), typical = pace('silver', 1), skilled = pace('gold', 2);
 console.log('\nminutes of play to buy each car in turn (model):');
-for (const id of Object.keys(typical)) console.log(`  ${id.padEnd(7)} typical (silver) ${typical[id].toFixed(0).padStart(4)} min   skilled (gold) ${skilled[id].toFixed(0).padStart(4)} min`);
+for (const id of Object.keys(typical)) console.log(`  ${id.padEnd(7)} casual (bronze) ${casual[id].toFixed(0).padStart(4)} min   typical (silver) ${typical[id].toFixed(0).padStart(4)} min   skilled (gold) ${skilled[id].toFixed(0).padStart(4)} min`);
 check('typical player: first car (City Hatch) within 15 minutes', typical.hatch <= 15, `${typical.hatch.toFixed(1)} min`);
 check('typical player: a mid-range car (Muscle Car) within the first hour', typical.muscle <= 60, `${typical.muscle.toFixed(0)} min`);
 check('typical player: Supercar after 2-4 hours', typical.super >= 120 && typical.super <= 240, `${(typical.super / 60).toFixed(1)} h`);
 check('typical player: Hypercar after 4-7 hours', typical.hyper >= 240 && typical.hyper <= 420, `${(typical.hyper / 60).toFixed(1)} h`);
+check('casual player (bronze): Hypercar within 10 hours, first car within 15 minutes', casual.hyper <= 600 && casual.hatch <= 15, `${(casual.hyper / 60).toFixed(1)} h, ${casual.hatch.toFixed(0)} min`);
 check('a skilled player (gold) gets there clearly faster, but not in under 2 hours', skilled.hyper < typical.hyper * 0.8 && skilled.hyper > 120, `${(skilled.hyper / 60).toFixed(1)} h`);
 
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nAll economy checks passed');

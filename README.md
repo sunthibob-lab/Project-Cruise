@@ -108,7 +108,7 @@ In menus: arrow keys / D-pad / left stick move, Enter / A select, Esc / B back, 
 - **HUD** (dark translucent panels with yellow key chips): an objective card top left (the running event, a police pursuit, the GPS route or free roam), handling and camera chips top centre, money and a MENU button top right, a rectangular heading-up minimap with the district name bottom left, a speed panel bottom centre (gear with AUTO / MAN and reverse, big speed in km/h or mph, turn signals, ABS / TCS lights, a slim fuel bar with range and low / empty warnings, and a segmented RPM bar that turns amber, then red, and flashes at the shift point), the boost panel beside it, and key hints bottom right (slide, rear view, reset, help; they follow your key bindings). The condition panel under the money opens up only when the car is damaged. It scales with the HUD size setting and has layouts for small, short and phone-sized screens.
 - **Skill cash**: driving tricks read from the real car state pay money. POWER SLIDE (body slip over ~11° at speed) and TOP SPEED (over 150 km/h, for the first 8 s of a run; it re-arms after 4 s below 150) pay by the second, BIG AIR pays for time with all four wheels off the ground, and a NEAR MISS (passing a traffic car within 1 m at speed without touching it) pays $20. Tricks chain into a combo shown above the speed panel; each new trick raises the multiplier (up to x5), and the combo is banked 2.5 s after the last one. A crash, or landing a jump on the roof or side, loses it. Money is saved in `localStorage` separately from the settings.
 - **Activities**: eight events around the map, each with a glowing marker (light column, ring and a floating name card) and an icon on the minimap and the full map (where picking one sets the GPS to it). Drive into the ring, slow down and press F / D-pad ↑ for the event card (description, medal targets or prizes, your best), then Start. Courses start with a 3-2-1 countdown with the car held; yellow checkpoint gates stand across the road (the next one bright, the one after faint) and the minimap draws the course ahead. R puts you back at the last checkpoint. An event panel under the money shows the position / time / score and what you need for the next medal, and big banners call out checkpoints, laps and camera speeds. The pause menu can restart or abandon an event.
-  - **Downtown Dash** (street race): 2 laps of a 1 km downtown loop against three AI rivals. **Coast Loop GP** (street race): a lap of the 4.3 km Coast Highway against three rivals. Prizes $1,800 / $1,100 / $600 / $250 and $2,000 / $1,200 / $650 / $250 by position.
+  - **Downtown Dash** (street race): 2 laps of a 1 km downtown loop against three AI rivals. **Coast Loop GP** (street race): a lap of the 4.3 km Coast Highway against three rivals. Prizes $1,800 / $1,250 / $900 / $250 and $2,000 / $1,400 / $1,000 / $250 by position.
   - **Neon Sprint** (checkpoint race, point to point over the canal) and **Ring Road Time Trial** (a lap of the ring road): gold / silver / bronze times, worked out from each course's ideal time.
   - **Coast Speed Trap**: three speed cameras on the highway; your speeds through them are added up (60 s).
   - **Ironworks Drift**: 60 s of drift points on the Ironworks streets; a long slide builds a multiplier up to x3, a crash or leaving the district loses the slide in progress.
@@ -445,18 +445,42 @@ All prices and payouts are in `src/game/Economy.js` (event prizes are with the e
 - **Every event pays about the same per minute** at gold pace, counting 20 s for the countdown and results: $700-790 a minute (Downtown Dash $781, Coast Loop GP $789, Neon Sprint $716, Ring Road $696, Speed Trap $773, Drift $750, Rush Hour $764). Before, the Speed Trap paid twice what the Ring Road did ($1,424 against $610 a minute), so repeating it was the only sensible way to earn.
 - **First medals pay double**, so trying every event is the quickest start. The one-off bonuses add up to $8,800 at gold.
 - **Holding top speed** only pays for 8 s per run. Before, cruising the highway at 300 km/h with a x5 multiplier paid about $2,400 a minute for as long as you didn't crash.
+- **A flat medal curve**: silver pays about 70% of gold and bronze about 50% (before: about 65% and 35%), so casual players, who mostly win bronze, still progress at a reasonable pace.
 - **Cars are cheaper** (everything together, every upgrade included, is $284k instead of about $380k), and upgrades cost less, so tuning the Hypercar fully costs half the car ($24,800).
 
-Pacing model: the player drives the eight events in turn, with 45 s of driving between markers and some skill cash on the way, always at the same medal, buying the next car as soon as they can. This is a model with stated assumptions, not a playtest, and real players will mix events and free-roaming.
+Pacing model: the player drives the eight events in turn, with 45 s of driving between markers and some skill cash on the way, always at the same medal, buying the next car as soon as they can, and stopping for ~70 s every 15 minutes to refuel or repair (measured in the playtest below). This is a model, not a human playtest, and real players will mix events and free-roaming.
 
-| Car | Typical player (silver) | Skilled player (gold) |
+| Car | Casual (bronze) | Typical (silver) | Skilled (gold) |
+|---|---|---|---|
+| City Hatch | 10 min | 7 min | 6 min |
+| Street Racer | 36 min | 20 min | 11 min |
+| Muscle Car | 1.6 h | 57 min | 33 min |
+| Sport Sedan | 2.8 h | 1.7 h | 1.0 h |
+| Supercar | 5.2 h | 3.3 h | 2.0 h |
+| Hypercar | 9.2 h | 5.8 h | 3.7 h |
+
+##### Playtest (`node tests/playtest-economy.mjs`, needs `npm run dev`)
+
+The script plays a fresh save in the real page with traffic on: the AI racer's driver drives the player's real physics car through all eight events and between the markers, and the script records what was really paid and how long it took. Rendering is skipped during the run (timing is by simulated time, so results are the same; it lets the software-rendered test browser run at real speed).
+
+| Event | Starter Coupe | Street Racer |
 |---|---|---|
-| City Hatch | 7 min | 6 min |
-| Street Racer | 21 min | 11 min |
-| Muscle Car | 58 min | 30 min |
-| Sport Sedan | 1.8 h | 57 min |
-| Supercar | 3.3 h | 1.9 h |
-| Hypercar | 5.9 h | 3.4 h |
+| Downtown Dash | 3rd, 132 s | 3rd, 185 s |
+| Neon Sprint | silver 65 s (one run), no medal 83 s (another) | gold, 58 s |
+| Ring Road Time Trial | bronze, 167 s | no medal, 191 s (car at 46% after a crash) |
+| Coast Speed Trap | bronze, 53 s (386 km/h) | silver, 45 s (426 km/h) |
+| Harbor Courier | not finished by the bot | $1,010 in 52 s |
+| Coast Loop GP | 3rd, 202 s | 3rd, 181 s |
+| Ironworks Drift, Rush Hour Dodger | 0: the bot can't drift or look for near misses | 0 |
+
+First pass through every event, including first-medal bonuses: Starter Coupe $4,630 in 22 minutes ($210 a minute), Street Racer $7,530 in 23 minutes ($331 a minute).
+
+What it showed:
+- **Event and travel times match the model.** Events took about as long as the model's silver times, and drives between markers averaged 57-62 km/h in traffic (shorter than the 45 s assumed).
+- **The bot plays like a casual player.** It mostly won bronze or 3rd, which is why the medal curve was flattened (above).
+- **Fuel and damage cost time.** A full tank lasted about 15 minutes of event driving (the Street Racer used 84% in 13 minutes), and crashes in traffic wore the car down to an engine failure once. Both are free to fix, but they take a stop, now counted in the pacing model.
+- **Not measured:** drift and near-miss events (the bot can't do them), and how much skill cash a human earns between events (the bot earned $0-100 per leg).
+- **Bot limits, not game bugs:** after a crash in traffic, the bot can't reverse out, and a route that starts at a marker off the street grid (the highway link roads) can fail; in both cases the script places the car at the next marker and says so.
 
 ### Car models
 

@@ -47,6 +47,7 @@ await G((car) => {
   // Rendering does not change the simulation (timing is by simulated time); skipping it lets the
   // software-rendered test browser run the game at real time.
   g.renderer.render = () => {};
+  window.carState = () => { const v = g.vehicle; return { condition: Math.round(v.damage.overall * 100), failed: v.damage.failed, reason: v.damage.failReason || '', fuel: v.fuel?.percent }; };
   if (car !== 'starter') { g.career.owned.add(car); g.setPlayerCar(car, g.carColor(car)); }
   // The autopilot hook: a RaceDriver steering and driving the player's car every physics step.
   const ctx = { agents: g.traffic.agents, place: () => false };
@@ -79,6 +80,14 @@ const marker = (id) => G((id) => { const pl = window.__cruise.events.places.find
 
 /** Drive from where the car is to an event marker along the GPS route, in traffic; returns the leg. */
 async function travel(id) {
+  const st = await G(() => window.carState());
+  let service = 0;
+  if (st.failed || st.condition < 35 || st.fuel < 15) {
+    // A player would drive to a repair shop / fuel station: count a 60 s detour plus the service itself.
+    await G(() => { const g = window.__cruise; g.repairVehicle(); g.vehicle.fuel?.refill?.(); if (g.vehicle.fuel && !g.vehicle.fuel.refill) g.vehicle.fuel.litres = g.vehicle.fuel.cfg.tank; });
+    service = 60 + 8;
+    log(`  service before the leg (${JSON.stringify(st)}): counted ${service} s`);
+  }
   const to = await marker(id);
   const leg = await G((to) => {
     const g = window.__cruise, p = g.vehicle.position;
@@ -93,7 +102,7 @@ async function travel(id) {
     driven = await waitSimUntil((to) => { const p = window.__cruise.vehicle.position; return Math.hypot(p.x - to.x, p.z - to.z) < 18; }, Math.max(60, leg.length / 5), 1500000, to);
     await stopCar();
   }
-  if (!driven && leg) log('  leg not finished:', JSON.stringify(await G((to) => { const g = window.__cruise, p = g.vehicle.position; return { left: Math.round(Math.hypot(p.x - to.x, p.z - to.z)), speed: g.vehicle.forwardSpeed.toFixed(1), stuck: g.__auto?.stuck }; }, to)));
+  if (!driven && leg) log('  leg not finished:', JSON.stringify(await G((to) => { const g = window.__cruise, p = g.vehicle.position; return { left: Math.round(Math.hypot(p.x - to.x, p.z - to.z)), speed: g.vehicle.forwardSpeed.toFixed(1), ...carState() }; }, to)));
   const t = (await sim()) - t0, m1 = await money();
   // Markers on the highway link roads are off the street grid: finish the leg by placing the car.
   await G((id) => {
@@ -102,7 +111,7 @@ async function travel(id) {
     g.cameraRig.initialized = false;
   }, id);
   await waitSim(0.5);
-  return { to: id, metres: Math.round(leg?.length || 0), seconds: +t.toFixed(1), reached: driven, skillCash: m1.earned - m0.earned };
+  return { to: id, metres: Math.round(leg?.length || 0), seconds: +t.toFixed(1), reached: driven, skillCash: m1.earned - m0.earned, service, before: st };
 }
 
 /** Start the event at the marker the car is in; returns once it is running. */
@@ -163,15 +172,20 @@ for (const id of EVENTS) {
     await autopilot(PACE, d.route, { offset: 4 });
     await waitSimUntil((dest) => { const p = window.__cruise.vehicle.position; return Math.hypot(p.x - dest.x, p.z - dest.z) < 22 || !window.__cruise.events.run; }, 200, 1500000, d.dest);
     await stopCar();
+    // The bot stops near the drop-off, not always inside the ring: put it in the ring (the last few metres).
+    if (!(await waitSimUntil(() => !!document.querySelector('#dialog.show #btn-result-continue'), 2))) {
+      await G((dest) => { const g = window.__cruise; if (g.events.run) g.vehicle.reset(new g.vehicle.position.constructor(dest.x, 1, dest.z), dest.yaw); }, d.dest);
+      note = 'bot placed in the drop-off ring for the last metres';
+    }
     r = await result(15);
   } else {
     await autopilot(PACE);
     r = await result(400);
   }
   const t = (await sim()) - t0, m1 = await money();
-  const row = { id, type, seconds: +t.toFixed(1), title: r?.title || 'not finished', reward: r?.reward || 0, bonus: r?.bonus || 0, paid: m1.earned - m0.earned, note };
+  const row = { id, type, seconds: +t.toFixed(1), title: r?.title || 'not finished', reward: r?.reward || 0, bonus: r?.bonus || 0, paid: m1.earned - m0.earned, note, lines: r?.lines || [], after: await G(() => window.carState()) };
   report.events.push(row);
-  log(`${id}: ${row.title} in ${row.seconds} s, paid $${row.paid} (prize $${row.reward - row.bonus} + bonus $${row.bonus}) ${note}`);
+  log(`${id}: ${row.title} in ${row.seconds} s, paid $${row.paid} (prize $${row.reward - row.bonus} + bonus $${row.bonus}) ${note} · car ${JSON.stringify(row.after)}\n    ${row.lines.join(" | ")}`);
   await waitSim(0.5);
 }
 report.totalSim = +((await sim()) - tStart).toFixed(1);
