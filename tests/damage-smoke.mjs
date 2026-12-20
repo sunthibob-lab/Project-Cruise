@@ -35,6 +35,8 @@ const waitFor = async (fn, arg, timeout = 30000) => {
 
 await page.goto(url);
 await page.waitForSelector('#btn-start:not([disabled])', { timeout: 60000 });
+// The garage part swaps to another car: own them all (buying is covered by career-smoke).
+await page.evaluate(() => { const g = window.__cruise; for (const c of g.garageCars) g.career.owned.add(c.id); });
 await page.evaluate(() => { try { localStorage.clear(); } catch {} });
 await page.click('#btn-start');
 await page.waitForTimeout(500);

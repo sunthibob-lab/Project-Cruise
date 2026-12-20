@@ -28,6 +28,8 @@ const state = () => page.evaluate(() => {
 await page.goto(url);
 await page.waitForSelector('#btn-start:not([disabled])', { timeout: 60000 });
 await page.evaluate(() => { try { localStorage.clear(); } catch {} });
+// This test is about browsing and swapping: own every car (buying is covered by career-smoke).
+await page.evaluate(() => { const g = window.__cruise; for (const c of g.garageCars) g.career.owned.add(c.id); });
 
 // ---- Garage from the title screen ----
 await page.click('#btn-start-garage');

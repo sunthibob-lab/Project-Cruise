@@ -44,7 +44,9 @@
     "test:events": "node tests/events-smoke.mjs",
     "test:race": "node tests/race-test.mjs",
     "test:highway": "node tests/highway-traffic-test.mjs",
-    "test:city-life": "node tests/city-life-smoke.mjs"
+    "test:city-life": "node tests/city-life-smoke.mjs",
+    "test:career": "node tests/career-test.mjs",
+    "test:career-browser": "node tests/career-smoke.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

@@ -805,3 +805,48 @@ kbd {
   #banner b { font-size: 22px; }
 }
 @media (max-height: 560px) { #event { top: 62px; } #countdown { font-size: 80px; } }
+
+/* ---- Garage: career, prices, upgrades (Stage 6) ---- */
+.g-career { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-left: 18px; font-size: 12px; letter-spacing: 1px; color: rgba(255,255,255,0.7); font-variant-numeric: tabular-nums; }
+.g-career > span { background: var(--panel); border: 1px solid rgba(255,255,255,0.08); border-radius: 999px; padding: 5px 12px; backdrop-filter: blur(6px); }
+.g-career .g-cash { color: #ffd23d; font-weight: 800; font-size: 14px; }
+.g-career .g-lvl { display: inline-flex; align-items: center; gap: 8px; }
+.g-career .g-lvl b { color: var(--accent); }
+.g-career .g-lvl i { display: inline-block; width: 54px; height: 5px; border-radius: 3px; background: rgba(255,255,255,0.15); overflow: hidden; }
+.g-career .g-lvl em { display: block; height: 100%; background: var(--accent); }
+.g-price { margin: -6px 0 12px; font-size: 14px; letter-spacing: 1px; }
+.g-price b { font-weight: 900; font-size: 18px; color: #ffd23d; }
+.g-price.owned b { color: #3ddc84; font-size: 12px; letter-spacing: 3px; padding: 3px 9px; border-radius: 6px; background: rgba(61,220,132,0.14); }
+.g-price.short b { color: #ff8a6a; }
+.g-price small { color: rgba(255,255,255,0.55); font-size: 12px; margin-left: 6px; }
+.g-bar { display: flex; }
+.g-bar em { display: block; height: 100%; background: linear-gradient(90deg, #ffd23d, #ff9a3d); transition: width 0.45s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.g-stat.upgraded .g-stat-top b { color: #ffd23d; }
+.g-tune { background: var(--panel); border: 1px solid rgba(255,255,255,0.08); border-radius: 18px; padding: 14px 18px; backdrop-filter: blur(8px); }
+@media (min-width: 901px) {
+  /* Wide screens: its own card under the car, so the info panel doesn't have to scroll. */
+  .g-tune { position: fixed; right: 24px; bottom: 44px; width: min(420px, 34vw); }
+}
+.g-up-label { display: block; }
+.g-ups { display: grid; gap: 6px; margin-top: 8px; }
+.g-up { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 10px; background: rgba(255,255,255,0.04); border: 1px solid transparent; }
+.g-up.sel { border-color: var(--accent); }
+.g-up.pop { animation: gUpPop 0.5s ease-out; }
+@keyframes gUpPop { 30% { background: rgba(255,210,61,0.25); } }
+.g-up-name { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.g-up-name b { font-size: 13px; }
+.g-up-name small { font-size: 11px; color: rgba(255,255,255,0.5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.g-pips { display: flex; gap: 4px; }
+.g-pips i { width: 14px; height: 6px; border-radius: 2px; background: rgba(255,255,255,0.15); }
+.g-pips i.on { background: #ffd23d; }
+.g-up-buy { padding: 5px 10px; font-size: 12px; min-width: 86px; }
+.g-up-buy:disabled { opacity: 0.45; cursor: default; }
+.g-up-buy.max { color: #3ddc84; }
+.g-up-note { font-size: 12px; color: rgba(255,255,255,0.5); text-align: center; margin-top: 2px; }
+#g-drive.buy { background: linear-gradient(90deg, #ffb13d, #ffd23d); color: #1b1d22; }
+#g-drive.buy.armed { background: linear-gradient(90deg, #3ddc84, #8cf0b8); animation: gArm 0.9s ease-in-out infinite alternate; }
+#g-drive:disabled { opacity: 0.5; cursor: default; }
+@keyframes gArm { to { filter: brightness(1.15); } }
+.g-dot.locked { opacity: 0.45; outline: 1px dashed rgba(255,255,255,0.35); outline-offset: 1px; }
+@media (max-width: 1100px) { .g-career > span:nth-child(n+4) { display: none; } }
+@media (max-width: 900px) { .g-career { display: none; } .g-ups { grid-template-columns: 1fr 1fr; } .g-up-name small { display: none; } .g-tune { padding: 10px 14px; } }

@@ -3,6 +3,9 @@ import { conditionOf } from '../vehicle/Damage.js';
 import { CarVisual, WHEEL_STYLES, WHEEL_FINISHES } from '../vehicle/CarVisual.js';
 import { CARS, CAR_BY_ID, restHeight } from '../vehicle/Cars.js';
 import { carRatings } from '../vehicle/ratings.js';
+import { UPGRADE_KINDS, MAX_LEVEL } from '../vehicle/Upgrades.js';
+
+const money = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
 
 /** Peak engine power from the torque curve (kW). */
 export function peakPowerKw(cfg) {
@@ -33,6 +36,10 @@ export class Garage {
     this.spin = -0.6;
     this.dragging = false;
     this.anim = null; // { from, to, dir, t }
+    this.career = handlers.career || null;
+    this.wallet = handlers.wallet || null;
+    this.upSel = 0; // upgrade row picked with the controller (LT cycles, RT buys)
+    this.buyArmed = null; // { id, until }: a car purchase waiting for its confirming click / press
     this.buildScene();
     this.bindUI();
   }
@@ -132,6 +139,11 @@ export class Garage {
       colors: q('.g-colors'), info: q('.g-info'), drive: q('#g-drive'), dots: q('.g-dots'),
       cond: q('.g-cond'), condText: q('.g-cond-text'), repair: q('#g-repair'),
       specs: q('.g-specs'), fav: q('#g-fav'), filter: q('#g-filter'), wheels: q('.g-wheels'), finishes: q('.g-finishes'), hint: q('.g-hint'),
+      price: q('.g-price'), ups: q('.g-ups'), career: q('.g-career'),
+    };
+    this.ui.ups.onclick = (e) => {
+      const b = e.target.closest('[data-up]');
+      if (b && !b.disabled) this.buyUpgrade(b.dataset.up);
     };
     this.ui.fav.onclick = () => this.toggleFavorite();
     this.ui.filter.onclick = () => this.toggleFilter();
@@ -180,6 +192,9 @@ export class Garage {
         ArrowUp: () => this.cyclePaint(-1), ArrowDown: () => this.cyclePaint(1),
         KeyW: () => this.cycleWheels(1), KeyS: () => this.cycleWheels(-1), KeyE: () => this.cycleFinish(1),
         KeyF: () => this.toggleFavorite(),
+        KeyB: () => this.buyCar(),
+        Digit1: () => this.buyUpgrade('engine'), Digit2: () => this.buyUpgrade('tires'),
+        Digit3: () => this.buyUpgrade('brakes'), Digit4: () => this.buyUpgrade('nitro'),
       }[k];
       if (act) { e.preventDefault(); act(); return; }
       // Enter drives, unless a garage button has keyboard focus (then Enter presses that button).
@@ -189,16 +204,19 @@ export class Garage {
 
   renderInfo() {
     const car = this.car;
-    const r = carRatings(car);
+    const levels = this.career ? this.career.levels(car.id) : null;
+    const base = carRatings(car);
+    const r = carRatings(car, levels);
     const mph = this.settings.get('units') === 'mph';
     const top = mph ? `${Math.round(r.topSpeed.kmh / 1.609)} mph` : `${r.topSpeed.kmh} km/h`;
+    const tank = car.boost.duration + 0.6 * (levels?.nitro || 0);
     const rows = [
-      ['Top speed', top, r.topSpeed.rating],
-      ['Acceleration', `${r.acceleration.value.toFixed(1)} s <small>0–100 km/h</small>`, r.acceleration.rating],
-      ['Handling', `${r.handling.value.toFixed(2)} g <small>grip</small>`, r.handling.rating],
-      ['Braking', `${r.braking.value.toFixed(1)} m <small>100–0 km/h</small>`, r.braking.rating],
-      ['Boost', `+${r.boost.value}% <small>${car.boost.duration.toFixed(1)} s tank</small>`, r.boost.rating],
-      ['Off-road', `${r.offroad.value.toFixed(2)} g <small>on grass</small>`, r.offroad.rating],
+      ['Top speed', top, r.topSpeed.rating, base.topSpeed.rating],
+      ['Acceleration', `${r.acceleration.value.toFixed(1)} s <small>0–100 km/h</small>`, r.acceleration.rating, base.acceleration.rating],
+      ['Handling', `${r.handling.value.toFixed(2)} g <small>grip</small>`, r.handling.rating, base.handling.rating],
+      ['Braking', `${r.braking.value.toFixed(1)} m <small>100–0 km/h</small>`, r.braking.rating, base.braking.rating],
+      ['Boost', `+${Math.round(r.boost.value)}% <small>${tank.toFixed(1)} s tank</small>`, r.boost.rating, base.boost.rating],
+      ['Off-road', `${r.offroad.value.toFixed(2)} g <small>on grass</small>`, r.offroad.rating, base.offroad.rating],
     ];
     const ui = this.ui;
     ui.name.textContent = car.name;
@@ -223,12 +241,17 @@ export class Garage {
     const pad = this.handlers.usingGamepad?.();
     ui.hint.innerHTML = pad
       ? 'D-pad ←→ car · LB RB paint · X wheels · D-pad ↑↓ rim · Y favourite · A drive · B back'
-      : 'Drag to rotate · <kbd>←</kbd><kbd>→</kbd> car · <kbd>↑</kbd><kbd>↓</kbd> paint · <kbd>W</kbd><kbd>S</kbd> wheels · <kbd>E</kbd> rim · <kbd>F</kbd> favourite · <kbd>Enter</kbd> drive · <kbd>Esc</kbd> back';
-    ui.stats.innerHTML = rows.map(([label, value, rating]) => `
-      <div class="g-stat">
+      : 'Drag to rotate · <kbd>←</kbd><kbd>→</kbd> car · <kbd>↑</kbd><kbd>↓</kbd> paint · <kbd>W</kbd><kbd>S</kbd> wheels · <kbd>E</kbd> rim · <kbd>1</kbd>–<kbd>4</kbd> upgrade · <kbd>B</kbd> buy · <kbd>F</kbd> favourite · <kbd>Enter</kbd> drive · <kbd>Esc</kbd> back';
+    if (pad) ui.hint.innerHTML = 'D-pad ←→ car · LB RB paint · X wheels · D-pad ↑↓ rim · LT pick / RT buy upgrade · Y favourite · A drive / buy · B back';
+    ui.stats.innerHTML = rows.map(([label, value, rating, was]) => {
+      const gain = Math.max(0, rating - was), lo = Math.min(rating, was);
+      return `
+      <div class="g-stat${gain > 0.05 ? ' upgraded' : ''}">
         <div class="g-stat-top"><span>${label}</span><b>${value}</b></div>
-        <div class="g-bar"><i style="width:${rating * 10}%"></i></div>
-      </div>`).join('');
+        <div class="g-bar"><i style="width:${lo * 10}%"></i><em style="width:${gain * 10}%"></em></div>
+      </div>`;
+    }).join('');
+    this.renderOwnership();
     // Condition (damage carried over from driving) and the preview car's dents.
     const state = this.handlers.getDamage?.(car.id) || null;
     const cond = conditionOf(state);
@@ -245,16 +268,114 @@ export class Garage {
       this.setColor(Number(c));
     };
     for (const [i, d] of [...ui.dots.children].entries()) {
+      d.classList.toggle('locked', !!this.career && !this.career.owns(CARS[i].id));
       d.classList.toggle('on', i === this.index);
       d.classList.toggle('fav', this.isFav(CARS[i].id));
       d.classList.toggle('dim', !!this.favOnly && !list.includes(i));
     }
-    const equipped = this.settings.get('car') === car.id;
-    ui.drive.textContent = this.mode === 'pause' && !equipped ? 'Select & drive' : 'Drive';
+    this.renderDrive();
     // Restart the fade/slide-in transition of the info panel.
     ui.info.classList.remove('enter');
     void ui.info.offsetWidth;
     ui.info.classList.add('enter');
+  }
+
+  // ---------------------------------------------------------------- career: buying cars and upgrades
+  owned(id = this.car.id) {
+    return !this.career || this.career.owns(id);
+  }
+
+  /** Price line, upgrade rows and the career strip. */
+  renderOwnership() {
+    const ui = this.ui, car = this.car, c = this.career;
+    if (!c) { ui.price.textContent = ''; ui.ups.innerHTML = ''; ui.career.innerHTML = ''; return; }
+    const owned = c.owns(car.id);
+    const cash = this.wallet?.money ?? 0;
+    ui.price.className = `g-price ${owned ? 'owned' : cash >= c.price(car.id) ? 'buyable' : 'short'}`;
+    ui.price.innerHTML = owned ? '<b>OWNED</b>' : `<b>${money(c.price(car.id))}</b>${cash < c.price(car.id) ? ` <small>you need ${money(c.price(car.id) - cash)} more</small>` : ''}`;
+    const lv = c.levels(car.id);
+    ui.ups.innerHTML = UPGRADE_KINDS.map((k, i) => {
+      const l = lv[k.id], cost = c.upgradeCost(car.id, k.id);
+      const pips = Array.from({ length: MAX_LEVEL }, (_, j) => `<i class="${j < l ? 'on' : ''}"></i>`).join('');
+      const can = owned && cost !== null && cash >= cost;
+      const label = cost === null ? 'MAX' : !owned ? 'Locked' : `+ ${money(cost)}`;
+      return `<div class="g-up${i === this.upSel && this.handlers.usingGamepad?.() ? ' sel' : ''}" data-kind="${k.id}">
+        <div class="g-up-name"><b>${k.label}</b><small>${k.blurb}</small></div>
+        <div class="g-pips" aria-label="Level ${l} of ${MAX_LEVEL}">${pips}</div>
+        <button class="btn g-up-buy${cost === null ? ' max' : ''}" data-up="${k.id}"${can ? '' : ' disabled'} title="${k.label}: level ${Math.min(MAX_LEVEL, l + 1)} (key ${i + 1})">${label}</button>
+      </div>`;
+    }).join('') + (owned ? '' : '<div class="g-up-note">Buy this car to tune it</div>');
+    const sum = c.summary(this.handlers.progress?.());
+    ui.career.innerHTML = `<span class="g-cash">${money(sum.money)}</span>
+      <span class="g-lvl">Driver Lv <b>${sum.level}</b><i><em style="width:${Math.round(sum.progress * 100)}%"></em></i></span>
+      <span>${sum.owned}/${sum.cars} cars</span><span>${sum.completed} events · ${sum.wins} wins</span><span>${sum.tokens}/40 tokens</span>`;
+  }
+
+  renderDrive() {
+    const ui = this.ui, car = this.car;
+    ui.drive.classList.remove('buy', 'armed');
+    ui.drive.disabled = false;
+    if (this.owned()) {
+      const equipped = this.settings.get('car') === car.id;
+      ui.drive.textContent = this.mode === 'pause' && !equipped ? 'Select & drive' : 'Drive';
+      return;
+    }
+    const price = this.career.price(car.id);
+    const armed = this.buyArmed && this.buyArmed.id === car.id && performance.now() < this.buyArmed.until;
+    ui.drive.classList.add('buy');
+    if ((this.wallet?.money ?? 0) < price) {
+      ui.drive.textContent = `Buy · ${money(price)}`;
+      ui.drive.disabled = true;
+    } else if (armed) {
+      ui.drive.classList.add('armed');
+      ui.drive.textContent = `Confirm · ${money(price)}`;
+    } else ui.drive.textContent = `Buy · ${money(price)}`;
+  }
+
+  /** Buy the car on show: the first press arms the purchase, a second one within 4 s pays. */
+  buyCar() {
+    const c = this.career, car = this.car;
+    if (!c || c.owns(car.id)) return;
+    if ((this.wallet?.money ?? 0) < c.price(car.id)) {
+      this.handlers.onSound?.('back');
+      this.handlers.onToast?.(`${car.name}: ${money(c.price(car.id))} (you have ${money(this.wallet?.money ?? 0)})`);
+      return;
+    }
+    const armed = this.buyArmed && this.buyArmed.id === car.id && performance.now() < this.buyArmed.until;
+    if (!armed) {
+      this.buyArmed = { id: car.id, until: performance.now() + 4000 };
+      this.handlers.onSound?.('move');
+      this.renderDrive();
+      clearTimeout(this.armTimer);
+      this.armTimer = setTimeout(() => { if (this.isOpen) this.renderDrive(); }, 4100);
+      return;
+    }
+    this.buyArmed = null;
+    const res = c.buyCar(car.id);
+    if (!res.ok) return;
+    this.handlers.onSound?.('ok');
+    this.handlers.onMoney?.();
+    this.handlers.onToast?.(`${car.name} is yours`);
+    this.renderInfo();
+  }
+
+  buyUpgrade(kind) {
+    const c = this.career, car = this.car;
+    if (!c) return;
+    const k = UPGRADE_KINDS.find((u) => u.id === kind);
+    const res = c.buyUpgrade(car.id, kind);
+    if (!res.ok) {
+      this.handlers.onSound?.('back');
+      const why = res.reason === 'not owned' ? `Buy the ${car.name} first` : res.reason === 'max' ? `${k.label} is fully upgraded` : `Not enough money for ${k.label} (${money(c.upgradeCost(car.id, kind))})`;
+      this.handlers.onToast?.(why);
+      return;
+    }
+    this.handlers.onSound?.('ok');
+    this.handlers.onMoney?.();
+    this.handlers.onToast?.(`${k.label} level ${res.level} fitted`);
+    this.renderInfo();
+    const row = this.ui.ups.querySelector(`[data-kind="${kind}"]`);
+    row?.classList.add('pop');
   }
 
   setColor(c) {
@@ -303,6 +424,8 @@ export class Garage {
     if (ev === 'left') this.browse(-1);
     else if (ev === 'right') this.browse(1);
     else if (ev === 'confirm') this.drive();
+    else if (ev === 'trigPrev') { this.upSel = (this.upSel + 1) % UPGRADE_KINDS.length; this.handlers.onSound?.('move'); this.renderOwnership(); }
+    else if (ev === 'trigNext') this.buyUpgrade(UPGRADE_KINDS[this.upSel].id);
     else if (ev === 'back') this.back();
     else if (ev === 'tabPrev' || ev === 'tabNext') this.cyclePaint(ev === 'tabNext' ? 1 : -1);
     else if (ev === 'alt') this.cycleWheels(1);
@@ -369,6 +492,7 @@ export class Garage {
   open(mode) {
     this.mode = mode;
     this.isOpen = true;
+    this.buyArmed = null;
     this.index = Math.max(0, CARS.findIndex((c) => c.id === this.settings.get('car')));
     this.turntable.clear();
     this.anim = null;
@@ -393,6 +517,7 @@ export class Garage {
 
   drive() {
     const id = this.car.id;
+    if (!this.owned(id)) { this.buyCar(); return; }
     this.close();
     this.handlers.onDrive(id, this.colorFor(id), this.mode);
   }

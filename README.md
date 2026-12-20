@@ -37,6 +37,7 @@ npm run test:signals        # turn signals: on / switch / off, hazards, blink ra
 npm run test:world          # open-world layout: districts, coast, highway + links, no overlaps, traffic follows the player
 npm run test:skills         # skill combos (slide, air, top speed, near-miss geometry), multiplier, crash, wallet saving
 npm run test:highway        # Coast Highway traffic: lanes, 90 s circulation, passing, wrong-way player, spawning, police scope, reactions, beach walkers
+npm run test:career         # career: prices, buying, upgrade costs, saving, upgrade physics (real drag run), measured upgraded stats, driver level
 npm run test:race           # activity logic: racing lines, checkpoints, every course on the road, saved progress, AI racers lapping the city
 npm run bench:cars          # like test:cars, and rewrites src/vehicle/car-stats.json
 ```
@@ -54,6 +55,7 @@ npm run test:menus            # main menu, settings (saved), presets, key remapp
 npm run test:hud              # fuel bar and warnings, gear box, condition panel, HUD size, layouts
 npm run test:camera-hud       # chase camera framing, camera modes and distance, camera vs walls, speed panel, slide + near-miss cash, money
 npm run test:city-life        # highway traffic builds up around the player, beach promenade + pier walkers, police messages
+npm run test:career-browser  # garage shop from a fresh save: locked cars, buy confirm, upgrades by click and key, upgraded car drives, reload keeps it
 npm run test:events           # event markers + map, prompt, countdown, checkpoints, race vs AI, results + rewards, reset, drift, delivery, tokens
 npm run test:gps              # minimap, full map, waypoints (mouse / keys / controller), guidance, arrival
 npm run test:services         # refuel, repair, car wash and dirt, parking (survives a reload), garages, fast travel
@@ -168,13 +170,15 @@ src/
   fx/Debris.js            detached parts as Rapier rigid bodies
   world/ProvingGround.js  handling test area, its readout and zones
   world/DrivingCourse.js  driving course in the test area (parking, U-turn street, slalom, junction, fast corner)
-  ui/Garage.js            garage screen: turntable preview, stats, paint, wheels, favourites, car swap
+  ui/Garage.js            garage screen: turntable preview, stats, paint, wheels, favourites, car swap, buying, upgrades
   ui/Menu.js              menu screens (title, pause, settings, controls, map, dialogs), keyboard / controller navigation
   ui/SettingsPanel.js     tabbed settings, graphics presets
   ui/ControlsPanel.js     key remapping, controller layout
   ui/HUD.js               speed panel (gear, speed, fuel, RPM bar), boost, objective card, money, key hints, skill popups, condition, pursuit
   game/Skills.js          skill combos (power slide, big air, top speed, near miss) and their cash
   game/Wallet.js          the player's money (saved in localStorage)
+  game/Career.js          owned cars, car prices, upgrade levels and costs, driver level (saved in localStorage)
+  vehicle/Upgrades.js     performance upgrades: applyUpgrades(cfg, levels) changes the real physics config
   game/Events.js          the events: kinds, markers, courses, medals, rewards; delivery drop-offs; token spots
   game/Track.js           racing lines from road junctions: rounded corners, speed profile, projection, checkpoints
   game/RaceDriver.js      AI racer: pure-pursuit steering, braking points, traffic slowdown and passing, unsticking
@@ -397,6 +401,39 @@ Nine cars, each with its own physics configuration, body, wheels, engine note an
 Measured by `npm run bench:cars` (the bench uses the base tyre tuning, without the Easy / Normal grip bonus). Each car also has its own engine sound: cylinder count and tone set the note, and the turbo cars (City Hatch, Sport Sedan, Street Racer, Hypercar) add a spooling whistle and a blow-off hiss when you lift; the Hypercar adds an electric whine that rises with road speed.
 
 Top speeds come from each car's gearing plus an electronic limiter. Everything else emerges from torque curves, mass, weight distribution, tires, suspension and brakes. The garage shows the measured numbers from `src/vehicle/car-stats.json`. After changing a car's tuning, run `npm run bench:cars`. `npm run test:cars` fails if the file no longer matches what the cars actually do.
+
+#### Buying cars, upgrades and progression (Stage 6)
+
+The Starter Coupe is free. The other cars cost money, earned from events (races, drift, deliveries, tokens) and skill cash (slides, near misses, air, top speed). Prices: City Hatch $5,000, Street Racer $9,000, Off-Road SUV $10,000, Pickup Truck $11,000, Muscle Car $12,000, Sport Sedan $16,000, Supercar $35,000, Hypercar $65,000. Saves made before this update keep the car that was selected, once, so nobody loses the car they were driving.
+
+In the garage, locked cars show their price and how much more you need; their dots in the car strip are dimmed. You can still look at a locked car, rotate it, and read its stats. Buying takes two presses (Buy, then Confirm within 4 seconds) so a stray Enter can't spend your money. The top strip shows money, driver level (level n needs 500·(n−1)² total earnings), cars owned, events completed and wins, and tokens.
+
+Each owned car has four upgrades, three levels each. Prices scale with the car's value (the Starter's first level is $500, the Hypercar's $1,300; Street Racer engine: $600, $1,450, $3,050). Upgrades change the real physics configuration (`src/vehicle/Upgrades.js`); nothing is faked:
+
+| Upgrade | What changes per level | 
+|---|---|
+| Engine | torque +7 %, limiter +3.5 % (gearing unchanged) |
+| Tires | tyre grip +4 % |
+| Brakes | brake torque +15 %, longitudinal grip +2.5 % |
+| Nitro | tank +0.6 s, recharge 12 % quicker |
+
+Measured at level 3 by `npm run bench:cars` (base → upgraded):
+
+| Car | 0-100 km/h (engine) | Top speed (engine) | Grip (tires) | 100-0 km/h (brakes) | Nitro tank |
+|---|---|---|---|---|---|
+| Starter Coupe | 8.8 → 7.9 s | 159 → 174 | 1.04 → 1.15 g | 40.0 → 36.9 m | 4.5 → 6.2 s |
+| City Hatch | 8.1 → 7.5 s | 184 → 201 | 1.04 → 1.15 g | 39.8 → 36.7 m | → 6.2 s |
+| Sport Sedan | 4.4 → 4.0 s | 249 → 273 | 1.11 → 1.22 g | 36.4 → 34.1 m | → 5.7 s |
+| Street Racer | 5.5 → 5.0 s | 219 → 239 | 1.17 → 1.29 g | 35.6 → 33.5 m | → 5.7 s |
+| Muscle Car | 5.2 → 4.7 s | 199 → 216 | 0.95 → 1.04 g | 39.7 → 36.1 m | → 6.7 s |
+| Supercar | 3.4 → 3.4 s (0-160: 6.3 → 5.8 s) | 289 → 317 | 1.27 → 1.40 g | 32.6 → 29.9 m | → 5.3 s |
+| Hypercar | 3.2 → 3.2 s (0-160: 5.5 → 5.2 s) | 329 → 361 | 1.31 → 1.45 g | 31.9 → 29.6 m | → 5.1 s |
+| Off-Road SUV | 9.4 → 7.9 s | 174 → 192 | 0.93 → 1.03 g | 42.4 → 38.7 m | → 6.7 s |
+| Pickup Truck | 6.2 → 5.4 s | 179 → 197 | 0.93 → 1.03 g | 42.1 → 38.7 m | → 6.7 s |
+
+The Supercar and Hypercar are traction-limited off the line, so the engine upgrade doesn't make their 0-100 time quicker. It helps from about 100 km/h up (0-160 and top speed). The garage stat bars show the upgraded value with the gain in a lighter colour. With several upgrades, the garage adds each upgrade's measured effect. Against a measured fully upgraded Starter Coupe, that estimate is within 0.01 s for 0-100, 0.9 m for braking (the estimate is slightly optimistic) and 0.01 g for grip.
+
+Keys in the garage: `1`-`4` buy the next engine / tires / brakes / nitro level, `B` buys the car. On a controller, LT picks an upgrade row and RT buys it.
 
 ### Car models
 

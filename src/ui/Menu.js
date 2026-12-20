@@ -252,6 +252,7 @@ export class Menu {
       else if (this.current === 'controls') this.controlsPanel.nextTab();
       return;
     }
+    if (!['up', 'down', 'left', 'right', 'confirm', 'alt', 'alt2'].includes(ev)) return; // triggers: garage only
     const list = this.focusables();
     if (!list.length) return;
     let cur = document.activeElement;

@@ -45,7 +45,7 @@ export function keyName(code) {
 }
 
 const PAD_EDGES = { 3: 'camera', 9: 'pause', 5: 'shiftUp', 4: 'shiftDown', 8: 'reset', 12: 'interact', 13: 'map', 14: 'minimap', 10: 'signalLeft', 11: 'signalRight', 15: 'hazard' };
-const NAV_BUTTONS = { 12: 'up', 13: 'down', 14: 'left', 15: 'right', 0: 'confirm', 1: 'back', 4: 'tabPrev', 5: 'tabNext', 2: 'alt', 3: 'alt2' };
+const NAV_BUTTONS = { 12: 'up', 13: 'down', 14: 'left', 15: 'right', 0: 'confirm', 1: 'back', 4: 'tabPrev', 5: 'tabNext', 2: 'alt', 3: 'alt2', 6: 'trigPrev', 7: 'trigNext' };
 
 export class Input {
   constructor() {
@@ -229,7 +229,7 @@ export class Input {
     if (ay > 0.55) held.down = true;
     if (ax < -0.55) held.left = true;
     if (ax > 0.55) held.right = true;
-    for (const ev of ['up', 'down', 'left', 'right', 'confirm', 'back', 'tabPrev', 'tabNext', 'alt', 'alt2']) {
+    for (const ev of ['up', 'down', 'left', 'right', 'confirm', 'back', 'tabPrev', 'tabNext', 'alt', 'alt2', 'trigPrev', 'trigNext']) {
       if (held[ev]) {
         const repeat = ['up', 'down', 'left', 'right'].includes(ev);
         if (!this.navPrev[ev]) { out.push(ev); this.navRepeat[ev] = 0.42; }

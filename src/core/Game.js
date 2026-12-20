@@ -8,6 +8,8 @@ import { TurnSignals } from '../vehicle/TurnSignals.js';
 import { initCarEnvironment } from '../vehicle/CarParts.js';
 import { CarVisual } from '../vehicle/CarVisual.js';
 import { CARS, CAR_BY_ID, DEFAULT_CAR, restHeight } from '../vehicle/Cars.js';
+import { applyUpgrades } from '../vehicle/Upgrades.js';
+import { Career } from '../game/Career.js';
 import { City, GRID } from '../world/City.js';
 import { HALF, PITCH, SEA_Y, lineAt } from '../world/Layout.js';
 import { TrafficSystem } from '../traffic/TrafficSystem.js';
@@ -152,7 +154,10 @@ export class Game {
     this.debris = new Debris(this.scene, this.physics);
     this.services = new Services(this.scene, this.physics, PLACES);
     this.spawn = this.city.spawnPoint();
-    const carId = CAR_BY_ID[this.settings.get('car')] ? this.settings.get('car') : DEFAULT_CAR;
+    // Career (owned cars, upgrades) before the first car is built: its upgrades are part of the physics.
+    this.career = new Career({ selected: this.settings.get('car') });
+    let carId = CAR_BY_ID[this.settings.get('car')] ? this.settings.get('car') : DEFAULT_CAR;
+    if (!this.career.owns(carId)) { carId = DEFAULT_CAR; this.settings.set('car', carId); }
     this.setPlayerCar(carId, this.carColor(carId));
     // A car left in a parking bay last time waits there.
     const parked = this.settings.get('parked');
@@ -191,6 +196,7 @@ export class Game {
     this.hud.setRedline(this.vehicle.cfg.redlineRpm, this.vehicle.cfg.limiterRpm);
     // Money and skill combos (power slides, near misses, air, top speed).
     this.wallet = new Wallet();
+    this.career.wallet = this.wallet;
     this.skills = new Skills({
       onBank: (cash, c) => {
         this.wallet.add(cash, c.kind);
@@ -266,6 +272,10 @@ export class Game {
       onWheels: (id, wh) => { if (id === this.vehicle.cfg.id) this.carVisual.setWheels(wh.style, wh.finish); },
       getDamage: (id) => (id === this.vehicle.cfg.id ? this.vehicle.damage.serialize() : this.damageStates[id]),
       onRepair: (id) => this.repairVehicle(id),
+      career: this.career,
+      wallet: this.wallet,
+      progress: () => this.events?.progress,
+      onMoney: () => this.hud.setMoney(this.wallet.money),
     });
     this.ui.querySelector('#btn-repair-now').onclick = () => this.repairVehicle();
     this.ui.querySelector('#btn-event-restart').onclick = () => { this.audio.uiSound('ok'); this.menu.close(); this.events.restart(); };
@@ -348,7 +358,9 @@ export class Game {
   }
 
   setPlayerCar(id, color) {
-    const cfg = CAR_BY_ID[id] || CAR_BY_ID[DEFAULT_CAR];
+    const base = CAR_BY_ID[id] || CAR_BY_ID[DEFAULT_CAR];
+    const cfg = applyUpgrades(base, this.career?.levels(base.id));
+    this.vehicleSig = this.career?.signature(base.id) ?? '';
     const old = this.vehicle;
     if (old && this.events?.active) this.events.abandon(); // an event is run in one car
     let pose = null;
@@ -469,7 +481,8 @@ export class Game {
   }
 
   driveFromGarage(id, color, mode) {
-    if (id !== this.vehicle.cfg.id) this.setPlayerCar(id, color);
+    if (!this.career.owns(id)) return; // the garage only offers Drive for owned cars
+    if (id !== this.vehicle.cfg.id || this.career.signature(id) !== this.vehicleSig) this.setPlayerCar(id, color); // new car, or new upgrades
     else this.carVisual.setColor(color);
     this.settings.set('car', id);
     if (mode === 'start') this.onStartRequested?.();

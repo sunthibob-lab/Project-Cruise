@@ -1,4 +1,5 @@
 import STATS from './car-stats.json';
+import { combineStats } from './Upgrades.js';
 
 /**
  * Garage ratings, computed from the measured bench results in car-stats.json
@@ -12,9 +13,14 @@ export function carStats(id) {
   return STATS[id];
 }
 
-/** 0..10 ratings plus display values. */
-export function carRatings(cfg) {
-  const s = STATS[cfg.id];
+/** Stats of a car with upgrades (measured per upgrade level; see combineStats in Upgrades.js). */
+export function upgradedStats(id, levels = {}) {
+  return combineStats(STATS[id], levels);
+}
+
+/** 0..10 ratings plus display values (with `levels`, for the upgraded car). */
+export function carRatings(cfg, levels = null) {
+  const s = levels ? upgradedStats(cfg.id, levels) : STATS[cfg.id];
   return {
     topSpeed: { kmh: s.topSpeed, rating: round1(clamp((s.topSpeed / 300) * 10, 1, 10)) },
     acceleration: { value: s.zeroTo100, rating: round1(clamp(10 - (s.zeroTo100 - 3) * 1.25, 1, 10)) },

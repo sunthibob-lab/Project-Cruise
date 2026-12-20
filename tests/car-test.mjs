@@ -8,6 +8,7 @@ import { readFileSync, writeFileSync } from 'fs';
 import { PhysicsWorld, SURFACES } from '../src/physics/PhysicsWorld.js';
 import { Vehicle } from '../src/vehicle/Vehicle.js';
 import { CARS, restHeight } from '../src/vehicle/Cars.js';
+import { applyUpgrades, UPGRADE_KINDS, MAX_LEVEL } from '../src/vehicle/Upgrades.js';
 
 const STATS_FILE = new URL('../src/vehicle/car-stats.json', import.meta.url);
 const WRITE = process.argv.includes('--write');
@@ -180,6 +181,46 @@ for (const cfg of CARS) {
 let stored = {};
 try { stored = JSON.parse(readFileSync(STATS_FILE, 'utf8')); } catch { /* first run */ }
 
+// ---- Performance upgrades: every level of every kind when writing, the top level when checking ----
+const KEYS = ['zeroTo100', 'zeroTo160', 'topSpeed', 'brake100', 'lateralG', 'boostGain', 'boostSeconds'];
+const pick = (r) => Object.fromEntries(KEYS.map((k) => [k, r[k]]));
+const upResults = {};
+for (const cfg of CARS) {
+  if (only && cfg.id !== only) continue;
+  if (!results[cfg.id]) continue;
+  results[cfg.id].boostSecondsBase = results[cfg.id].boostSeconds;
+  const t0 = performance.now();
+  upResults[cfg.id] = {};
+  for (const k of UPGRADE_KINDS) {
+    const levels = WRITE ? [1, 2, 3] : [MAX_LEVEL];
+    upResults[cfg.id][k.id] = [];
+    for (const L of levels) upResults[cfg.id][k.id][L - 1] = pick(await bench(applyUpgrades(cfg, { [k.id]: L })));
+  }
+  const all = await bench(applyUpgrades(cfg, { engine: 3, tires: 3, brakes: 3, nitro: 3 }));
+  upResults[cfg.id].all = pick(all);
+  check(`${cfg.id} fully upgraded: stable (no rollover at full lock / slalom)`, all.stable && all.cornerMinUp > 0.8);
+  console.log(cfg.id, 'upgrades', `${((performance.now() - t0) / 1000).toFixed(1)}s`);
+}
+for (const [id, u] of Object.entries(upResults)) {
+  const b = results[id];
+  const top = (k) => u[k][MAX_LEVEL - 1];
+  // Grip-limited launches (the AWD supercars) can't use more torque below 100 km/h: then 0-160 must improve.
+  const en = top('engine');
+  const quicker = en.zeroTo100 < b.zeroTo100 - 0.1 || (en.zeroTo100 <= b.zeroTo100 + 0.05 && en.zeroTo160 !== null && b.zeroTo160 !== null && en.zeroTo160 < b.zeroTo160 - 0.2);
+  check(`${id}: engine L3 is quicker and faster flat out`, quicker && en.topSpeed > b.topSpeed + 3, `0-100 ${b.zeroTo100} -> ${en.zeroTo100} s, 0-160 ${b.zeroTo160} -> ${en.zeroTo160} s, top ${b.topSpeed} -> ${en.topSpeed} km/h`);
+  check(`${id}: tires L3 corner harder`, top('tires').lateralG > b.lateralG + 0.02, `${b.lateralG} -> ${top('tires').lateralG} g`);
+  check(`${id}: brakes L3 stop shorter`, top('brakes').brake100 < b.brake100 - 0.5, `${b.brake100} -> ${top('brakes').brake100} m`);
+  check(`${id}: nitro L3 lasts longer, just as strong`, top('nitro').boostSeconds > b.boostSeconds + 1.5 && top('nitro').boostGain >= b.boostGain - 4, `${b.boostSeconds} -> ${top('nitro').boostSeconds} s, +${b.boostGain} -> +${top('nitro').boostGain}%`);
+  if (!WRITE && stored[id]?.up) {
+    const s = stored[id].up;
+    const ok = UPGRADE_KINDS.every((k) => {
+      const a = u[k.id][MAX_LEVEL - 1], c = s[k.id]?.[MAX_LEVEL - 1];
+      return c && Math.abs(a.zeroTo100 - c.zeroTo100) <= Math.max(0.05 * c.zeroTo100, 0.15) && Math.abs(a.brake100 - c.brake100) <= Math.max(0.05 * c.brake100, 0.3) && Math.abs(a.lateralG - c.lateralG) <= 0.05;
+    });
+    check(`${id}: upgraded stats match car-stats.json`, ok);
+  }
+}
+
 for (const cfg of CARS) {
   const r = results[cfg.id];
   if (!r) continue;
@@ -218,7 +259,7 @@ if (!only) {
 if (WRITE && !only) {
   const out = {};
   for (const [id, r] of Object.entries(results)) {
-    out[id] = { zeroTo100: r.zeroTo100, zeroTo160: r.zeroTo160, topSpeed: r.topSpeed, brake100: r.brake100, lateralG: r.lateralG, boostGain: r.boostGain, grass0to60: r.grass0to60, grassLateralG: r.grassLateralG };
+    out[id] = { zeroTo100: r.zeroTo100, zeroTo160: r.zeroTo160, topSpeed: r.topSpeed, brake100: r.brake100, lateralG: r.lateralG, boostGain: r.boostGain, boostSeconds: r.boostSeconds, grass0to60: r.grass0to60, grassLateralG: r.grassLateralG, up: upResults[id] };
   }
   writeFileSync(STATS_FILE, JSON.stringify(out, null, 2) + '\n');
   console.log('wrote src/vehicle/car-stats.json');
