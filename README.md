@@ -37,6 +37,7 @@ npm run test:signals        # turn signals: on / switch / off, hazards, blink ra
 npm run test:world          # open-world layout: districts, coast, highway + links, no overlaps, traffic follows the player
 npm run test:skills         # skill combos (slide, air, top speed, near-miss geometry), multiplier, crash, wallet saving
 npm run test:highway        # Coast Highway traffic: lanes, 90 s circulation, passing, wrong-way player, spawning, police scope, reactions, beach walkers
+npm run test:economy        # prizes per minute, first-medal bonuses, prices, top-speed farm limit, pacing model (minutes to each car)
 npm run test:career         # career: prices, buying, upgrade costs, saving, upgrade physics (real drag run), measured upgraded stats, driver level
 npm run test:race           # activity logic: racing lines, checkpoints, every course on the road, saved progress, AI racers lapping the city
 npm run bench:cars          # like test:cars, and rewrites src/vehicle/car-stats.json
@@ -105,15 +106,16 @@ In menus: arrow keys / D-pad / left stick move, Enter / A select, Esc / B back, 
 - **Settings** (saved in `localStorage`): gameplay assists, steering sensitivity, traffic density; field of view, chase camera distance, camera sensitivity, screen shake; graphics presets (Low / Medium / High / Ultra, or Custom when you change one option: shadows, shadow detail, render scale, view distance); master, engine and effects volume; HUD size, minimap, units, telemetry.
 - **Camera**: the default chase camera sits high and well behind the car, aimed a little past it, so the car sits in the lower-middle of the screen with the road ahead in view. It swings smoothly with the car (and partly into the direction of travel in a slide), pulls back a little with speed and under acceleration, and has close and far variants plus cockpit and hood views. The chase distance is a setting (70-160%) and can be changed while driving with [ and ] or the mouse wheel. A ray from the roof to the camera keeps it out of buildings: it moves in at once when something is in the way and eases back out, so it never pops through a wall.
 - **HUD** (dark translucent panels with yellow key chips): an objective card top left (the running event, a police pursuit, the GPS route or free roam), handling and camera chips top centre, money and a MENU button top right, a rectangular heading-up minimap with the district name bottom left, a speed panel bottom centre (gear with AUTO / MAN and reverse, big speed in km/h or mph, turn signals, ABS / TCS lights, a slim fuel bar with range and low / empty warnings, and a segmented RPM bar that turns amber, then red, and flashes at the shift point), the boost panel beside it, and key hints bottom right (slide, rear view, reset, help; they follow your key bindings). The condition panel under the money opens up only when the car is damaged. It scales with the HUD size setting and has layouts for small, short and phone-sized screens.
-- **Skill cash**: driving tricks read from the real car state pay money. POWER SLIDE (body slip over ~11° at speed) and TOP SPEED (over 150 km/h) pay by the second, BIG AIR pays for time with all four wheels off the ground, and a NEAR MISS (passing a traffic car within 1 m at speed without touching it) pays $20. Tricks chain into a combo shown above the speed panel; each new trick raises the multiplier (up to x5), and the combo is banked 2.5 s after the last one. A crash, or landing a jump on the roof or side, loses it. Money is saved in `localStorage` separately from the settings.
+- **Skill cash**: driving tricks read from the real car state pay money. POWER SLIDE (body slip over ~11° at speed) and TOP SPEED (over 150 km/h, for the first 8 s of a run; it re-arms after 4 s below 150) pay by the second, BIG AIR pays for time with all four wheels off the ground, and a NEAR MISS (passing a traffic car within 1 m at speed without touching it) pays $20. Tricks chain into a combo shown above the speed panel; each new trick raises the multiplier (up to x5), and the combo is banked 2.5 s after the last one. A crash, or landing a jump on the roof or side, loses it. Money is saved in `localStorage` separately from the settings.
 - **Activities**: eight events around the map, each with a glowing marker (light column, ring and a floating name card) and an icon on the minimap and the full map (where picking one sets the GPS to it). Drive into the ring, slow down and press F / D-pad ↑ for the event card (description, medal targets or prizes, your best), then Start. Courses start with a 3-2-1 countdown with the car held; yellow checkpoint gates stand across the road (the next one bright, the one after faint) and the minimap draws the course ahead. R puts you back at the last checkpoint. An event panel under the money shows the position / time / score and what you need for the next medal, and big banners call out checkpoints, laps and camera speeds. The pause menu can restart or abandon an event.
-  - **Downtown Dash** (street race): 2 laps of a 1 km downtown loop against three AI rivals. **Coast Loop GP** (street race): a lap of the 4.3 km Coast Highway against three rivals. Prizes $1,500 / $900 / $500 / $200 and $2,500 / $1,500 / $800 / $300 by position.
+  - **Downtown Dash** (street race): 2 laps of a 1 km downtown loop against three AI rivals. **Coast Loop GP** (street race): a lap of the 4.3 km Coast Highway against three rivals. Prizes $1,800 / $1,100 / $600 / $250 and $2,000 / $1,200 / $650 / $250 by position.
   - **Neon Sprint** (checkpoint race, point to point over the canal) and **Ring Road Time Trial** (a lap of the ring road): gold / silver / bronze times, worked out from each course's ideal time.
   - **Coast Speed Trap**: three speed cameras on the highway; your speeds through them are added up (60 s).
   - **Ironworks Drift**: 60 s of drift points on the Ironworks streets; a long slide builds a multiplier up to x3, a crash or leaving the district loses the slide in progress.
   - **Harbor Courier** (delivery job): a parcel from the harbour to one of nine drop-offs across the city, with GPS and a time limit; pay grows with the distance and the time left, and bumps damage the cargo and cut it.
   - **Rush Hour Dodger** (driving challenge): six near misses with traffic as fast as you can.
-  - **Neon tokens**: 40 collectibles spinning above the streets and the highway (gold dots on the minimap), $50 each and $2,000 for the set.
+  - **Neon tokens**: 40 collectibles spinning above the streets and the highway (gold dots on the minimap), $100 each and $2,500 for the set.
+  - **First medal bonus**: the first time you win a medal (or a podium place) on an event, the prize is paid twice; a better medal later pays the difference as a bonus. Repeats pay the normal prize. The event card shows what's still on offer.
   - Rewards go into the wallet; best results, medals, best positions, tokens and deliveries are saved in `localStorage` (separately from the settings). Timing uses the simulated clock, so a slow frame rate never changes a result. Police ignore traffic offences while an event runs.
   - **AI rivals** drive real physics cars (the same Vehicle the player drives): they follow a racing line built from the road junctions (kept in the right-hand carriageway, tight right turns and wider left turns), brake for corners from a curvature-based speed profile, slow down for traffic and cars ahead and move over to pass, ignore traffic lights, and are put back on the line if they get stuck. Rivals are the garage cars closest to yours by measured top speed; a faster car is held to your car's top speed and acceleration, and a mild catch-up keeps the field together. Traffic yields to them like it does to you.
 - **Fuel**: each car has its own tank (45-75 L). Burn follows throttle, revs and nitro; on reserve the engine stumbles, and with a dry tank it keeps limp power so you can still reach a station. The handling test area has free fuel.
@@ -175,6 +177,7 @@ src/
   ui/SettingsPanel.js     tabbed settings, graphics presets
   ui/ControlsPanel.js     key remapping, controller layout
   ui/HUD.js               speed panel (gear, speed, fuel, RPM bar), boost, objective card, money, key hints, skill popups, condition, pursuit
+  game/Economy.js         every price and payout: car prices, upgrade costs, token cash, first-medal bonuses
   game/Skills.js          skill combos (power slide, big air, top speed, near miss) and their cash
   game/Wallet.js          the player's money (saved in localStorage)
   game/Career.js          owned cars, car prices, upgrade levels and costs, driver level (saved in localStorage)
@@ -404,11 +407,11 @@ Top speeds come from each car's gearing plus an electronic limiter. Everything e
 
 #### Buying cars, upgrades and progression (Stage 6)
 
-The Starter Coupe is free. The other cars cost money, earned from events (races, drift, deliveries, tokens) and skill cash (slides, near misses, air, top speed). Prices: City Hatch $5,000, Street Racer $9,000, Off-Road SUV $10,000, Pickup Truck $11,000, Muscle Car $12,000, Sport Sedan $16,000, Supercar $35,000, Hypercar $65,000. Saves made before this update keep the car that was selected, once, so nobody loses the car they were driving.
+The Starter Coupe is free. The other cars cost money, earned from events (races, drift, deliveries, tokens) and skill cash (slides, near misses, air, top speed). Prices: City Hatch $4,000, Street Racer $8,000, Off-Road SUV $9,000, Pickup Truck $10,000, Muscle Car $12,000, Sport Sedan $15,000, Supercar $30,000, Hypercar $50,000. Saves made before this update keep the car that was selected, once, so nobody loses the car they were driving.
 
 In the garage, locked cars show their price and how much more you need; their dots in the car strip are dimmed. You can still look at a locked car, rotate it, and read its stats. Buying takes two presses (Buy, then Confirm within 4 seconds) so a stray Enter can't spend your money. The top strip shows money, driver level (level n needs 500·(n−1)² total earnings), cars owned, events completed and wins, and tokens.
 
-Each owned car has four upgrades, three levels each. Prices scale with the car's value (the Starter's first level is $500, the Hypercar's $1,300; Street Racer engine: $600, $1,450, $3,050). Upgrades change the real physics configuration (`src/vehicle/Upgrades.js`); nothing is faked:
+Each owned car has four upgrades, three levels each. Prices scale with the car's value: levels cost $400 / $900 / $1,800 on the Starter and twice that on the Hypercar (Street Racer engine: $450, $1,050, $2,100). Upgrades change the real physics configuration (`src/vehicle/Upgrades.js`); nothing is faked:
 
 | Upgrade | What changes per level | 
 |---|---|
@@ -434,6 +437,26 @@ Measured at level 3 by `npm run bench:cars` (base → upgraded):
 The Supercar and Hypercar are traction-limited off the line, so the engine upgrade doesn't make their 0-100 time quicker. It helps from about 100 km/h up (0-160 and top speed). The garage stat bars show the upgraded value with the gain in a lighter colour. With several upgrades, the garage adds each upgrade's measured effect. Against a measured fully upgraded Starter Coupe, that estimate is within 0.01 s for 0-100, 0.9 m for braking (the estimate is slightly optimistic) and 0.01 g for grip.
 
 Keys in the garage: `1`-`4` buy the next engine / tires / brakes / nitro level, `B` buys the car. On a controller, LT picks an upgrade row and RT buys it.
+
+#### Economy
+
+All prices and payouts are in `src/game/Economy.js` (event prizes are with the events in `src/game/Events.js`). `npm run test:economy` checks them as a whole:
+
+- **Every event pays about the same per minute** at gold pace, counting 20 s for the countdown and results: $700-790 a minute (Downtown Dash $781, Coast Loop GP $789, Neon Sprint $716, Ring Road $696, Speed Trap $773, Drift $750, Rush Hour $764). Before, the Speed Trap paid twice what the Ring Road did ($1,424 against $610 a minute), so repeating it was the only sensible way to earn.
+- **First medals pay double**, so trying every event is the quickest start. The one-off bonuses add up to $8,800 at gold.
+- **Holding top speed** only pays for 8 s per run. Before, cruising the highway at 300 km/h with a x5 multiplier paid about $2,400 a minute for as long as you didn't crash.
+- **Cars are cheaper** (everything together, every upgrade included, is $284k instead of about $380k), and upgrades cost less, so tuning the Hypercar fully costs half the car ($24,800).
+
+Pacing model: the player drives the eight events in turn, with 45 s of driving between markers and some skill cash on the way, always at the same medal, buying the next car as soon as they can. This is a model with stated assumptions, not a playtest, and real players will mix events and free-roaming.
+
+| Car | Typical player (silver) | Skilled player (gold) |
+|---|---|---|
+| City Hatch | 7 min | 6 min |
+| Street Racer | 21 min | 11 min |
+| Muscle Car | 58 min | 30 min |
+| Sport Sedan | 1.8 h | 57 min |
+| Supercar | 3.3 h | 1.9 h |
+| Hypercar | 5.9 h | 3.4 h |
 
 ### Car models
 

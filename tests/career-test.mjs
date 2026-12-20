@@ -37,17 +37,17 @@ check('the Hypercar is the most expensive, the Supercar next', byPrice.at(-1) ==
   check('cannot buy without the money', c.buyCar('street').reason === 'money' && !c.owns('street') && w.money === 0);
   w.add(10000, 'test');
   const r = c.buyCar('street');
-  check('buying the Street Racer takes $9,000 and adds it to the garage', r.ok && c.owns('street') && w.money === 1000, `left ${w.money}`);
-  check('cannot buy it twice', c.buyCar('street').reason === 'owned' && w.money === 1000);
+  check('buying the Street Racer takes $8,000 and adds it to the garage', r.ok && c.owns('street') && w.money === 2000, `left ${w.money}`);
+  check('cannot buy it twice', c.buyCar('street').reason === 'owned' && w.money === 2000);
   const reload = new Career({ storage: s, wallet: new Wallet(s) });
-  check('owned cars and money are saved', reload.owns('street') && new Wallet(s).money === 1000);
+  check('owned cars and money are saved', reload.owns('street') && new Wallet(s).money === 2000);
 
   // ---- upgrades ----
   check('cannot upgrade a car you do not own', c.buyUpgrade('super', 'engine').reason === 'not owned');
   const costs = [0, 1, 2].map(() => { const k = c.upgradeCost('street', 'engine'); w.add(k, 'test'); c.buyUpgrade('street', 'engine'); return k; });
   check('upgrade levels get dearer: L1 < L2 < L3', costs[0] < costs[1] && costs[1] < costs[2], costs.map((x) => `$${x}`).join(' / '));
   check('three levels, then MAX', c.levels('street').engine === MAX_LEVEL && c.upgradeCost('street', 'engine') === null && c.buyUpgrade('street', 'engine').reason === 'max');
-  check('upgrade costs scale with the car (hypercar tuning costs more)', c.upgradeCost('hyper', 'tires') > c.upgradeCost('starter', 'tires') * 2, `$${c.upgradeCost('starter', 'tires')} vs $${c.upgradeCost('hyper', 'tires')}`);
+  check('upgrade costs scale with the car (hypercar tuning costs twice as much)', c.upgradeCost('hyper', 'tires') >= c.upgradeCost('starter', 'tires') * 2, `$${c.upgradeCost('starter', 'tires')} vs $${c.upgradeCost('hyper', 'tires')}`);
   check('upgrades are saved', new Career({ storage: s, wallet: w }).levels('street').engine === 3);
   check('signature changes with upgrades', c.signature('street') === '3000' && c.signature('starter') === '0000');
   w.spend(w.money);

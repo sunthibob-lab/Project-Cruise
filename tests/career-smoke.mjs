@@ -43,8 +43,8 @@ check('upgrades are offered on it but unaffordable with $0', await G(() => [...d
 check('the other eight cars show as locked on the car dots', await G(() => document.querySelectorAll('.g-dot.locked').length === 8));
 await toCar('street');
 const price = await text('.g-price');
-check('Street Racer: price and how much is missing', /\$9,000/.test(price) && /need \$9,000 more/.test(price), price);
-check('... its Buy button is disabled', await G(() => { const b = document.querySelector('#g-drive'); return b.disabled && /Buy · \$9,000/.test(b.textContent); }));
+check('Street Racer: price and how much is missing', /\$8,000/.test(price) && /need \$8,000 more/.test(price), price);
+check('... its Buy button is disabled', await G(() => { const b = document.querySelector('#g-drive'); return b.disabled && /Buy · \$8,000/.test(b.textContent); }));
 check('... its upgrades say Locked until it is bought', await G(() => [...document.querySelectorAll('.g-up-buy')].every((b) => b.textContent.trim() === 'Locked' && b.disabled)) && /Buy this car/.test(await text('.g-ups')));
 await G(() => document.activeElement?.blur()); // Enter presses a focused garage button (here: the last "next")
 await page.keyboard.press('Enter');
@@ -60,8 +60,8 @@ await page.waitForTimeout(150);
 check('first click asks to confirm (no money spent yet)', (await text('#g-drive')).startsWith('Confirm') && (await G(() => window.__cruise.wallet.money)) === 20000, await text('#g-drive'));
 await page.click('#g-drive');
 await page.waitForTimeout(250);
-check('second click buys it: $9,000 spent, OWNED, Drive', (await G(() => window.__cruise.wallet.money)) === 11000 && (await text('.g-price')) === 'OWNED' && (await text('#g-drive')) === 'Drive' && (await G(() => window.__cruise.career.owns('street'))));
-check('career strip updates (2/9 cars, $11,000)', /2\/9 cars/.test(await text('.g-career')) && /\$11,000/.test(await text('.g-career')));
+check('second click buys it: $8,000 spent, OWNED, Drive', (await G(() => window.__cruise.wallet.money)) === 12000 && (await text('.g-price')) === 'OWNED' && (await text('#g-drive')) === 'Drive' && (await G(() => window.__cruise.career.owns('street'))));
+check('career strip updates (2/9 cars, $12,000)', /2\/9 cars/.test(await text('.g-career')) && /\$12,000/.test(await text('.g-career')));
 
 // ---- Upgrades ----
 const accel0 = await G(() => [...document.querySelectorAll('.g-stat')].find((e) => /Acceleration/.test(e.textContent)).querySelector('b').textContent);
@@ -75,7 +75,7 @@ await page.waitForTimeout(150);
 const lv = await G(() => window.__cruise.career.levels('street'));
 const pips = await G(() => document.querySelectorAll('.g-up[data-kind="engine"] .g-pips i.on').length);
 const accel1 = await G(() => [...document.querySelectorAll('.g-stat')].find((e) => /Acceleration/.test(e.textContent)).querySelector('b').textContent);
-const spent = 11000 - (await G(() => window.__cruise.wallet.money));
+const spent = 12000 - (await G(() => window.__cruise.wallet.money));
 check('two engine levels (mouse) and one brake level (key 3) fitted', lv.engine === 2 && lv.brakes === 1 && pips === 2, JSON.stringify(lv));
 check('upgrades cost money', spent > 0 && /\+ \$/.test(cost1), `spent $${spent}, first engine level ${cost1}`);
 check('the acceleration stat shows the measured upgraded value', parseFloat(accel1) < parseFloat(accel0), `${accel0} -> ${accel1}`);

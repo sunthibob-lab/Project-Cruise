@@ -43,7 +43,7 @@ export const EVENTS = [
     marker: kerb('z', 3, 3.3, 1),
     course: { corners: [J(3, 3.5), J(3, 6), J(5, 6), J(5, 5), J(6, 5), J(6, 3), J(3, 3)], closed: true, offset: 4 },
     laps: 2, opponents: 3, pace: 0.93,
-    rewards: [1500, 900, 500, 200],
+    rewards: [1800, 1100, 600, 250],
   },
   {
     id: 'coast-gp', type: 'race', name: 'Coast Loop GP',
@@ -51,7 +51,7 @@ export const EVENTS = [
     markerAt: { x: 6, z: -500, yaw: 0 }, // link road north of the city
     course: { corners: highwayLoop, closed: true, offset: 6, rRight: 40, rLeft: 40, laneLeft: 4.5, laneRight: 3.5, gate: [6.8, 6.8] },
     laps: 1, opponents: 3, pace: 0.95,
-    rewards: [2500, 1500, 800, 300],
+    rewards: [2000, 1200, 650, 250],
   },
   {
     id: 'neon-sprint', type: 'checkpoint', name: 'Neon Sprint',
@@ -66,7 +66,7 @@ export const EVENTS = [
     marker: kerb('x', 0, 5.4, -1),
     course: { corners: [J(5, 0), J(0, 0), J(0, 10), J(10, 10), J(10, 0)], closed: true, offset: 4 },
     laps: 1,
-    rewards: { gold: 1200, silver: 800, bronze: 450, finish: 100 },
+    rewards: { gold: 1600, silver: 1050, bronze: 600, finish: 150 },
   },
   {
     id: 'coast-speedtrap', type: 'speed', name: 'Coast Speed Trap',
@@ -75,7 +75,7 @@ export const EVENTS = [
     course: { corners: speedCourse, closed: false, offset: 6, rRight: 40, rLeft: 40, laneLeft: 4.5, laneRight: 3.5, gate: [6.8, 6.8] },
     cameras: [0.3, 0.55, 0.995], timeLimit: 60,
     medals: { bronze: 330, silver: 420, gold: 510 }, // km/h added up over the three cameras
-    rewards: { gold: 1000, silver: 650, bronze: 400, finish: 100 },
+    rewards: { gold: 800, silver: 550, bronze: 350, finish: 100 },
   },
   {
     id: 'ironworks-drift', type: 'drift', name: 'Ironworks Drift',
@@ -98,7 +98,7 @@ export const EVENTS = [
     marker: kerb('x', 5, 4.5, -1),
     target: 6, timeLimit: 90,
     medals: { gold: 35, silver: 55, bronze: 90 }, // seconds
-    rewards: { gold: 800, silver: 500, bronze: 300 },
+    rewards: { gold: 700, silver: 450, bronze: 250 },
   },
 ];
 for (const e of EVENTS) {

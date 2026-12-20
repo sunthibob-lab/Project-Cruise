@@ -3,12 +3,16 @@
  *
  *   POWER SLIDE  body slip angle over ~11 deg at speed, with wheels on the ground   (pays per second)
  *   BIG AIR      all four wheels off the ground for longer than 0.35 s              (pays per second)
- *   TOP SPEED    above 150 km/h                                                    (pays per second)
+ *   TOP SPEED    above 150 km/h, for the first 8 s of a run                         (pays per second)
  *   NEAR MISS    passing a traffic car within 1 m, fast, without touching it        (one-off)
  *
  * Tricks chain into a combo: each new trick in the chain raises the multiplier (up to x5) and refills
  * the combo timer. When the timer runs out the combo is banked (total x multiplier). A crash during
  * a combo loses it.
+ *
+ * TOP SPEED stops paying (and stops keeping the combo open) after 8 s above 150 km/h, and only
+ * re-arms after 4 s below it, so cruising the highway flat out at a x5 multiplier is not a money farm:
+ * a long combo needs a stream of different tricks.
  */
 export const TRICKS = {
   slide: { name: 'POWER SLIDE' },
@@ -27,6 +31,8 @@ export const SKILL = {
   airRate: 12, // $/s
   topSpeed: 41.7, // m/s (150 km/h)
   speedRate: 4, // $/s
+  speedHold: 8, // s of one top-speed run that pay
+  speedRearm: 4, // s below 150 km/h before a new top-speed run can pay
   nearCash: 20,
   nearGap: 1.0, // m of clear air between the two cars' sides
   nearMinSpeed: 14, // m/s, the player's speed
@@ -46,6 +52,8 @@ export class Skills {
     this.current = null; // { total, mult, timer, kind, events }
     this.active = { slide: false, air: false, speed: false };
     this.airTime = 0;
+    this.speedHeld = 0; // s above 150 km/h in the current run
+    this.speedLow = Infinity; // s below 150 km/h since then
   }
 
   /** The running combo for the HUD: { name, mult, cash, timer 0..1 }, or null. */
@@ -105,7 +113,12 @@ export class Skills {
       this.active.air = false;
     }
     // Speed
-    const fast = s.speed > SKILL.topSpeed && s.wheelsDown >= 2;
+    const above = s.speed > SKILL.topSpeed && s.wheelsDown >= 2;
+    if (above) {
+      this.speedHeld += dt;
+      this.speedLow = 0;
+    } else if ((this.speedLow += dt) >= SKILL.speedRearm) this.speedHeld = 0;
+    const fast = above && this.speedHeld <= SKILL.speedHold;
     if (fast) {
       if (!this.active.speed) this.trick('speed', 0);
       else this.keep('speed');

@@ -9,11 +9,12 @@ import { Vehicle } from '../vehicle/Vehicle.js';
 import { CarVisual } from '../vehicle/CarVisual.js';
 import { CARS, restHeight } from '../vehicle/Cars.js';
 import { carStats } from '../vehicle/ratings.js';
+import { TOKEN_CASH, TOKEN_SET_BONUS, firstMedalBonus, tierReward } from './Economy.js';
 
 const MARKER_R = 7; // m: drive into the ring to get the prompt
 const START_SPEED = 6; // m/s: slow enough to start an event
 const COUNTDOWN = 3; // s
-const TOKEN_R = 3.6, TOKEN_CASH = 50, TOKEN_SET_BONUS = 2000;
+const TOKEN_R = 3.6;
 const GATE = [12.5, 4.6]; // city roads: the line keeps right, so the road runs from 12 m left of it to 4 m right
 const RIVALS = [
   { name: 'Vex', color: '#e8322e' },
@@ -93,7 +94,7 @@ export class EventManager {
   offer(e) {
     const g = this.g;
     if (Math.abs(g.vehicle.forwardSpeed) > START_SPEED) { g.hud.showToast('Slow down to start the event'); return; }
-    const lines = [e.blurb, this.goalText(e), this.bestText(e)].filter(Boolean);
+    const lines = [e.blurb, this.goalText(e), this.bestText(e), this.bonusText(e)].filter(Boolean);
     g.menu.showDialog({
       title: e.name.toUpperCase(),
       text: lines.join('\n'),
@@ -116,6 +117,17 @@ export class EventManager {
       case 'delivery': return 'Pay depends on the distance, the cargo condition and the time left.';
       default: return '';
     }
+  }
+
+  /** What a better medal than ever before would add on top of the prize (first gold pays double). */
+  bonusText(e) {
+    if (e.type === 'delivery') return '';
+    const before = this.progress.get(e.id)?.medal;
+    if (before === 'gold') return '';
+    const gold = firstMedalBonus(e, before, 'gold');
+    return before
+      ? `Upgrade to gold for a one-off bonus of ${fmtMoney(gold)} on top of the prize`
+      : `Your first medal here pays double (up to ${fmtMoney(gold + tierReward(e, 'gold'))})`;
   }
 
   bestText(e) {
@@ -534,16 +546,23 @@ export class EventManager {
         break;
       }
     }
+    const before = this.progress.get(e.id)?.medal;
+    const bonus = firstMedalBonus(e, before, rec.medal);
     const res = this.progress.record(e.id, rec);
     if (res.newBest && r.type !== 'delivery') lines.push('New personal best!');
     if (reward > 0) {
       g.wallet.add(reward, 'event');
       lines.push(`Reward +${fmtMoney(reward)}`);
     }
+    if (bonus > 0) {
+      g.wallet.add(bonus, 'event');
+      lines.push(`${before ? 'Better medal' : 'First medal'} bonus +${fmtMoney(bonus)}`);
+    }
+    reward += bonus;
     this.cleanup();
     this.hud.banner(title, e.name, e.color);
     g.audio.uiSound('ok');
-    this.lastResult = { id: e.id, title, reward, lines };
+    this.lastResult = { id: e.id, title, reward, bonus, lines };
     this.showResult(e, title, lines);
   }
 

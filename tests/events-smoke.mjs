@@ -111,7 +111,7 @@ await G(() => {
 });
 await waitSim(0.5);
 const tok = await G(() => ({ n: window.__cruise.events.progress.tokens.size, money: window.__cruise.wallet.money, toast: document.querySelector('#toast').textContent }));
-check('driving into a token collects it and pays $50', tok.n === 1 && tok.money === money0 + 50 && /token 1\/40/i.test(tok.toast), JSON.stringify(tok));
+check('driving into a token collects it and pays $100', tok.n === 1 && tok.money === money0 + 100 && /token 1\/40/i.test(tok.toast), JSON.stringify(tok));
 
 // ---- Neon Sprint: prompt, card, countdown, gates, result ----
 await toMarker('neon-sprint');
@@ -179,7 +179,8 @@ await autopilot(0.95);
 const fin2 = await waitSimUntil(() => !!document.querySelector('#dialog.show #btn-result-continue'), 150);
 await autopilotOff();
 const res2 = await G(() => ({ r: window.__cruise.events.lastResult, p: window.__cruise.events.progress.get('downtown-dash'), agents: window.__cruise.traffic.agents.filter((a) => !a.isPlayer && !a.isPed).length, bodies: window.__cruise.physics.world.bodies.len() }));
-check('the race ends with a placing and a prize', fin2 && /PLACE/.test(res2.r?.title) && res2.p?.position >= 1 && res2.r.reward === [1500, 900, 500, 200][res2.p.position - 1], `${res2.r?.title} $${res2.r?.reward}`);
+check('the race ends with a placing and a prize', fin2 && /PLACE/.test(res2.r?.title) && res2.p?.position >= 1 && res2.r.reward - res2.r.bonus === [1800, 1100, 600, 250][res2.p.position - 1], `${res2.r?.title} $${res2.r?.reward}`);
+check('... a first podium pays its prize again as a one-off bonus (4th: none)', res2.r.bonus === (res2.p.position <= 3 ? [1800, 1100, 600][res2.p.position - 1] : 0) && (res2.r.bonus === 0 || res2.r.lines.some((l) => /First medal bonus/.test(l))), `bonus $${res2.r?.bonus}`);
 check('the rivals are removed after the race (bodies and traffic agents)', res2.agents === 0 && res2.bodies <= bodies0, `bodies ${bodies0} -> ${res2.bodies}`);
 await G(() => document.querySelector('#btn-result-continue').click());
 await page.waitForTimeout(300);
@@ -235,7 +236,7 @@ await waitSimUntil(() => window.__cruise.events.run?.phase === 'running', 5);
 for (let i = 0; i < 6; i++) { await G(() => window.__cruise.skills.trick('near', 20)); await waitSim(0.2); }
 const fin4 = await waitSimUntil(() => !!document.querySelector('#dialog.show #btn-result-continue'), 3);
 const res4 = await G(() => window.__cruise.events.lastResult);
-check('six near misses complete the challenge with a medal', fin4 && res4?.title === 'GOLD MEDAL' && res4.reward === 800, res4?.title);
+check('six near misses complete the challenge with a medal', fin4 && res4?.title === 'GOLD MEDAL' && res4.reward === 1400 && res4.bonus === 700, `${res4?.title} $${res4?.reward}`);
 await G(() => document.querySelector('#btn-result-continue').click());
 await page.waitForTimeout(300);
 

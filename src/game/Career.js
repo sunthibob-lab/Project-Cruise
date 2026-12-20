@@ -3,11 +3,9 @@ import { UPGRADE_KINDS, MAX_LEVEL } from '../vehicle/Upgrades.js';
 
 const KEY = 'project-cruise-career-v1';
 
-/** Dealer prices. The Starter Coupe is free; the rest are bought with money from activities. */
-export const CAR_PRICES = {
-  starter: 0, hatch: 5000, street: 9000, suv: 10000, pickup: 11000, muscle: 12000, sedan: 16000, super: 35000, hyper: 65000,
-};
-const UPGRADE_BASE = [500, 1200, 2500]; // level 1, 2, 3 for an inexpensive car
+import { CAR_PRICES, upgradeCostFor } from './Economy.js';
+
+export { CAR_PRICES }; // prices and upgrade costs are set in Economy.js
 
 /**
  * The player's career: which cars they own and the upgrades on each, saved in localStorage
@@ -69,8 +67,7 @@ export class Career {
   upgradeCost(id, kind) {
     const lv = this.levels(id)[kind];
     if (lv >= MAX_LEVEL) return null;
-    const tier = 1 + this.price(id) / 40000;
-    return Math.round((UPGRADE_BASE[lv] * tier) / 50) * 50;
+    return upgradeCostFor(this.price(id), lv);
   }
 
   /** Buy the next level of an upgrade for an owned car: { ok, reason, level }. */
