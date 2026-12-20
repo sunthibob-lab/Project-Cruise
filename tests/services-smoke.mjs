@@ -52,7 +52,7 @@ await page.waitForTimeout(500);
 // ---- World: every place has a drivable forecourt and solid buildings ----
 const world = await G(() => {
   const g = window.__cruise, R = g.physics.RAPIER, w = g.physics.world;
-  return g.menu.mapScreen.places.map((p) => {
+  return g.services.places.map((p) => {
     const z = p.zones[0];
     const hit = w.castRay(new R.Ray({ x: z.x, y: 5, z: z.z }, { x: 0, y: -1, z: 0 }), 10, true, R.QueryFilterFlags.EXCLUDE_DYNAMIC);
     const surf = hit ? g.physics.surfaceOf(hit.collider).name : null;

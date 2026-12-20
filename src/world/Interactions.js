@@ -36,6 +36,7 @@ export class Interactions {
     if (!z) return;
     const g = this.game, v = g.vehicle;
     const stopped = Math.abs(v.forwardSpeed) < STOP_SPEED;
+    if (z.kind === 'event') { g.events.offer(z.event); this.ui.last = ''; return; }
     if (!stopped && z.kind !== 'garage') { g.hud.showToast('Stop the car first'); return; }
     switch (z.kind) {
       case 'fuel':
@@ -94,7 +95,7 @@ export class Interactions {
   update(dt) {
     const g = this.game, v = g.vehicle;
     const p = v.position;
-    const z = (this.zone = g.inTestArea ? null : this.services.zoneAt(p.x, p.z));
+    const z = (this.zone = g.inTestArea ? null : this.services.zoneAt(p.x, p.z) || g.events?.zoneAt(p.x, p.z));
     let rate = 0;
     // Running job.
     if (this.job) {
@@ -162,6 +163,12 @@ export class Interactions {
         case 'garage':
           text = `${z.place.name} · change car or travel`;
           break;
+        case 'event': {
+          const pt = g.events.promptText(z, Math.abs(v.forwardSpeed));
+          text = pt.text;
+          showKey = pt.showKey;
+          break;
+        }
       }
     }
     const show = !!text && !g.menu.active && !g.paused;

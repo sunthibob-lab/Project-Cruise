@@ -73,8 +73,9 @@ s = await state();
 check('M opens the map and pauses the game', s.screen === 'map' && s.paused, `${s.screen} paused=${s.paused}`);
 check('the map has focus for keyboard / controller use', s.focus === 'map-canvas', s.focus);
 check('minimap and HUD are hidden behind the map', !s.minimap);
-const nPlaces = await G(() => document.querySelectorAll('.map-place').length);
-check('place list lists every service location', nPlaces === 9, nPlaces);
+const nPlaces = await G(() => [...document.querySelectorAll('.map-place')].filter((b) => !b.dataset.place.startsWith('ev-')).length);
+const nEvents = await G(() => [...document.querySelectorAll('.map-place')].filter((b) => b.dataset.place.startsWith('ev-')).length);
+check('place list lists every service location, then the events', nPlaces === 9 && nEvents === 8, `${nPlaces} + ${nEvents}`);
 await shot('1-map');
 
 // Pick a place from the list.

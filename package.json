@@ -40,7 +40,9 @@
     "test:models": "node tests/car-models-smoke.mjs",
     "test:signals": "node tests/signals-test.mjs",
     "test:skills": "node tests/skills-test.mjs",
-    "test:camera-hud": "node tests/camera-hud-smoke.mjs"
+    "test:camera-hud": "node tests/camera-hud-smoke.mjs",
+    "test:events": "node tests/events-smoke.mjs",
+    "test:race": "node tests/race-test.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

@@ -19,9 +19,9 @@ export class MapScreen {
     this.destName = root.querySelector('#map-dest-name');
     this.destDist = root.querySelector('#map-dest-dist');
 
-    // Place list, grouped by kind.
+    // Place list, grouped by kind (services, then the events).
     const list = root.querySelector('.map-places');
-    for (const [kind, k] of Object.entries(KINDS)) {
+    for (const [kind, k] of Object.entries(handlers.kinds || KINDS)) {
       const items = places.filter((p) => p.kind === kind);
       if (!items.length) continue;
       const h = document.createElement('h3');

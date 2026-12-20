@@ -428,7 +428,7 @@ export class TrafficSystem {
   }
 
   reportViolation(reason) {
-    if (this.violationCooldown > 0 || this.pursuit.active) return;
+    if (this.suspendLaw || this.violationCooldown > 0 || this.pursuit.active) return; // not during events
     this.violationCooldown = 15;
     this.stats.violations++;
     const pp = this.player.position;

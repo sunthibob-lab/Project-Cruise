@@ -34,6 +34,9 @@ import { Minimap } from '../ui/Minimap.js';
 import { MapScreen } from '../ui/MapScreen.js';
 import { Services } from '../world/Services.js';
 import { Interactions } from '../world/Interactions.js';
+import { EventManager } from '../game/EventManager.js';
+import { EVENT_KINDS } from '../game/Events.js';
+import { KINDS } from '../world/Places.js';
 
 const MAX_STEPS_PER_FRAME = 8;
 const TRAFFIC_DENSITY = { off: 0, light: 16, normal: 30, heavy: 48 };
@@ -188,6 +191,7 @@ export class Game {
         this.hud.endCombo(true, cash);
       },
       onLost: (c) => { if (!c.empty) this.hud.endCombo(false, 0); },
+      onTrick: (k) => this.events?.onTrick(k),
     });
     this.hud.setMoney(this.wallet.money);
     this.ui.querySelector('#btn-menu').addEventListener('click', () => { if (this.started && !this.menu.active) this.menu.back(); });
@@ -197,7 +201,7 @@ export class Game {
     this.menu = new Menu(this.ui, this.settings, this.input, {
       onPause: (p) => {
         this.setPaused(p);
-        if (p) this.menu.updateRepair(this.vehicle.damage.overall);
+        if (p) { this.menu.updateRepair(this.vehicle.damage.overall); this.updateEventButtons(); }
         else if (this.input.usingGamepad) this.input.suppressPad(); // the A press that closed the menu is not a handbrake pull
       },
       onRepair: () => this.repairVehicle(),
@@ -217,9 +221,13 @@ export class Game {
       this.hud.showToast(`You have arrived: ${d.name}`);
       this.audio.uiSound('ok');
     };
+    // ---- Activities: event markers, races, challenges, deliveries, collectible tokens ----
+    this.events = new EventManager(this);
+    const mapPlaces = [...PLACES, ...this.events.places];
     const baseMap = buildBaseMap(this.city, PLACES);
-    this.minimap = new Minimap(this.ui.querySelector('#minimap'), baseMap, PLACES);
-    this.menu.mapScreen = new MapScreen(this.ui.querySelector('#map'), baseMap, PLACES, {
+    this.minimap = new Minimap(this.ui.querySelector('#minimap'), baseMap, mapPlaces);
+    this.menu.mapScreen = new MapScreen(this.ui.querySelector('#map'), baseMap, mapPlaces, {
+      kinds: { ...KINDS, ...EVENT_KINDS },
       getPlayer: () => this.playerPose(),
       getNav: () => this.nav,
       previewRoute: () => {
@@ -254,6 +262,8 @@ export class Game {
       onRepair: (id) => this.repairVehicle(id),
     });
     this.ui.querySelector('#btn-repair-now').onclick = () => this.repairVehicle();
+    this.ui.querySelector('#btn-event-restart').onclick = () => { this.audio.uiSound('ok'); this.menu.close(); this.events.restart(); };
+    this.ui.querySelector('#btn-event-quit').onclick = () => { this.audio.uiSound('back'); this.events.abandon(); this.menu.close(); };
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Enter' && this.hud.failureShown && !this.paused && !this.garage.isOpen) {
         e.preventDefault();
@@ -333,6 +343,7 @@ export class Game {
   setPlayerCar(id, color) {
     const cfg = CAR_BY_ID[id] || CAR_BY_ID[DEFAULT_CAR];
     const old = this.vehicle;
+    if (old && this.events?.active) this.events.abandon(); // an event is run in one car
     let pose = null;
     if (old && this.started) {
       const f = new THREE.Vector3(0, 0, -1).applyQuaternion(old.quaternion);
@@ -417,6 +428,7 @@ export class Game {
     }
     if (ev.kind !== 'ground' && ev.dv > 3.5) this.particles.sparks(p, away, base, severity);
     if (ev.kind !== 'ground' && (ev.dv > 4 || ev.amount > 0.02)) this.skills.crash();
+    this.events?.onImpact(ev);
     if (ev.kind === 'wall' || ev.kind === 'ground' || ev.kind === 'pole') this.particles.dust(p, base, severity);
     if (ev.amount > 0.03) this.particles.chunks(p, away, base, this.carVisual.paint.color, Math.round(4 + severity * 14));
     const glass = ev.broken.filter((b) => /light|windshield|mirror/.test(b));
@@ -521,6 +533,7 @@ export class Game {
   }
 
   resetToSpawn() {
+    this.events?.abandon(true);
     const { position, yaw } = this.spawnPose(this.vehicle.cfg);
     this.traffic.clearArea(position, 16);
     this.vehicle.reset(position, yaw);
@@ -530,10 +543,19 @@ export class Game {
 
   fixedStep(dt) {
     this.traffic.preStep(dt);
+    this.events?.preStep(dt);
     this.vehicle.step(dt);
     this.physics.step();
     this.vehicle.postStep();
+    this.events?.postStep();
     this.traffic.postStep();
+  }
+
+  /** Pause menu: the event buttons show only while an event runs. */
+  updateEventButtons() {
+    const on = !!this.events?.active;
+    this.ui.querySelector('#btn-event-restart').hidden = !on;
+    this.ui.querySelector('#btn-event-quit').hidden = !on;
   }
 
   /** Go to (or come back from) the handling test area: traffic is paused while you are there. */
@@ -544,6 +566,7 @@ export class Game {
     for (const o of this.cityObjects) o.visible = !to;
     const v = this.vehicle;
     if (to) {
+      this.events.abandon(true);
       this.savedDensity = this.traffic.target;
       if (this.traffic.pursuit.active) this.traffic.endPursuit('escaped');
       this.traffic.setDensity(0);
@@ -596,7 +619,7 @@ export class Game {
       this.hud.showToast(on ? 'Minimap on' : 'Minimap off');
     }
     if (inp.consume('reset')) {
-      this.vehicle.recover();
+      if (!this.events.resetToCheckpoint()) this.vehicle.recover();
       this.cameraRig.initialized = false;
     }
     if (inp.consume('shiftUp')) {
@@ -645,6 +668,13 @@ export class Game {
       vi.handbrake = axes.handbrake;
       vi.boost = axes.boost;
       vi.analog = !!axes.analog;
+      if (this.events.locked) {
+        // Start countdown: held on the handbrake (the foot brake at a standstill would select reverse).
+        vi.throttle = 0;
+        vi.brake = 0;
+        vi.handbrake = 1;
+        vi.boost = false;
+      }
 
       // Physics steps this frame (fixed 120 Hz, capped). Traffic and pedestrians advance by the same
       // simulated time, so the AI, its timers (pursuit escape, bus dwell) and the simplified cars stay in
@@ -675,6 +705,7 @@ export class Game {
       this.updateDamageFX(frameDt);
       this.tireFX.update(frameDt, this.vehicle);
       this.updateDirt(frameDt);
+      this.events.update(frameDt, simDt);
       this.interactions.update(frameDt);
       this.checkParked();
       if (this.inTestArea) {
@@ -698,6 +729,7 @@ export class Game {
     v0.indicator = this.signals.state;
     this.carVisual.update(alpha, frameDt);
     this.trafficRenderer.update(this.traffic.cars, alpha, frameDt);
+    this.events.render(alpha, frameDt);
     this.peds.render(this.vehicle.position);
     const titleView = !this.started || (this.menu.current === 'title');
     this.carVisual.setCockpitMode(this.cameraRig.mode === 'cockpit' && !titleView);
@@ -727,7 +759,8 @@ export class Game {
         const pose = this.playerPose();
         const pur = this.traffic.pursuit;
         const police = pur.active ? [...pur.cars].map((c) => c.vehicle.position) : null;
-        this.minimap.draw(frameDt, pose, this.nav.dest ? { points: this.nav.route?.points, dest: this.nav.dest } : null, police);
+        const route = this.events.minimapRoute() || (this.nav.dest ? { points: this.nav.route?.points, dest: this.nav.dest } : null);
+        this.minimap.draw(frameDt, pose, route, police, this.events.tokenDots());
       }
     }
     this.screenFX.update(frameDt, this.vehicle.kmh, this.paused ? 0 : this.vehicle.nitro.level, this.started && !this.paused);
@@ -801,6 +834,7 @@ export class Game {
 
   /** Fast travel to a place: the car appears in its zone, facing the road. */
   travelTo(place) {
+    this.events.abandon(true);
     const z = place.zones[0];
     const yaw = Math.atan2(place.normal.x, place.normal.z);
     this.vehicle.reset(new THREE.Vector3(z.x, restHeight(this.vehicle.cfg) + 0.1, z.z), yaw);
@@ -842,13 +876,14 @@ export class Game {
     this.hud.setCombo(this.skills.combo, dt);
   }
 
-  /** What the objective card shows: the GPS route, a pursuit, or free roam. Missions take this over in Stage 4. */
+  /** What the objective card shows: the running event, a pursuit, the GPS route, or free roam. */
   objective() {
     if (!this.started || this.inTestArea) return null;
+    if (this.events.active) return this.events.objective();
     if (this.traffic.pursuit.active) return { title: 'Police pursuit', text: 'Lose the police', sub: 'Get out of sight, or stop to give up' };
     const mapKey = keyName(this.input.bindings.map?.[0]);
     if (this.nav.dest) return { title: 'GPS route', text: `Drive to ${this.nav.dest.name}`, sub: 'Follow the line on the minimap', key: mapKey, keyLabel: 'MAP' };
-    return { title: 'Free roam', text: 'Cruise the city', sub: 'Slides, near misses and jumps pay cash', key: mapKey, keyLabel: 'MAP' };
+    return { title: 'Free roam', text: 'Find an event marker', sub: 'Races, challenges and jobs are on the map · slides and near misses pay too', key: mapKey, keyLabel: 'MAP' };
   }
 
   playerPose() {

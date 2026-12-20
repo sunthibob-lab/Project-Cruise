@@ -54,8 +54,8 @@ export class Minimap {
     return t < 1 ? [cx + dx * t, cy + dy * t, true] : [x, y, false];
   }
 
-  /** player: { x, z, yaw, speed }  nav: { points, dest }  police: [{x, z}] */
-  draw(dt, player, nav, police) {
+  /** player: { x, z, yaw, speed }  nav: { points, dest }  police: [{x, z}]  dots: collectibles [{x, z}] */
+  draw(dt, player, nav, police, dots) {
     this.timer -= dt;
     if (this.timer > 0) return;
     this.timer = 1 / 30;
@@ -96,6 +96,18 @@ export class Minimap {
     g.restore();
     // Route.
     if (nav?.points) drawRoute(g, nav.points, toMini, Math.max(3, 7 * k));
+    // Collectibles nearby: small gold dots.
+    if (dots?.length) {
+      g.fillStyle = '#ffd23d';
+      const r2 = ((Math.max(w, h) / k) * 0.8) ** 2;
+      for (const d of dots) {
+        if ((d.x - player.x) ** 2 + (d.z - player.z) ** 2 > r2) continue;
+        const [x, y] = toMini(d.x, d.z);
+        g.beginPath();
+        g.arc(x, y, 2.6, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
     // Places (upright icons).
     for (const p of this.places) {
       const [x, y] = toMini(p.x, p.z);

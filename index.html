@@ -105,6 +105,14 @@
       </div>
 
       <div id="toast"></div>
+      <!-- Event panel, start countdown and centre banners (Stage 4 activities) -->
+      <div id="event" aria-live="polite">
+        <div class="ev-head"><span class="ev-kind"></span><span class="ev-title"></span></div>
+        <div class="ev-main"><small class="ev-big-label"></small><b class="ev-big"></b></div>
+        <div class="ev-rows"></div>
+      </div>
+      <div id="countdown"></div>
+      <div id="banner"></div>
 
       <!-- Police pursuit -->
       <div id="pursuit" aria-live="polite">
@@ -162,6 +170,8 @@
         <div class="panel menu-panel">
           <h1>PAUSED</h1>
           <button id="btn-resume" class="btn primary">Resume</button>
+          <button id="btn-event-restart" class="btn" hidden>Restart event</button>
+          <button id="btn-event-quit" class="btn" hidden>Abandon event</button>
           <button id="btn-map" class="btn">Map &amp; GPS</button>
           <button id="btn-garage" class="btn">Garage</button>
           <button id="btn-settings" class="btn">Settings</button>

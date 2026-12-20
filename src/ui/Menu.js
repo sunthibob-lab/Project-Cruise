@@ -121,7 +121,8 @@ export class Menu {
   }
 
   /**
-   * A small menu of choices over the game (pauses it). spec: { title, text, items: [{ label, sub, fn }] }.
+   * A small menu of choices over the game (pauses it). spec: { title, text, items: [{ label, sub, fn }], back }.
+   * back: false hides the dialog's own Back button (when an item already closes it).
    * Each item runs its fn; the fn decides whether to close the menu.
    */
   showDialog(spec) {
@@ -138,6 +139,7 @@ export class Menu {
       b.onclick = () => { this.sound('ok'); it.fn(); };
       box.appendChild(b);
     }
+    el.querySelector('#btn-dialog-back').hidden = spec.back === false;
     this.lastFocus.dialog = null;
     if (this.active) return this.push('dialog');
     this.stack = ['dialog'];

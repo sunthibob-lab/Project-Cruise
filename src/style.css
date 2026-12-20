@@ -762,3 +762,46 @@ kbd {
   #combo { bottom: 128px; }
   #prompt { bottom: 110px; }
 }
+
+/* ---------------------------------------------------------------- Events (Stage 4) */
+#event {
+  position: absolute; top: 112px; right: 16px; width: 214px; padding: 9px 12px 10px 15px; border-radius: 12px; overflow: hidden;
+  background: var(--hud-bg); border: 1px solid var(--hud-line); backdrop-filter: blur(6px); --ev: #ffd23d;
+  opacity: 0; transform: translateX(12px); transition: opacity 0.2s, transform 0.2s; pointer-events: none;
+}
+#event.show { opacity: 1; transform: none; }
+#event::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--ev); }
+#event .ev-head { display: flex; flex-direction: column; line-height: 1.15; }
+#event .ev-kind { font-size: 9.5px; font-weight: 900; letter-spacing: 1.5px; color: var(--ev); }
+#event .ev-title { font-size: 13px; font-weight: 900; letter-spacing: 0.6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#event .ev-main { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 4px 0 5px; padding-bottom: 5px; border-bottom: 1px solid var(--hud-line); }
+#event .ev-big-label { font-size: 9.5px; font-weight: 800; letter-spacing: 1.2px; color: rgba(255,255,255,0.55); }
+#event .ev-big { font-size: 26px; font-weight: 900; font-variant-numeric: tabular-nums; letter-spacing: 0.5px; white-space: nowrap; }
+#event .ev-row { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; line-height: 1.6; }
+#event .ev-row span { color: rgba(255,255,255,0.6); font-weight: 700; }
+#event .ev-row b { font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
+#event .ev-row b.warn { color: #ff6b5a; }
+#countdown {
+  position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); font-size: 120px; font-weight: 900; color: #fff;
+  text-shadow: 0 6px 30px rgba(0,0,0,0.55), 0 0 2px rgba(0,0,0,0.8); opacity: 0; pointer-events: none; font-variant-numeric: tabular-nums;
+}
+#countdown.show { opacity: 1; }
+#countdown.go { color: #4ee38a; }
+#countdown.tick { animation: cdPop 0.6s ease-out; }
+@keyframes cdPop { 0% { transform: translate(-50%, -50%) scale(1.6); opacity: 0; } 25% { opacity: 1; } 100% { transform: translate(-50%, -50%) scale(1); } }
+#banner {
+  position: absolute; left: 50%; top: 24%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px;
+  opacity: 0; pointer-events: none; --ev: #ffd23d; text-align: center;
+}
+#banner b { font-size: 30px; font-weight: 900; letter-spacing: 2px; color: #fff; text-shadow: 0 3px 16px rgba(0,0,0,0.6); padding: 2px 16px; border-bottom: 3px solid var(--ev); white-space: nowrap; }
+#banner span { font-size: 13px; font-weight: 800; letter-spacing: 1px; color: var(--ev); text-shadow: 0 2px 8px rgba(0,0,0,0.7); }
+#banner.show { animation: bannerIn 1.6s ease-out forwards; }
+@keyframes bannerIn { 0% { opacity: 0; transform: translateX(-50%) scale(0.9); } 12% { opacity: 1; transform: translateX(-50%) scale(1.04); } 20% { transform: translateX(-50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; } }
+.dlg-text { white-space: pre-line; }
+#ui.in-menu > #event, #ui.in-menu > #countdown, #ui.in-menu > #banner { opacity: 0; animation: none; }
+@media (max-width: 620px) {
+  #event { top: 16px; left: 16px; right: auto; width: 196px; }
+  #countdown { font-size: 84px; }
+  #banner b { font-size: 22px; }
+}
+@media (max-height: 560px) { #event { top: 62px; } #countdown { font-size: 80px; } }
