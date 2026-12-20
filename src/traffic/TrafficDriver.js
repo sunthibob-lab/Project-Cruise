@@ -75,6 +75,13 @@ export class TrafficDriver {
     this.blockedTime = 0;
     this.passing = null; // agent we are pulling around
     this.passingTime = 0;
+    // Highway driving: lane choice timers and the lane this driver likes to cruise in.
+    this.rand = opts.rand || Math.random;
+    this.prefLane = opts.prefLane ?? 1;
+    this.hwyTimer = 0.5 + this.rand();
+    this.keepTimer = 4 + this.rand() * 6;
+    this.laneMoves = 0;
+    this.evade = 0; // seconds left of an evasive lane change
   }
 
   /**
@@ -175,7 +182,8 @@ export class TrafficDriver {
     }
     const removed = this.route.trim(this.s, this.idx);
     this.idx -= removed;
-    this.route.ensure(this.s + 120);
+    const look = this.route.look || 70;
+    this.route.ensure(this.s + look + 50);
     if (this.pursuit) {
       this.replanTimer -= dt;
       if (this.replanTimer <= 0 && this.route.replan(this.s)) this.replanTimer = 2.5;
@@ -205,7 +213,7 @@ export class TrafficDriver {
     const B = this.B;
     for (let j = this.idx + 1; j < pts.length; j++) {
       const d = pts[j].s - this.s;
-      if (d > 70) break;
+      if (d > look) break;
       const vj = Math.sqrt(pts[j].v * pts[j].v + 2 * B * Math.max(0, d - 3));
       if (vj < vDesired) vDesired = vj;
     }
@@ -328,7 +336,10 @@ export class TrafficDriver {
     }
     // Collision course with the player (cut-in, wrong lane, running a light): brake hard.
     this.threat = this.playerThreat(ctx, speed);
-    if (this.threat) acc = Math.min(acc, -this.threat.decel);
+    if (this.route.hwy && !lite) this.highwayTactics(dt, ctx, speed);
+    if (this.evade > 0) this.evade -= dt;
+    // While swerving out of the way keep rolling (a car that stands still cannot move sideways).
+    if (this.threat) acc = Math.min(acc, -(this.evade > 0 ? Math.min(this.threat.decel, 2.5) : this.threat.decel));
     acc = clamp(acc, -9, A);
     if (acc < -4.5 && (this.waitingFor === 'player' || this.threat)) this.hardBrake = 1;
 
@@ -339,7 +350,7 @@ export class TrafficDriver {
     const leadStuck = lead && (lead.isPlayer || (lead.driver && lead.driver.stuckTime > 8 && !['signal', 'yield', 'car', 'merge'].includes(lead.driver.waitingFor)));
     if (speed < 0.5 && (this.waitingFor === 'player' || this.waitingFor === 'car') && leadStuck && lead.vehicle.speed < 0.3) {
       this.blockedTime += dt;
-      if (this.blockedTime > 6 * this.patience && this.adjacentLaneClear(ctx) && this.route.overtake(this.s)) {
+      if (this.blockedTime > 6 * this.patience && (this.route.hwy ? this.hwyPullAround(ctx) : this.adjacentLaneClear(ctx) && this.route.overtake(this.s))) {
         this.blockedTime = 0;
         this.passing = lead;
         this.passingTime = 0;
@@ -427,7 +438,8 @@ export class TrafficDriver {
     if (!pa || speed < 1.5 || this.lite) return null;
     const v = this.vehicle, pos = v.position, pp = pa.vehicle.position;
     const dx = pp.x - pos.x, dz = pp.z - pos.z;
-    if (dx * dx + dz * dz > 38 * 38) return null;
+    const reach = this.route.hwy ? 90 : 38; // highway closing speeds are much higher
+    if (dx * dx + dz * dz > reach * reach) return null;
     const pv = pa.vehicle.body.linvel(), cv = v.body.linvel();
     const rvx = pv.x - cv.x, rvz = pv.z - cv.z;
     const rs2 = rvx * rvx + rvz * rvz;
@@ -509,6 +521,95 @@ export class TrafficDriver {
     }
     this.route.laneChanges = this.route.laneChanges.filter((lc) => lc.startS > this.s - 50);
     return null;
+  }
+
+  // ---------------------------------------------------------------- highway
+  /**
+   * Lane choice on the highway, decided twice a second: get out of the way of a player coming at
+   * us, pass a slower car via the lane on the left (aggressive drivers also undertake), and
+   * otherwise drift back towards the lane this driver likes when it is free.
+   */
+  highwayTactics(dt, ctx, speed) {
+    const r = this.route;
+    this.hwyTimer -= dt;
+    this.keepTimer -= dt;
+    const urgent = this.threat && this.evade <= 0;
+    if ((this.hwyTimer > 0 && !urgent) || this.passing || r.changing(this.s) || this.shock > 0 || this.vehicle.damage?.failed) return;
+    this.hwyTimer = 0.5;
+    const geo = r.geo, pos = this.vehicle.position;
+    const me = geo.project(pos.x, pos.z);
+    const lane = r.lane;
+    if (this.threat && ctx.player) {
+      // Swerve away from the player's side of our lane.
+      const pp = ctx.player.vehicle.position;
+      const po = geo.project(pp.x, pp.z).o;
+      const cands = [lane - 1, lane + 1].filter((l) => l >= 0 && l <= 2)
+        .sort((a, b) => Math.abs(geo.laneOffset(r.dir, b) - po) - Math.abs(geo.laneOffset(r.dir, a) - po));
+      for (const l of cands) {
+        if (Math.abs(geo.laneOffset(r.dir, l) - po) < Math.abs(geo.laneOffset(r.dir, lane) - po)) continue;
+        if (this.hwyLaneClear(ctx, l, me, 10, 18, true) && r.changeLane(this.s, l, Math.max(14, speed * 0.9))) { this.laneMoves++; this.evade = 1.8; this.hardBrake = 1; return; } // ... and lean on the horn
+      }
+      return;
+    }
+    const lead = this.leader;
+    if (lead && !lead.isPed && this.leaderGap < 55 && speed > 6) {
+      const ov = lead.vel || lead.vehicle.body?.linvel?.() || { x: 0, z: 0 };
+      const lv = Math.hypot(ov.x, ov.z);
+      if (lv < this.cruise - 2.5) {
+        const order = this.persona === PERSONALITIES.aggressive ? [lane - 1, lane + 1] : [lane - 1];
+        for (const l of order) {
+          if (l < 0 || l > 2) continue;
+          if (this.hwyLaneClear(ctx, l, me, 25 + speed * 0.4, 30)) {
+            if (r.changeLane(this.s, l, 40 + speed)) { this.laneMoves++; this.keepTimer = 8 + this.rand() * 8; }
+            return;
+          }
+        }
+        return;
+      }
+    }
+    if (lane !== this.prefLane && this.keepTimer <= 0) {
+      this.keepTimer = 6 + this.rand() * 10;
+      const l = lane + Math.sign(this.prefLane - lane);
+      if (this.hwyLaneClear(ctx, l, me, 30, 70) && r.changeLane(this.s, l, 45 + speed)) this.laneMoves++;
+    }
+  }
+
+  /**
+   * Is highway lane `lane` (our direction) free from `back` metres behind to `front` metres ahead?
+   * Cars approaching from behind need more room the faster they close in.
+   */
+  hwyLaneClear(ctx, lane, me, back, front, urgent = false) {
+    const r = this.route, geo = r.geo;
+    const tO = geo.laneOffset(r.dir, lane);
+    const pos = this.vehicle.position;
+    const mySpeed = Math.max(0, this.vehicle.forwardSpeed);
+    for (const ag of ctx.agents) {
+      if (ag.vehicle === this.vehicle || ag.isPed) continue;
+      const q = ag.vehicle.position;
+      const dx = q.x - pos.x, dz = q.z - pos.z;
+      if (dx * dx + dz * dz > 110 * 110) continue;
+      const pr = geo.project(q.x, q.z);
+      if (Math.abs(pr.o - tO) > 2.6) continue;
+      const du = geo.diff(pr.u, me.u) * r.dir;
+      let b = back;
+      if (du < 0 && !urgent) {
+        const ov = ag.vel || ag.vehicle.body?.linvel?.() || { x: 0, z: 0 };
+        b += Math.max(0, Math.hypot(ov.x, ov.z) - mySpeed) * 2.5;
+      }
+      if (du > -b && du < front) return false;
+    }
+    return true;
+  }
+
+  /** Blocked by a stopped car on the highway: pull into a free neighbouring lane. */
+  hwyPullAround(ctx) {
+    const r = this.route, pos = this.vehicle.position;
+    const me = r.geo.project(pos.x, pos.z);
+    for (const l of [r.lane - 1, r.lane + 1]) {
+      if (l < 0 || l > 2) continue;
+      if (this.hwyLaneClear(ctx, l, me, 30, 20) && r.overtake(this.s, l)) return true;
+    }
+    return false;
   }
 
   /** Is the neighbouring same-direction lane free around us? */

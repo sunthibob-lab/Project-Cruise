@@ -6,6 +6,8 @@ import { ROAD, BLOCK, PITCH, GRID, SIDEWALK, CURB } from '../../src/world/City.j
 import { TrafficLights } from '../../src/world/TrafficLights.js';
 import { computeBusStops, RoadProps } from '../../src/world/RoadProps.js';
 import { computeLayBys, slabPieces, ParkedCars } from '../../src/world/Parking.js';
+import { highwayPath } from '../../src/world/Coast.js';
+import { HWY } from '../../src/world/Layout.js';
 
 export async function createCity({ parked = true } = {}) {
   const physics = await PhysicsWorld.create();
@@ -28,4 +30,18 @@ export async function createCity({ parked = true } = {}) {
   const busStops = computeBusStops(roadLines, ROAD);
   const props = new RoadProps(scene, physics, roadLines, ROAD, CURB, half);
   return { physics, roadLines, half, signals, scene, bays, parkedCars, busStops, props, net: { roadLines, grid: GRID, busStops } };
+}
+
+/** Coast Highway kerbs for headless tests: median barrier and both guard rails (no link gaps). */
+export function addHighwayColliders(physics) {
+  const P = highwayPath();
+  const hw = HWY.w / 2;
+  for (let k = 0; k < P.length - 1; k++) {
+    const [ax, az] = P[k], [bx, bz] = P[k + 1];
+    const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
+    const nx = dz / len, nz = -dx / len, yaw = Math.atan2(dx, dz);
+    const mx = (ax + bx) / 2, mz = (az + bz) / 2;
+    physics.addStaticBox(mx, 0.47, mz, 0.3, 0.45, len / 2, SURFACES.concrete, yaw, 0.3);
+    for (const s of [-1, 1]) physics.addStaticBox(mx + nx * s * (hw + 0.3), 0.42, mz + nz * s * (hw + 0.3), 0.12, 0.4, len / 2, SURFACES.concrete, yaw, 0.3);
+  }
 }

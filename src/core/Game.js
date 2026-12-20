@@ -13,6 +13,7 @@ import { HALF, PITCH, SEA_Y, lineAt } from '../world/Layout.js';
 import { TrafficSystem } from '../traffic/TrafficSystem.js';
 import { TrafficRenderer } from '../traffic/TrafficRenderer.js';
 import { Pedestrians } from '../traffic/Pedestrians.js';
+import { walkways } from '../world/Coast.js';
 import { CameraRig, CAMERA_DISTANCE } from '../camera/CameraRig.js';
 import { Input, keyName } from './Input.js';
 import { HUD } from '../ui/HUD.js';
@@ -163,9 +164,10 @@ export class Game {
     // ---- Traffic ----
     this.traffic = new TrafficSystem(this.physics, { roadLines: this.city.roadLines, grid: GRID, busStops: this.city.roadProps.busStops }, this.city.trafficLights, this.vehicle);
     this.trafficRenderer = new TrafficRenderer(this.scene);
+    this.traffic.enableHighway(); // cars on the Coast Highway too
     this.traffic.setDensity(TRAFFIC_DENSITY[this.settings.get('traffic')] ?? 30);
     this.traffic.fill();
-    this.peds = new Pedestrians(this.scene, { roadLines: this.city.roadLines, grid: GRID }, this.city.trafficLights, this.traffic, 100);
+    this.peds = new Pedestrians(this.scene, { roadLines: this.city.roadLines, grid: GRID, walkways: walkways() }, this.city.trafficLights, this.traffic, 100);
     for (const p of this.peds.peds) this.traffic.agents.push(p.agent);
     this.peds.onHit = (speed) => {
       // A thump, a jolt and a little lost speed: no physics body is involved, so nothing can glitch.
@@ -174,6 +176,10 @@ export class Game {
       const lv = this.vehicle.body.linvel();
       this.vehicle.body.setLinvel({ x: lv.x * 0.93, y: lv.y, z: lv.z * 0.93 }, true);
       this.hud.showToast('Careful! You hit a pedestrian');
+      // Everyone around runs, drivers lean on the horn, and a cruiser nearby comes after you.
+      const pp = this.vehicle.position;
+      this.peds.scatter(pp.x, pp.z, 26);
+      this.traffic.witness('hit a pedestrian', pp);
     };
     this.traffic.onBusStop = (car, type, stop, dist) => this.peds.busEvent(car, type, stop, dist);
 
@@ -282,7 +288,8 @@ export class Game {
     this.traffic.onHorn = (dist) => this.audio.horn(dist);
     this.sirenTimer = 0;
     this.traffic.onPolice = (reason, dist) => {
-      this.hud.showToast(reason === 'speeding' ? 'POLICE: speeding spotted' : 'POLICE: red light violation');
+      const what = { speeding: 'speeding spotted', 'red light': 'red light violation', 'hit a pedestrian': 'hit-and-run reported', 'rammed a police car': 'you rammed a cruiser', 'reckless driving': 'reckless driving reported' };
+      this.hud.showToast(`POLICE: ${what[reason] || reason}`);
       this.audio.siren?.(dist);
     };
     this.traffic.onPursuit = (event, data) => {
@@ -428,6 +435,10 @@ export class Game {
     }
     if (ev.kind !== 'ground' && ev.dv > 3.5) this.particles.sparks(p, away, base, severity);
     if (ev.kind !== 'ground' && (ev.dv > 4 || ev.amount > 0.02)) this.skills.crash();
+    if (ev.kind === 'vehicle' && ev.first) {
+      this.traffic.playerCollision(ev.dv);
+      if (ev.dv > 5) this.peds.scatter(v.position.x, v.position.z, 18);
+    }
     this.events?.onImpact(ev);
     if (ev.kind === 'wall' || ev.kind === 'ground' || ev.kind === 'pole') this.particles.dust(p, base, severity);
     if (ev.amount > 0.03) this.particles.chunks(p, away, base, this.carVisual.paint.color, Math.round(4 + severity * 14));

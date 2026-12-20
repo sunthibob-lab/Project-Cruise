@@ -36,6 +36,7 @@ npm run test:collision      # kerbs, wall hits (no bounce, spin or tunnelling), 
 npm run test:signals        # turn signals: on / switch / off, hazards, blink rate, self-cancel after a turn
 npm run test:world          # open-world layout: districts, coast, highway + links, no overlaps, traffic follows the player
 npm run test:skills         # skill combos (slide, air, top speed, near-miss geometry), multiplier, crash, wallet saving
+npm run test:highway        # Coast Highway traffic: lanes, 90 s circulation, passing, wrong-way player, spawning, police scope, reactions, beach walkers
 npm run test:race           # activity logic: racing lines, checkpoints, every course on the road, saved progress, AI racers lapping the city
 npm run bench:cars          # like test:cars, and rewrites src/vehicle/car-stats.json
 ```
@@ -52,6 +53,7 @@ npm run test:handling-browser # handling test area, skid marks, camera reaction,
 npm run test:menus            # main menu, settings (saved), presets, key remapping, controller navigation, layouts
 npm run test:hud              # fuel bar and warnings, gear box, condition panel, HUD size, layouts
 npm run test:camera-hud       # chase camera framing, camera modes and distance, camera vs walls, speed panel, slide + near-miss cash, money
+npm run test:city-life        # highway traffic builds up around the player, beach promenade + pier walkers, police messages
 npm run test:events           # event markers + map, prompt, countdown, checkpoints, race vs AI, results + rewards, reset, drift, delivery, tokens
 npm run test:gps              # minimap, full map, waypoints (mouse / keys / controller), guidance, arrival
 npm run test:services         # refuel, repair, car wash and dirt, parking (survives a reload), garages, fast travel
@@ -137,7 +139,7 @@ The look is a warm sunset: a shader sky with a low sun and clouds, warm sun and 
 
 **Activity limits, honestly:** the drift medal targets (800 / 1,800 / 3,200 points) are estimates from the scoring rate, not measured from real players. The speed-trap gold (510 km/h over three cameras) needs a car faster than the starter car. The browser test drives the player's car along each course with the AI driver (real physics), because the software-rendered test page runs at a few frames per second; it shortens Downtown Dash to one lap. AI rivals race through junctions where traffic keeps moving, so crashes can happen; a stuck rival is put back on the line after a few seconds.
 
-**Limits, honestly:** AI traffic and pedestrians use the city grid only, so the Coast Highway, the link roads, the beach and the port have no AI traffic yet. The coast and highway are player roads. In the downtown spawn view the software-rendered test page draws about 480 calls and 0.75 M triangles (shadow pass included); real-GPU frame rates weren't measured here.
+**Limits, honestly:** AI traffic uses the city grid and the Coast Highway loop, but not the four link roads, so cars never move between the two: the traffic pool follows the player instead (see Traffic AI). Pedestrians walk the city sidewalks, the beach promenade and the pier; the port and the countryside have nobody on foot. In the downtown spawn view the software-rendered test page draws about 480 calls and 0.75 M triangles (shadow pass included); real-GPU frame rates weren't measured here.
 
 
 ## Architecture
@@ -195,6 +197,7 @@ src/
   world/City.js           procedural city: per-district buildings, canal blocks, palms (meshes merged per 2x2-block chunk)
   world/TrafficLights.js  signal cycle, read by the traffic AI
   traffic/Route.js        lane-level route planner (turns, lane changes, stop lines)
+  traffic/HighwayRoute.js Coast Highway geometry (lanes by centreline distance) and its route for the same driver
   traffic/TrafficDriver.js AI driver: steering, speed control, signals, yielding, overtaking
   traffic/TrafficSystem.js spawning, density, recycling, lite/full physics switching, police pursuit
   traffic/Pedestrians.js  instanced walkers, crossings, obstacle avoidance, bus passengers
@@ -467,7 +470,7 @@ Impacts give sparks, dust, glass and paint chunks, a crunch and metal-ring sound
 - **Driver personalities** (cautious / normal / aggressive) scale following distance, speed, braking, lane-change and yellow-light behaviour.
 - **Intersections**: signals with red / yellow / green, stop lines, right turns, left turns that yield to oncoming traffic, yield signs on the outer ring. Cars stop at red, clear the junction and never block it.
 - **Reactions**: IDM car-following, collision-course braking against the player, honking when blocked, overtaking parked players and wrecks, shock braking after a crash, damaged cars slow down, wrecks are towed once out of sight.
-- **Pedestrians**: 70 instanced walkers on the sidewalks. They wait at the kerb and cross only on a long enough red (or a gap at unsignalised crossings); cars stop for them. A car that mounts the pavement scatters them. A player hit knocks the walker down (impact, shake, small slowdown); they get up elsewhere.
+- **Pedestrians**: 100 instanced walkers on the sidewalks (and the beach promenade and pier). They wait at the kerb and cross only on a long enough red (or a gap at unsignalised crossings); cars stop for them. A car that mounts the pavement scatters them. A player hit knocks the walker down (impact, shake, small slowdown); they get up elsewhere.
 - **Pedestrian collision**: walkers are not Rapier bodies (70 more bodies would cost more than they are worth). Every static solid (shelters, poles, signs, buildings) is registered in `PhysicsWorld.obstacles` and walkers near the player are pushed out of them with circle-vs-box tests and steer around them at the kerb. Test: all 18 shelters, 0 frames inside a solid.
 - **Parked cars and lay-bys**: 64 lay-bys are cut into the sidewalk slabs (two per eligible block) holding 95 parked cars, each aligned with its bay, with a static collision box. Traffic stays in its lanes so it never touches them; ramming one stops the player.
 - **Road markings**: stop lines, zebra crossings, lane arrows (left+straight in the inner lane, right+straight in the outer lane, plus turn-only arrows 27 m back), yield "shark teeth" on side streets and bay lines. All are flat geometry with a polygon offset, so they do not flicker.
@@ -476,8 +479,14 @@ Impacts give sparks, dust, glass and paint chunks, a crunch and metal-ring sound
 - **Simplified <-> full physics**: cars more than 200 m away switch to a physics-free "lite" mode (and back under 150 m). The switch keeps position, heading, speed and suspension: measured pops are under 1 cm, 0.6 degrees and 0.03 m/s (`npm run test:transition`).
 - **One clock**: traffic and pedestrians advance by the simulated time the physics ran that frame (fixed 120 Hz steps, at most 8 a frame), not by the raw frame time. So when frames are slow, the AI, its timers (pursuit escape, bus dwell) and the lite cars slow down with the physical cars instead of running ahead of them.
 - **Props**: 50 km/h speed-limit signs, yield signs, bus stops with shelters.
+- **Coast Highway traffic** (`traffic/HighwayRoute.js`): cars circulate the 4.4 km loop in both directions, three lanes each way, keeping right. They cruise at 85-110 km/h (personality-scaled; vans and pickups a little slower), slow to about 60 km/h in the 70 m corners, follow with the same IDM, and plan speed 130 m ahead. Lane changes have reasons: passing a slower car on the left (aggressive drivers also pass on the right) once the lane is clear, with room behind growing with the closing speed of cars coming up in it; drifting back to the lane the driver likes (cautious ones keep to the outer lane); pulling around a stopped car. All are signalled. Buses stay in town.
+- **Where the traffic is**: the cars are one pool. The share placed on the highway depends on how close the player is to it (12 % downtown, up to 80 % on it, at most three quarters of the pool), and distant cars are recycled onto whichever road network the player is near. Highway cars join the road already moving.
+- **Wrong-way and reckless players**: a car with a player coming at it brakes and honks; on the highway (looking 90 m ahead because of the closing speeds) it swerves into a free lane on the far side from the player, and keeps rolling while it does. Ramming a police car, a hard crash into traffic, or hitting a pedestrian is reported: nearby drivers honk, people around scatter, and a cruiser within range starts a pursuit (not during events). Highway cruisers only chase a player who is on the highway (they can't leave the loop); the speeding threshold there is 145 km/h instead of 120.
+- **Beach walkers**: the pedestrian graph also has the beach promenade (between the highway and the canal, broken at the causeway) and the pier out to the Ferris wheel; a dozen people start there and recycling brings more when the player is near.
 
-Tests: `npm run test:traffic` (30-car soak), `test:traffic-ai` (wrecks, ramming, pedestrians, parked cars, bus stops, passengers, cost), `test:pursuit` (chase / busted / escape), `test:transition` (lite <-> full), `test:traffic-browser` (everything together in the real page; needs `npm run dev`).
+Tests: `npm run test:traffic` (30-car soak), `test:traffic-ai` (wrecks, ramming, pedestrians, parked cars, bus stops, passengers, cost), `test:pursuit` (chase / busted / escape), `test:transition` (lite <-> full), `test:highway` (highway traffic and the Stage 5 reactions), `test:traffic-browser` and `test:city-life` (everything together in the real page; need `npm run dev`).
+
+**Highway traffic, measured (headless Node)**: 18 full-physics highway cars driving for 90 s had 0 contacts with each other or the barriers, 0 recycled, an 81 km/h average, a top speed of 69 km/h in the corners against 119 km/h on the straights, and 26 lane changes; physics plus AI cost 0.74 ms per 120 Hz step for all 18 cars plus the player. A sports car at 30 m/s caught a 13 m/s van, signalled, changed lane and passed it in 10.5 s without contact. A scripted wrong-way player at 90 km/h head-on: the oncoming car swerved (closest 3.9 m, no contact) and honked. In the browser the highway went from 0 cars (player downtown) to 12-13 within 45 s of the player arriving next to it.
 
 ### Performance numbers
 

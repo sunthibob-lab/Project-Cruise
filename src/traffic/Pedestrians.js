@@ -44,10 +44,13 @@ export class Pedestrians {
     this.rand = rng(seed);
     this.count = count;
     this.buildGraph();
+    this.addWalkways(net.walkways || []);
     this.buildObstacles(traffic.physics?.obstacles || []);
     this.peds = [];
     this.stats = { crossings: 0, waiting: 0, fled: 0, hit: 0 };
     for (let i = 0; i < count; i++) this.peds.push(this.makePed(i));
+    // A few people start out on the promenade and the pier (recycling brings more when the player is near).
+    if (this.walkEdges?.length) for (let i = 0; i < Math.min(12, Math.round(count * 0.12)); i++) this.placeOnWalkway(this.peds[i]);
     this.buildMeshes(scene);
     this.time = 0;
     this.onHit = null; // (playerSpeed, ped) => void, when the player's car knocks someone down
@@ -105,6 +108,56 @@ export class Pedestrians {
         add(id(i, j - 1, 3), id(i, j, 0), { axis: 'ew', inter: [i, j], sig: signalized(i, j), road: 'x', at: L[j] });
       }
     }
+  }
+
+  /** Extra footpaths (beach promenade, pier): plain sidewalk edges joined where their points meet. */
+  addWalkways(list) {
+    const key = (x, z) => `${Math.round(x * 10)},${Math.round(z * 10)}`;
+    const at = new Map();
+    this.walkEdges = [];
+    for (const w of list) {
+      const ids = w.pts.map(([x, z]) => {
+        const k = key(x, z);
+        if (!at.has(k)) { at.set(k, this.nodes.length); this.nodes.push({ x, z, edges: [] }); }
+        return at.get(k);
+      });
+      for (let i = 1; i < ids.length; i++) {
+        if (ids[i] === ids[i - 1]) continue;
+        const A = this.nodes[ids[i - 1]], B = this.nodes[ids[i]];
+        const e = { a: ids[i - 1], b: ids[i], len: Math.hypot(B.x - A.x, B.z - A.z), cross: null, nx: w.side[0], nz: w.side[1], y: w.y, walkway: true };
+        this.edges.push(e);
+        this.walkEdges.push(e);
+        A.edges.push({ to: ids[i], e, dir: 1 });
+        B.edges.push({ to: ids[i - 1], e, dir: -1 });
+      }
+    }
+  }
+
+  placeOnWalkway(ped) {
+    const e = this.walkEdges[Math.floor(this.rand() * this.walkEdges.length)];
+    ped.edge = e;
+    ped.dirSign = this.rand() < 0.5 ? 1 : -1;
+    ped.t = this.rand() * e.len;
+    ped.state = 'walk';
+    this.evalPos(ped);
+  }
+
+  /** Everyone on foot near (x, z) runs from it (a crash, a car mounting the pavement). */
+  scatter(x, z, radius = 22) {
+    let n = 0;
+    for (const ped of this.peds) {
+      if (ped.state !== 'walk' && ped.state !== 'wait') continue;
+      const dx = ped.pos.x - x, dz = ped.pos.z - z;
+      if (dx * dx + dz * dz > radius * radius || this.inRoad(ped)) continue;
+      const e = ped.edge, A = this.nodes[e.a], B = this.nodes[e.b];
+      const away = (dx * (B.x - A.x) + dz * (B.z - A.z)) * ped.dirSign >= 0;
+      if (!away) ped.dirSign = -ped.dirSign;
+      ped.state = 'walk';
+      ped.fleeTimer = 3 + this.rand();
+      n++;
+    }
+    this.stats.fled += n;
+    return n;
   }
 
   // ---------------------------------------------------------------- solid obstacles
@@ -252,7 +305,7 @@ export class Pedestrians {
     ped.state = 'walk';
     ped.fleeTimer = 0;
     ped.timer = 0;
-    ped.pos.y = 0.15;
+    ped.pos.y = ped.edge.y ?? 0.15;
   }
 
   evalPos(ped) {
@@ -269,7 +322,7 @@ export class Pedestrians {
       ped.pos.x = A.x + (B.x - A.x) * u + e.nx * off;
       ped.pos.z = A.z + (B.z - A.z) * u + e.nz * off;
     }
-    ped.pos.y = e.cross && this.inRoad(ped) ? 0 : 0.15;
+    ped.pos.y = e.cross && this.inRoad(ped) ? 0 : e.y ?? 0.15;
     ped.yaw = Math.atan2(dx * ped.dirSign, dz * ped.dirSign);
   }
 

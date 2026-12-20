@@ -48,6 +48,28 @@ export function linkRoads() {
   });
 }
 
+/**
+ * Footpaths outside the street grid for pedestrians: the beach promenade (split by the causeway and
+ * the canal, and kept clear of the highway) and the pier out to the Ferris wheel.
+ * Returns [{ pts: [[x, z], ...], y, side: [nx, nz] }], side = the direction to step aside to.
+ */
+export function walkways() {
+  const z = EDGE + 12;
+  const hwyIn = HWY.x0 + HWY.w / 2 + 10;
+  const cause = linkRoads().find((l) => l.side === 's');
+  const runs = [[hwyIn, cause.x0 - 4], [cause.x1 + 4, CANAL_X - CW - 6]];
+  const pierX = (PIER.x0 + PIER.x1) / 2;
+  const out = runs.map(([x0, x1]) => {
+    const pts = [];
+    const n = Math.max(1, Math.round((x1 - x0) / 40));
+    for (let i = 0; i <= n; i++) pts.push([x0 + ((x1 - x0) * i) / n, z]);
+    if (pierX > x0 && pierX < x1) { pts.push([pierX, z]); pts.sort((a, b) => a[0] - b[0]); }
+    return { pts, y: 0.02, side: [0, 1] };
+  });
+  out.push({ pts: [[pierX, z], [pierX, SHORE_Z], [pierX, PIER.z1 - 45]], y: 0.06, side: [1, 0] });
+  return out;
+}
+
 /** Distance from (x, z) to the highway centreline. */
 export function distToHighway(x, z, path = highwayPath()) {
   let best = Infinity;

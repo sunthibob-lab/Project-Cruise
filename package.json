@@ -42,7 +42,9 @@
     "test:skills": "node tests/skills-test.mjs",
     "test:camera-hud": "node tests/camera-hud-smoke.mjs",
     "test:events": "node tests/events-smoke.mjs",
-    "test:race": "node tests/race-test.mjs"
+    "test:race": "node tests/race-test.mjs",
+    "test:highway": "node tests/highway-traffic-test.mjs",
+    "test:city-life": "node tests/city-life-smoke.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
