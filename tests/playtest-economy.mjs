@@ -82,7 +82,7 @@ const autopilot = (pace, points = null, opts = {}, mode = 'race') => G(async ({ 
   d.track_(v.position);
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
   const stats = (g.__botStats ||= { reverses: 0, resets: 0 });
-  const K = { dodgeV: 21, dodgeMax: 23, dodgeGap: 0.1, hbTime: 0.45, entrySteer: 0.7, entryThr: 0.5, kCorner: 0.02, ...(window.__botTune || {}) };
+  const K = { dodgeV: 21, dodgeMax: 23, dodgeGap: 0.1, skimGap: 0.45, skimRel: 9, hbTime: 0.45, entrySteer: 0.7, entryThr: 0.5, kCorner: 0.02, ...(window.__botTune || {}) };
   const bot = {
     d, track: T, stuckT: 0, rev: 0, revFrom: null, revSteer: 0, tries: 0, triesT: 0, sideT: 0, hb: 0,
     get s() { return d.s; },
@@ -103,7 +103,7 @@ const autopilot = (pace, points = null, opts = {}, mode = 'race') => G(async ({ 
         return;
       }
       if (mode === 'drift' && K.donut) return this.drift(dt, inp, speed); // circling: no route, no recovery
-      d.update(dt, ctx);
+      d.update(dt, mode === 'dodge' ? this.skimPlan(ctx, speed) : ctx);
       // Facing the wrong way at low speed counts as stuck too.
       const tp = T.pointAt(d.s + 6);
       const fwd = { x: 2 * (q.x * q.z + q.w * q.y) * -1, z: -(1 - 2 * (q.x * q.x + q.y * q.y)) };
@@ -119,7 +119,67 @@ const autopilot = (pace, points = null, opts = {}, mode = 'race') => G(async ({ 
         return;
       }
       if (mode === 'dodge') this.dodge(inp, speed);
+      if (mode === 'dodge' && this.cross && !this.skim) { inp.throttle = 0; inp.boost = false; inp.brake = speed > 2 ? 1 : 0; } // yield (no brake at a standstill: that selects reverse)
       if (mode === 'drift') this.drift(dt, inp, speed);
+    },
+    // Near-miss hunting: pick the next car we pass at least skimRel m/s faster (oncoming, or slower in our
+    // lanes), aim for a skimGap of clear air beside it, and hide that one car from the racer's blocking
+    // check so it doesn't brake and swerve wide. Cars crossing our path (junctions) are never skimmed.
+    skimPlan(ctx, speed) {
+      d.passTimer = 0;
+      const q = v.quaternion, p = v.position;
+      const fx = -2 * (q.x * q.z + q.w * q.y), fz = -(1 - 2 * (q.x * q.x + q.y * q.y));
+      const lmin = -T.laneLeft, lmax = T.laneRight;
+      const seen = [];
+      for (const car of g.traffic.cars) { // the same list the game's near-miss check uses
+        const av = car.vehicle, ag = car.agent; if (!av?.position || !av.quaternion || av === v) continue;
+        const ap = av.position, dx = ap.x - p.x, dz = ap.z - p.z;
+        const along = dx * fx + dz * fz;
+        if (along < -8 || along > 90) continue;
+        const aq = av.quaternion, afx = -2 * (aq.x * aq.z + aq.w * aq.y), afz = -(1 - 2 * (aq.x * aq.x + aq.y * aq.y));
+        const par = afx * fx + afz * fz;
+        const vel = ag?.vel || av.body?.linvel?.() || { x: 0, z: 0 };
+        seen.push({ ag, along, par, lat: T.project(ap.x, ap.z, d.idx, 30).lat, closing: speed - (vel.x * fx + vel.z * fz), hw: ag?.halfWidth ?? 1 });
+      }
+      // Cross traffic (junctions): yield when a crossing car is in our path or will be before we get there.
+      this.cross = null;
+      const rx = -fz, rz = fx;
+      for (const car of g.traffic.cars) {
+        const av = car.vehicle; if (!av?.position || av === v) continue;
+        const ap = av.position, dx = ap.x - p.x, dz = ap.z - p.z;
+        const along = dx * fx + dz * fz;
+        if (along < 0 || along > 12 + speed * 1.6) continue;
+        const aq = av.quaternion; if (!aq) continue;
+        if (Math.abs(-2 * (aq.x * aq.z + aq.w * aq.y) * fx - (1 - 2 * (aq.x * aq.x + aq.y * aq.y)) * fz) > 0.6) continue; // not crossing
+        const sx = dx * rx + dz * rz; // + = right of our nose
+        const vel = car.agent?.vel || av.body?.linvel?.() || { x: 0, z: 0 };
+        const vs = vel.x * rx + vel.z * rz;
+        const tArrive = along / Math.max(speed, 3);
+        const tCross = vs * sx < 0 ? Math.abs(sx) / Math.abs(vs) : Infinity;
+        if (Math.abs(sx) < d.halfWidth + 1.6 || (Math.abs(sx) < 14 && tCross < tArrive + 1.2)) { this.cross = { along, sx }; break; }
+      }
+      let best = null;
+      for (const c of seen) {
+        if (c.along < 3 || Math.abs(c.par) < 0.8 || c.closing < K.skimRel || c.along > 25 + c.closing * 1.6) continue;
+        if (best && c.along > best.along) continue;
+        const need = d.halfWidth + c.hw + K.skimGap;
+        const sides = [c.lat - need, c.lat + need].filter((o) => o >= lmin && o <= lmax)
+          .filter((o) => !seen.some((x) => x !== c && x.along > -6 && x.along < c.along + 15 && Math.abs(x.lat - o) < d.halfWidth + x.hw + 0.6))
+          .sort((a2, b2) => Math.abs(a2 - d.offset) - Math.abs(b2 - d.offset));
+        if (sides.length) best = { ...c, target: sides[0] };
+      }
+      // Log each attempt: closest clear gap reached, closing speed, and whether the game counted it.
+      const cur = this.skimRec;
+      if (cur) {
+        const c = seen.find((x) => x.ag === cur.ag);
+        if (c && c.along > -6) { const gap = Math.abs(c.lat - d.lat) - d.halfWidth - c.hw; if (Math.abs(c.along) < 3) cur.minGap = Math.min(cur.minGap, gap); }
+        else { (g.__skimLog ||= []).push({ kind: cur.kind, minGap: +cur.minGap.toFixed(2), closing: Math.round(cur.closing), counted: g.events.run?.count2 > cur.n0 }); this.skimRec = null; }
+      }
+      if (best && !this.skimRec) this.skimRec = { ag: best.ag, kind: best.par < 0 ? 'oncoming' : 'same', minGap: 99, closing: best.closing, n0: g.events.run?.count2 ?? 0 };
+      this.skim = best;
+      d.homeOffset = best ? best.target : 0;
+      if (!best) return ctx;
+      return { ...ctx, agents: ctx.agents.filter((a) => a !== best.ag) };
     },
     pressR() {
       if (!g.events.resetToCheckpoint()) v.recover();
@@ -263,12 +323,14 @@ for (const id of EVENTS) {
     if (process.env.TELEMETRY) for (let i = 0; i < 30 && (await G(() => !!window.__cruise.events.run)); i++) { await waitSim(2); log('   ', JSON.stringify(await G(() => { const g = window.__cruise, r = g.events.run, v = g.vehicle; return r && { t: r.t.toFixed(0), score: Math.round(r.score), chain: Math.round(r.chain), v: v.forwardSpeed.toFixed(0), beta: (v.bodySlipAngle || 0).toFixed(2), cond: Math.round(v.damage.overall * 100), warn: r.warn }; }))); }
     r = await result(70);
   } else if (type === 'dodge') {
-    // The autopilot drives the downtown streets in traffic; near misses happen as they happen.
-    const pts = await G(() => { const g = window.__cruise, p = g.vehicle.position; return g.roadGraph.route({ x: p.x, z: p.z }, { x: p.x + 900, z: p.z + 700 }).points; });
-    await autopilot(1.0, pts, { offset: 4 }, 'dodge');
+    // Laps of a downtown loop around the marker (streets 2-6 by 3-5, west of the canal): long two-way
+    // straights with traffic, which is where a player hunts near misses.
+    const pts = await G(async () => { const { lineAt } = await import('/src/world/Layout.js'); return [[6, 5], [2, 5], [2, 3], [6, 3]].map(([i, j]) => ({ x: lineAt(i), z: lineAt(j) })); });
+    await autopilot(1.0, pts, { closed: true, offset: 4, laneLeft: 3.9, laneRight: 2.2 }, 'dodge');
     note = 'dodge mode';
-    if (process.env.TELEMETRY) for (let i = 0; i < 30 && (await G(() => !!window.__cruise.events.run)); i++) { await waitSim(2); log('   ', JSON.stringify(await G(() => { const g = window.__cruise, r = g.events.run, v = g.vehicle; return r && { t: r.t.toFixed(0), n: r.count2, v: v.forwardSpeed.toFixed(0), cond: Math.round(v.damage.overall * 100), blk: !!g.__auto?.d.blockedBy }; }))); }
+    if (process.env.TELEMETRY) for (let i = 0; i < 100 && (await G(() => !!window.__cruise.events.run)); i++) { await waitSim(1); log('   ', JSON.stringify(await G(() => { const g = window.__cruise, r = g.events.run, v = g.vehicle; return r && { t: r.t.toFixed(0), n: r.count2, v: v.forwardSpeed.toFixed(0), cond: Math.round(v.damage.overall * 100), blk: !!g.__auto?.d.blockedBy, skim: g.__auto?.skim ? `${g.__auto.skim.par < 0 ? 'oncoming' : 'same'} ${Math.round(g.__auto.skim.along)}m` : '', cross: !!g.__auto?.cross, p: [Math.round(v.position.x), Math.round(v.position.z)], s: Math.round(g.__auto?.d.s ?? 0), k: +(g.__auto?.track.maxCurvatureAhead(g.__auto.d.s, 20) ?? 0).toFixed(3), nearest: (() => { let b = null; for (const c of g.traffic.cars) { const q = c.vehicle.position, dd = Math.hypot(q.x - v.position.x, q.z - v.position.z); if (!b || dd < b) b = dd; } return b?.toFixed(1); })(), off: g.__auto?.d.offset.toFixed(1), lat: g.__auto?.d.lat.toFixed(1) }; }))); }
     r = await result(100);
+    if (process.env.TELEMETRY) log('    skims', JSON.stringify(await G(() => window.__cruise.__skimLog || [])));
   } else if (type === 'delivery') {
     const d = await G(() => { const g = window.__cruise, r = g.events.run, p = g.vehicle.position; const f = new p.constructor(0, 0, -1).applyQuaternion(g.vehicle.quaternion); return { route: g.roadGraph.route({ x: p.x, z: p.z }, r.dest, { x: f.x, z: f.z }).points, dest: r.dest }; });
     await autopilot(PACE, d.route, { offset: 4 });
