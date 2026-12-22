@@ -46,6 +46,7 @@
     "test:highway": "node tests/highway-traffic-test.mjs",
     "test:city-life": "node tests/city-life-smoke.mjs",
     "test:economy": "node tests/economy-test.mjs",
+    "test:drift": "node tests/drift-lab.mjs",
     "test:career": "node tests/career-test.mjs",
     "test:career-browser": "node tests/career-smoke.mjs"
   },

@@ -9,7 +9,7 @@ import { Vehicle } from '../vehicle/Vehicle.js';
 import { CarVisual } from '../vehicle/CarVisual.js';
 import { CARS, restHeight } from '../vehicle/Cars.js';
 import { carStats } from '../vehicle/ratings.js';
-import { TOKEN_CASH, TOKEN_SET_BONUS, firstMedalBonus, tierReward } from './Economy.js';
+import { TOKEN_CASH, TOKEN_SET_BONUS, firstMedalBonus, tierReward, driftFactor } from './Economy.js';
 
 const MARKER_R = 7; // m: drive into the ring to get the prompt
 const START_SPEED = 6; // m/s: slow enough to start an event
@@ -105,6 +105,12 @@ export class EventManager {
     });
   }
 
+  /** Event-card note on the drivetrain drift bonus for the current car. */
+  driveNote() {
+    const c = this.g.vehicle?.cfg, f = driftFactor(c);
+    return f > 1 ? ` · ${c.drive === 'FWD' ? 'Front' : 'All'}-wheel drive: slides score x${f}` : '';
+  }
+
   goalText(e) {
     const m = this.medals(e);
     const r = e.rewards;
@@ -112,7 +118,7 @@ export class EventManager {
       case 'race': return `${e.laps} lap${e.laps > 1 ? 's' : ''} · ${e.opponents} rivals · prizes ${r.slice(0, 3).map(fmtMoney).join(' / ')}`;
       case 'checkpoint': case 'trial': return `Gold ${fmtTime(m.gold)} (${fmtMoney(r.gold)}) · Silver ${fmtTime(m.silver)} · Bronze ${fmtTime(m.bronze)}`;
       case 'speed': return `Gold ${this.speedText(m.gold)} total (${fmtMoney(r.gold)}) · Silver ${this.speedText(m.silver)} · Bronze ${this.speedText(m.bronze)}`;
-      case 'drift': return `Gold ${m.gold.toLocaleString('en-US')} pts (${fmtMoney(r.gold)}) · Silver ${m.silver.toLocaleString('en-US')} · Bronze ${m.bronze.toLocaleString('en-US')}`;
+      case 'drift': return `Gold ${m.gold.toLocaleString('en-US')} pts (${fmtMoney(r.gold)}) · Silver ${m.silver.toLocaleString('en-US')} · Bronze ${m.bronze.toLocaleString('en-US')}${this.driveNote()}`;
       case 'dodge': return `${e.target} near misses in ${e.timeLimit} s · Gold under ${m.gold} s (${fmtMoney(r.gold)})`;
       case 'delivery': return 'Pay depends on the distance, the cargo condition and the time left.';
       default: return '';
@@ -153,7 +159,7 @@ export class EventManager {
     g.interactions.cancel?.();
     const r = (this.run = { ev: e, type: e.type, phase: 'countdown', count: COUNTDOWN, t: 0, racers: [], gates: [], next: 0, score: 0, speeds: [], warn: '' });
     if (e.course) this.setupCourse(r);
-    if (e.type === 'drift') Object.assign(r, { chain: 0, chainT: 0, mult: 1, idle: 0 });
+    if (e.type === 'drift') Object.assign(r, { chain: 0, chainT: 0, mult: 1, idle: 0, drive: driftFactor(this.g.vehicle.cfg) });
     if (e.type === 'dodge') r.count2 = 0;
     if (e.type === 'delivery') this.setupDelivery(r);
     this.visuals.setMarkersVisible(false);
@@ -444,7 +450,7 @@ export class EventManager {
     if (sliding) {
       r.chainT += dt;
       r.idle = 0;
-      r.chain += dt * speed * Math.min(1, (slip - 0.1) / 0.45) * 9;
+      r.chain += dt * speed * Math.min(1, (slip - 0.1) / 0.45) * 9 * (r.drive ?? 1);
       r.mult = Math.min(3, 1 + Math.floor(r.chainT / 2) * 0.5);
     } else if (r.chain > 0) {
       r.idle += dt;
@@ -529,7 +535,7 @@ export class EventManager {
         const medal = medalFor(r.score, m, false);
         reward = (medal && e.rewards[medal]) || (r.score > 0 ? e.rewards.finish : 0);
         title = medal ? `${MEDAL_NAME[medal].toUpperCase()} MEDAL` : 'TIME UP';
-        lines.push(`Score ${Math.round(r.score).toLocaleString('en-US')} pts`);
+        lines.push(`Score ${Math.round(r.score).toLocaleString('en-US')} pts${r.drive > 1 ? ` (${this.g.vehicle.cfg.drive} slides x${r.drive})` : ''}`);
         rec = { value: r.score, lowerIsBetter: false, medal };
         break;
       }
@@ -682,7 +688,7 @@ export class EventManager {
         return { ...base, bigLabel: 'TOTAL', big: this.speedText(r.score), rows: [['Camera', `${r.speeds.length}/${r.gates.length}`], ['Time left', left(r.timeLimit)], ['Gold', this.speedText(m.gold)], ...warn] };
       case 'drift': {
         const target = ['bronze', 'silver', 'gold'].find((k) => r.score < m[k]);
-        return { ...base, bigLabel: 'SCORE', big: Math.round(r.score).toLocaleString('en-US'), rows: [['Slide', r.chain > 0 ? `${Math.round(r.chain)} x${r.mult}` : '—'], ['Time left', left(e.duration)], target ? [MEDAL_NAME[target], m[target].toLocaleString('en-US')] : ['Medal', 'Gold!'], ...warn] };
+        return { ...base, bigLabel: 'SCORE', big: Math.round(r.score).toLocaleString('en-US'), rows: [['Slide', r.chain > 0 ? `${Math.round(r.chain)} x${r.mult}` : '—'], ...(r.drive > 1 ? [['Drive bonus', `x${r.drive}`]] : []), ['Time left', left(e.duration)], target ? [MEDAL_NAME[target], m[target].toLocaleString('en-US')] : ['Medal', 'Gold!'], ...warn] };
       }
       case 'dodge':
         return { ...base, bigLabel: 'NEAR MISSES', big: `${r.count2}/${e.target}`, rows: [['Time', fmtTime(r.t)], ['Gold under', `${m.gold} s`], ['Time left', left(e.timeLimit)]] };

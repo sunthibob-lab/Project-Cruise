@@ -27,6 +27,15 @@ export function upgradeCostFor(price, level) {
 }
 
 /** Collectible neon tokens: each one, and the bonus for the whole set. */
+/**
+ * Drift points per drivetrain. Front- and all-wheel-drive cars can't hold a slide on the throttle the
+ * way rear-drive cars can, so their slides count for more. Measured with tests/drift-lab.mjs (best
+ * scripted technique over 20 s on open tarmac, Easy preset): front-drive 400-585 pts, all-wheel drive
+ * 650-860, rear-drive 1,200-2,400 without circling. The physics is unchanged; only the score scales.
+ */
+export const DRIFT_DRIVE_FACTOR = { FWD: 2, AWD: 1.5, RWD: 1 };
+export const driftFactor = (cfg) => DRIFT_DRIVE_FACTOR[cfg?.drive] ?? 1;
+
 export const TOKEN_CASH = 100;
 export const TOKEN_SET_BONUS = 2500;
 

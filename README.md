@@ -38,6 +38,7 @@ npm run test:world          # open-world layout: districts, coast, highway + lin
 npm run test:skills         # skill combos (slide, air, top speed, near-miss geometry), multiplier, crash, wallet saving
 npm run test:highway        # Coast Highway traffic: lanes, 90 s circulation, passing, wrong-way player, spawning, police scope, reactions, beach walkers
 npm run test:economy        # prizes per minute, first-medal bonuses, prices, top-speed farm limit, pacing model (minutes to each car)
+npm run test:drift          # drift points per car and drivetrain (headless), fairness of the drivetrain factor
 npm run test:career         # career: prices, buying, upgrade costs, saving, upgrade physics (real drag run), measured upgraded stats, driver level
 npm run test:race           # activity logic: racing lines, checkpoints, every course on the road, saved progress, AI racers lapping the city
 npm run bench:cars          # like test:cars, and rewrites src/vehicle/car-stats.json
@@ -111,7 +112,7 @@ In menus: arrow keys / D-pad / left stick move, Enter / A select, Esc / B back, 
   - **Downtown Dash** (street race): 2 laps of a 1 km downtown loop against three AI rivals. **Coast Loop GP** (street race): a lap of the 4.3 km Coast Highway against three rivals. Prizes $1,800 / $1,250 / $900 / $250 and $2,000 / $1,400 / $1,000 / $250 by position.
   - **Neon Sprint** (checkpoint race, point to point over the canal) and **Ring Road Time Trial** (a lap of the ring road): gold / silver / bronze times, worked out from each course's ideal time.
   - **Coast Speed Trap**: three speed cameras on the highway; your speeds through them are added up (60 s).
-  - **Ironworks Drift**: 60 s of drift points on the Ironworks streets; a long slide builds a multiplier up to x3, a crash or leaving the district loses the slide in progress.
+  - **Ironworks Drift**: 60 s of drift points on the Ironworks streets; a long slide builds a multiplier up to x3, a crash or leaving the district loses the slide in progress. Front-drive cars score x2 and all-wheel-drive cars x1.5 (see Drift fairness below); the event card and the HUD say so.
   - **Harbor Courier** (delivery job): a parcel from the harbour to one of nine drop-offs across the city, with GPS and a time limit; pay grows with the distance and the time left, and bumps damage the cargo and cut it.
   - **Rush Hour Dodger** (driving challenge): six near misses with traffic as fast as you can.
   - **Neon tokens**: 40 collectibles spinning above the streets and the highway (gold dots on the minimap), $100 each and $2,500 for the set.
@@ -141,7 +142,7 @@ Outside the city: **Coral Beach** (sand surface: less grip, more rolling drag) w
 
 The look is a warm sunset: a shader sky with a low sun and clouds, warm sun and fill light, long shadows, warm fog. Buildings, sidewalks and signs are merged into one mesh per material per 2 × 2-block chunk, and trees, palms, lamps and benches are instanced per area, so whole chunks are skipped when they're off screen (also in the shadow pass). The camera's far plane follows the fog distance. Neon signs share one texture atlas and are drawn unlit.
 
-**Activity limits, honestly:** the drift medal targets (800 / 1,800 / 3,200 points) are estimates from the scoring rate, not measured from real players. The speed-trap gold (510 km/h over three cameras) needs a car faster than the starter car. The browser test drives the player's car along each course with the AI driver (real physics), because the software-rendered test page runs at a few frames per second; it shortens Downtown Dash to one lap. AI rivals race through junctions where traffic keeps moving, so crashes can happen; a stuck rival is put back on the line after a few seconds.
+**Activity limits, honestly:** the drift medal targets (800 / 1,800 / 3,200 points) are estimates from the scoring rate and the headless drift lab, not measured from real players. The speed-trap gold (510 km/h over three cameras) needs a car faster than the starter car. The browser test drives the player's car along each course with the AI driver (real physics), because the software-rendered test page runs at a few frames per second; it shortens Downtown Dash to one lap. AI rivals race through junctions where traffic keeps moving, so crashes can happen; a stuck rival is put back on the line after a few seconds.
 
 **Limits, honestly:** AI traffic uses the city grid and the Coast Highway loop, but not the four link roads, so cars never move between the two: the traffic pool follows the player instead (see Traffic AI). Pedestrians walk the city sidewalks, the beach promenade and the pier; the port and the countryside have nobody on foot. In the downtown spawn view the software-rendered test page draws about 480 calls and 0.75 M triangles (shadow pass included); real-GPU frame rates weren't measured here.
 
@@ -489,10 +490,25 @@ What it showed:
 
 A second Street Racer pass with this bot earned $7,733 in 18.8 minutes ($412 a minute; it was $331). It won Downtown Dash, took gold on Neon Sprint and bronze on the Speed Trap, and delivered for $750. It reversed out of trouble 14 times and pressed R twice, and every drive between events except the one from the Speed Trap marker made it. Crashes in traffic still broke the engine three times (Ring Road, Rush Hour, Drift). It ran out of time once on the Coast Loop GP, and a rerun drove a clean lap.
 
-Drift findings (`node tests/drift-lab.mjs`, headless, open tarmac, using the event's own scoring):
-- The rear-drive Street Racer scores 4,400-4,600 points in 20 s by holding a power-drift circle (35 m across), and about 2,800 with donuts on the Normal preset (24 m). That's gold (3,200) in under 15 s.
-- The front-drive Starter Coupe scores 70-140 points in 20 s, so drift medals are out of reach in the free car.
-- In the real Ironworks streets, circling doesn't work: on Easy the stability control keeps the car under the 6 m/s the score needs, and on Normal the circle hits a wall within 2 s. Corner drifts by the bot also ended in walls. A human playtest is still needed to see what a skilled player scores.
+Drift findings (`npm run test:drift`, headless, open tarmac, using the event's own scoring):
+- Circling (`EXPLOIT=1 node tests/drift-lab.mjs`): the rear-drive Street Racer scores 4,400-4,600 points in 20 s by holding a power-drift circle (35 m across), and about 2,800 with donuts on the Normal preset (24 m). That's gold (3,200) in under 15 s. In the real Ironworks streets circling doesn't work: on Easy the stability control keeps the car under the 6 m/s the score needs, and on Normal the circle hits a wall within 2 s. So it isn't changed.
+- Corner drifts by the playtest bot ended in walls. A human playtest is still needed to see what a skilled player scores in the city.
+
+**Drift fairness.** Front- and all-wheel-drive cars can't hold a slide on the throttle, so they could hardly score. The best street technique (repeated handbrake turns or long handbrake slides, no circling), 20 s, Easy preset:
+
+| Car | Drive | Raw points | x factor | Scored |
+|---|---|---|---|---|
+| Starter Coupe | FWD | 407 | x2 | 814 |
+| City Hatch | FWD | 585 | x2 | 1,170 |
+| Sport Sedan | AWD | 656 | x1.5 | 984 |
+| Supercar | AWD | 862 | x1.5 | 1,293 |
+| Hypercar | AWD | 851 | x1.5 | 1,277 |
+| Off-Road SUV | AWD | 408 | x1.5 | 612 |
+| Pickup Truck | AWD | 549 | x1.5 | 824 |
+| Street Racer | RWD | 1,192 | x1 | 1,192 |
+| Muscle Car | RWD | 2,417 | x1 | 2,417 |
+
+Before the factor, front-drive cars managed 34-49% of the Street Racer's score and all-wheel-drive cars 34-72%; now they average 83% and 84%. The physics is unchanged: the factor (`DRIFT_DRIVE_FACTOR` in `src/game/Economy.js`) only multiplies the points. The medal targets are unchanged, so the rear-drive cars score exactly what they did. The Muscle Car stays the drift car. Over the 60 s event, every car can reach bronze at this pace. `npm run test:drift` fails if either drivetrain averages under 70% of the Street Racer, if the Starter falls under 60%, or if any car can't reach bronze.
 
 The bot still got no near misses in Rush Hour Dodger.
 
