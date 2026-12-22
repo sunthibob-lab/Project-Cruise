@@ -480,7 +480,21 @@ What it showed:
 - **The bot plays like a casual player.** It mostly won bronze or 3rd, which is why the medal curve was flattened (above).
 - **Fuel and damage cost time.** A full tank lasted about 15 minutes of event driving (the Street Racer used 84% in 13 minutes), and crashes in traffic wore the car down to an engine failure once. Both are free to fix, but they take a stop, now counted in the pacing model.
 - **Not measured:** drift and near-miss events (the bot can't do them), and how much skill cash a human earns between events (the bot earned $0-100 per leg).
-- **Bot limits, not game bugs:** after a crash in traffic, the bot can't reverse out, and a route that starts at a marker off the street grid (the highway link roads) can fail; in both cases the script places the car at the next marker and says so.
+- **Bot limits, not game bugs:** a route that starts at a marker off the street grid (the highway link roads) can fail; the script then places the car at the next marker and says so.
+
+**The bot now drives like a player** (a "human" layer around the AI racer's driver):
+- **Recovery:** when stuck or facing the wrong way, it brakes to a stop so the car selects reverse, backs off with the wheels turned to swing the nose back toward the road, and drives on. After three failed tries, or when on its side, it presses R (the game's own reset).
+- **Dodge mode:** it cruises at about 75 km/h and keeps its speed up while passing slower traffic.
+- **Drift mode:** keyboard-style inputs: turn in, handbrake, then throttle with the steering centred so the game's countersteer assist holds the slide.
+
+A second Street Racer pass with this bot earned $7,733 in 18.8 minutes ($412 a minute; it was $331). It won Downtown Dash, took gold on Neon Sprint and bronze on the Speed Trap, and delivered for $750. It reversed out of trouble 14 times and pressed R twice, and every drive between events except the one from the Speed Trap marker made it. Crashes in traffic still broke the engine three times (Ring Road, Rush Hour, Drift). It ran out of time once on the Coast Loop GP, and a rerun drove a clean lap.
+
+Drift findings (`node tests/drift-lab.mjs`, headless, open tarmac, using the event's own scoring):
+- The rear-drive Street Racer scores 4,400-4,600 points in 20 s by holding a power-drift circle (35 m across), and about 2,800 with donuts on the Normal preset (24 m). That's gold (3,200) in under 15 s.
+- The front-drive Starter Coupe scores 70-140 points in 20 s, so drift medals are out of reach in the free car.
+- In the real Ironworks streets, circling doesn't work: on Easy the stability control keeps the car under the 6 m/s the score needs, and on Normal the circle hits a wall within 2 s. Corner drifts by the bot also ended in walls. A human playtest is still needed to see what a skilled player scores.
+
+The bot still got no near misses in Rush Hour Dodger.
 
 ### Car models
 

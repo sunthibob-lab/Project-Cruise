@@ -12,6 +12,9 @@ const url = process.env.URL || 'http://localhost:5173/';
 const CAR = process.env.CAR || 'starter';
 const PACE = Number(process.env.PACE || 0.9);
 const ONLY = process.env.ONLY ? process.env.ONLY.split(',') : null;
+const TUNE = JSON.parse(process.env.BOT_TUNE || '{}');
+const SETTINGS = JSON.parse(process.env.SETTINGS || '{}'); // e.g. {"tcs":false} or {"handling":"normal"}
+const NO_TRAVEL = !!process.env.NO_TRAVEL; // dev: place the car at each marker instead of driving there
 mkdirSync('tests/tmp', { recursive: true });
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -54,20 +57,122 @@ await G((car) => {
   g.__origFixed = g.fixedStep.bind(g);
   g.fixedStep = (dt) => { if (g.__auto && !g.events.locked) g.__auto.update(dt, ctx); g.__origFixed(dt); };
 }, CAR);
+await G((t) => { window.__botTune = t; }, TUNE);
+await G((st) => { for (const [k, val] of Object.entries(st)) window.__cruise.settings.set(k, val); }, SETTINGS);
 await waitSim(2);
 
-/** Drive the player's car with the AI driver along a Track (the run's, or one built from points). */
-const autopilot = (pace, points = null, opts = {}) => G(async ({ pace, points, opts }) => {
+/**
+ * Drive the player's car with the AI racer's driver along a Track (the run's, or one built from points),
+ * wrapped in a "human" layer that does what a player would and the AI racer can't:
+ *  - recovery: when stuck (pushing against something, or facing the wrong way at low speed), brake to a
+ *    stop so the car selects reverse (the arcade gearbox), back off with the wheels turned to swing the
+ *    nose toward the road, and drive on; after three failed tries, or when on its side, press R (the
+ *    game's own reset: last checkpoint in an event, else upright on the road);
+ *  - mode 'dodge': keep the speed up while passing slower traffic, so passes count as near misses;
+ *  - mode 'drift': handbrake into each corner, then hold the slide by countersteering toward the
+ *    direction of travel and modulating the throttle.
+ */
+const autopilot = (pace, points = null, opts = {}, mode = 'race') => G(async ({ pace, points, opts, mode }) => {
   const { RaceDriver } = await import('/src/game/RaceDriver.js');
   const { Track } = await import('/src/game/Track.js');
-  const g = window.__cruise;
+  const g = window.__cruise, v = g.vehicle;
   const T = points ? new Track(points, { closed: false, offset: 3.5, ...opts }) : g.events.run.track;
-  const d = new RaceDriver(g.vehicle, T, { pace });
+  const d = new RaceDriver(v, T, { pace });
   d.locked = false;
-  d.track_?.(g.vehicle.position);
-  g.__auto = d;
+  d.track_(v.position);
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  const stats = (g.__botStats ||= { reverses: 0, resets: 0 });
+  const K = { dodgeV: 21, dodgeMax: 23, dodgeGap: 0.1, hbTime: 0.45, entrySteer: 0.7, entryThr: 0.5, kCorner: 0.02, ...(window.__botTune || {}) };
+  const bot = {
+    d, track: T, stuckT: 0, rev: 0, revFrom: null, revSteer: 0, tries: 0, triesT: 0, sideT: 0, hb: 0,
+    get s() { return d.s; },
+    update(dt, ctx) {
+      const inp = v.input, speed = v.forwardSpeed, p = v.position;
+      d.stuck = 0; // the racer's own respawn needs the race code; the bot recovers by itself
+      this.triesT = Math.max(0, this.triesT - dt);
+      if (this.triesT === 0) this.tries = 0;
+      const q = v.quaternion, upY = 1 - 2 * (q.x * q.x + q.z * q.z);
+      this.sideT = upY < 0.4 ? this.sideT + dt : 0;
+      if (this.sideT > 1.5 || this.tries >= 3) return this.pressR();
+      if (this.rev > 0) { // backing off
+        this.rev -= dt;
+        inp.throttle = 0; inp.brake = 1; inp.handbrake = 0; inp.boost = false;
+        inp.steerAngle = this.revSteer;
+        const moved = Math.hypot(p.x - this.revFrom.x, p.z - this.revFrom.z);
+        if (this.rev <= 0 || (moved > 6 && speed < 0)) { this.rev = 0; this.stuckT = 0; d.idx = -1; }
+        return;
+      }
+      if (mode === 'drift' && K.donut) return this.drift(dt, inp, speed); // circling: no route, no recovery
+      d.update(dt, ctx);
+      // Facing the wrong way at low speed counts as stuck too.
+      const tp = T.pointAt(d.s + 6);
+      const fwd = { x: 2 * (q.x * q.z + q.w * q.y) * -1, z: -(1 - 2 * (q.x * q.x + q.y * q.y)) };
+      const along = fwd.x * tp.hx + fwd.z * tp.hz;
+      const blocked = (Math.abs(speed) < 1 && inp.throttle > 0.3) || (along < -0.3 && Math.abs(speed) < 4);
+      this.stuckT = blocked ? this.stuckT + dt : Math.max(0, this.stuckT - dt);
+      if (this.stuckT > 1.2) {
+        this.rev = 2.6; this.revFrom = { x: p.x, z: p.z }; this.tries++; this.triesT = 20;
+        // Reversing with the wheels turned one way swings the nose the other way: toward the line.
+        const want = inp.steerAngle || 0.3;
+        this.revSteer = -Math.sign(want) * d.maxSteer * (this.tries === 2 ? -0.8 : 0.8);
+        stats.reverses++;
+        return;
+      }
+      if (mode === 'dodge') this.dodge(inp, speed);
+      if (mode === 'drift') this.drift(dt, inp, speed);
+    },
+    pressR() {
+      if (!g.events.resetToCheckpoint()) v.recover();
+      this.tries = 0; this.sideT = 0; this.rev = 0; this.stuckT = 0; d.idx = -1;
+      stats.resets++;
+    },
+    dodge(inp, speed) {
+      const b = d.blockedBy;
+      if (!b || speed > K.dodgeMax) return;
+      const q = v.quaternion, ap = b.vehicle.position, p = v.position;
+      const rx = 1 - 2 * (q.y * q.y + q.z * q.z), rz = 2 * (q.x * q.z - q.w * q.y);
+      const lat = Math.abs((ap.x - p.x) * rx + (ap.z - p.z) * rz);
+      if (lat > d.halfWidth + (b.halfWidth ?? 1) + K.dodgeGap) { inp.throttle = 1; inp.brake = 0; } // already beside it: keep going
+    },
+    // Drift like a keyboard player: turn in, handbrake, then throttle with the steering centred and let the
+    // game's countersteer assist hold the slide until the car lines up with the next street.
+    // (Keyboard steer: + = right. The AI's steerAngle: + = left.)
+    drift(dt, inp, speed) {
+      const q = v.quaternion;
+      const fx = -2 * (q.x * q.z + q.w * q.y), fz = -(1 - 2 * (q.x * q.x + q.y * q.y));
+      const key = (steer, throttle, handbrake = 0) => { inp.steerAngle = null; inp.steer = steer; inp.throttle = throttle; inp.brake = 0; inp.handbrake = handbrake; };
+      if (K.donut) { // circle in place (a junction): handbrake once, then full lock and throttle
+        this.dt_ = (this.dt_ || 0) + dt;
+        if (this.dt_ < 3) return key(0, 0.7); // straight up the street into the junction
+        return key(K.donutSteer ?? -1, this.dt_ < 3.5 ? 0.6 : K.donutThr ?? 1, this.dt_ < 3.5 ? 1 : 0);
+      }
+      if (this.phase === 'entry' || this.phase === 'slide') {
+        this.pt += dt;
+        const tp = T.pointAt(d.s + 10);
+        const err = Math.abs(Math.atan2(fx * tp.hz - fz * tp.hx, fx * tp.hx + fz * tp.hz)); // heading vs the street
+        if (this.phase === 'entry') {
+          key(this.dir * K.entrySteer, K.entryThr, 1);
+          if (this.pt > K.hbTime) { this.phase = 'slide'; this.pt = 0; }
+          return;
+        }
+        key(0, 1);
+        if ((this.pt > 0.4 && err < 0.3) || this.pt > 3.5 || Math.abs(v.bodySlipAngle || 0) > 1.3) { this.phase = 'follow'; this.cool = 1.2; }
+        return;
+      }
+      this.cool = Math.max(0, (this.cool || 0) - dt);
+      const ahead = 6 + speed * 0.7;
+      if (this.cool === 0 && speed > 9 && T.maxCurvatureAhead(d.s, ahead) > K.kCorner) {
+        const a = T.pointAt(d.s), b = T.pointAt(d.s + ahead + 20);
+        const cross = a.hx * b.hz - a.hz * b.hx; // which way the road turns
+        this.dir = cross > 0 ? 1 : -1; // keyboard: + = right
+        this.phase = 'entry'; this.pt = 0;
+      }
+    },
+  };
+  if (mode === 'dodge') d.vmax = K.dodgeV; // cruise and weave, like a player hunting near misses
+  g.__auto = bot;
   return T.length;
-}, { pace, points, opts });
+}, { pace, points, opts, mode });
 const autopilotOff = () => G(() => { const g = window.__cruise; g.__auto = null; g.vehicle.input.steerAngle = null; });
 const stopCar = async () => {
   await autopilotOff();
@@ -89,7 +194,7 @@ async function travel(id) {
     log(`  service before the leg (${JSON.stringify(st)}): counted ${service} s`);
   }
   const to = await marker(id);
-  const leg = await G((to) => {
+  const leg = NO_TRAVEL ? null : await G((to) => {
     const g = window.__cruise, p = g.vehicle.position;
     const f = new g.vehicle.position.constructor(0, 0, -1).applyQuaternion(g.vehicle.quaternion);
     const r = g.roadGraph.route({ x: p.x, z: p.z }, to, { x: f.x, z: f.z });
@@ -152,20 +257,17 @@ for (const id of EVENTS) {
   if (type === 'drift') {
     // An over-driving lap of an Ironworks block: the AI line at a pace above grip, plus handbrake flicks at corners.
     const pts = await G(async () => { const { lineAt } = await import('/src/world/Layout.js'); const x0 = lineAt(8), x1 = lineAt(9), z0 = lineAt(4), z1 = lineAt(5); return [{ x: x1, z: z0 }, { x: x1, z: z1 }, { x: x0, z: z1 }, { x: x0, z: z0 }]; });
-    await autopilot(1.25, pts, { closed: true, offset: 4 });
-    for (let i = 0; i < 30; i++) {
-      const near = await G(() => { const d = window.__cruise.__auto, T = d.track; return Math.abs(T.maxCurvatureAhead(d.s, 18)); });
-      if (near > 0.02) { await page.keyboard.down('Space'); await waitSim(0.25); await page.keyboard.up('Space'); }
-      await waitSim(1.8);
-      if (!(await G(() => !!window.__cruise.events.run))) break;
-    }
-    note = 'scripted over-driving + handbrake flicks';
+    if (TUNE.donut) await G(async () => { const { lineAt } = await import('/src/world/Layout.js'); const g = window.__cruise; g.vehicle.reset(new g.vehicle.position.constructor(lineAt(9), 1, lineAt(4) + 40), 0); }); // 40 m south of a junction, heading north into it
+    await autopilot(1.0, pts, { closed: true, offset: 4 }, 'drift');
+    note = 'drift mode';
+    if (process.env.TELEMETRY) for (let i = 0; i < 30 && (await G(() => !!window.__cruise.events.run)); i++) { await waitSim(2); log('   ', JSON.stringify(await G(() => { const g = window.__cruise, r = g.events.run, v = g.vehicle; return r && { t: r.t.toFixed(0), score: Math.round(r.score), chain: Math.round(r.chain), v: v.forwardSpeed.toFixed(0), beta: (v.bodySlipAngle || 0).toFixed(2), cond: Math.round(v.damage.overall * 100), warn: r.warn }; }))); }
     r = await result(70);
   } else if (type === 'dodge') {
     // The autopilot drives the downtown streets in traffic; near misses happen as they happen.
     const pts = await G(() => { const g = window.__cruise, p = g.vehicle.position; return g.roadGraph.route({ x: p.x, z: p.z }, { x: p.x + 900, z: p.z + 700 }).points; });
-    await autopilot(1.0, pts, { offset: 4 });
-    note = 'autopilot in traffic, no deliberate near misses';
+    await autopilot(1.0, pts, { offset: 4 }, 'dodge');
+    note = 'dodge mode';
+    if (process.env.TELEMETRY) for (let i = 0; i < 30 && (await G(() => !!window.__cruise.events.run)); i++) { await waitSim(2); log('   ', JSON.stringify(await G(() => { const g = window.__cruise, r = g.events.run, v = g.vehicle; return r && { t: r.t.toFixed(0), n: r.count2, v: v.forwardSpeed.toFixed(0), cond: Math.round(v.damage.overall * 100), blk: !!g.__auto?.d.blockedBy }; }))); }
     r = await result(100);
   } else if (type === 'delivery') {
     const d = await G(() => { const g = window.__cruise, r = g.events.run, p = g.vehicle.position; const f = new p.constructor(0, 0, -1).applyQuaternion(g.vehicle.quaternion); return { route: g.roadGraph.route({ x: p.x, z: p.z }, r.dest, { x: f.x, z: f.z }).points, dest: r.dest }; });
@@ -180,6 +282,7 @@ for (const id of EVENTS) {
     r = await result(15);
   } else {
     await autopilot(PACE);
+    if (process.env.TELEMETRY) for (let i = 0; i < 80 && (await G(() => !!window.__cruise.events.run)); i++) { await waitSim(4); log('   ', JSON.stringify(await G(() => { const g = window.__cruise, r = g.events.run, v = g.vehicle, b = g.__auto; return r && { t: r.t.toFixed(0), s: Math.round(b.d.s), lat: b.d.lat.toFixed(1), v: v.forwardSpeed.toFixed(0), rev: b.rev > 0, tries: b.tries, cond: Math.round(v.damage.overall * 100), p: [Math.round(v.position.x), Math.round(v.position.z)], stats: g.__botStats }; }))); }
     r = await result(400);
   }
   const t = (await sim()) - t0, m1 = await money();
@@ -189,9 +292,10 @@ for (const id of EVENTS) {
   await waitSim(0.5);
 }
 report.totalSim = +((await sim()) - tStart).toFixed(1);
+report.bot = await G(() => window.__cruise.__botStats || {});
 report.money = await money();
 report.errors = errors.slice(0, 5);
 report.fps = await G(() => window.__cruise.hud?.fps ?? null);
 writeFileSync(`tests/tmp/playtest-${CAR}.json`, JSON.stringify(report, null, 2));
-log(`\n${CAR}: earned $${report.money.earned} in ${(report.totalSim / 60).toFixed(1)} min of game time ($${Math.round(report.money.earned / (report.totalSim / 60))}/min), errors ${errors.length}`);
+log(`\n${CAR}: earned $${report.money.earned} in ${(report.totalSim / 60).toFixed(1)} min of game time ($${Math.round(report.money.earned / (report.totalSim / 60))}/min), bot ${JSON.stringify(report.bot)}, errors ${errors.length}`);
 await browser.close();
