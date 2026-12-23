@@ -55,7 +55,20 @@ await G((car) => {
   // The autopilot hook: a RaceDriver steering and driving the player's car every physics step.
   const ctx = { agents: g.traffic.agents, place: () => false };
   g.__origFixed = g.fixedStep.bind(g);
-  g.fixedStep = (dt) => { if (g.__auto && !g.events.locked) g.__auto.update(dt, ctx); g.__origFixed(dt); };
+  // Impact log (telemetry only): wraps the damage model's impact handler to record what was hit and where.
+  const wrapDamage = () => {
+    const D = g.vehicle.damage; if (!D || D.__wrapped) return; D.__wrapped = true;
+    const cls = D.classify.bind(D), imp = D.impact.bind(D);
+    D.classify = (...a) => (D.__kind = cls(...a));
+    D.impact = (amount, dv, first) => {
+      const before = D.overall; imp(amount, dv, first);
+      const v = g.vehicle, p = v.position, b = g.__auto;
+      let near = null; for (const c of g.traffic.cars) { const q = c.vehicle.position, dd = Math.hypot(q.x - p.x, q.z - p.z); if (!near || dd < near) near = dd; }
+      (g.__impacts ||= []).push({ t: +(g.simTime || 0).toFixed(1), dv: +dv.toFixed(1), lost: Math.round((before - D.overall) * 100), cond: Math.round(D.overall * 100), kind: D.__kind, p: [Math.round(p.x), Math.round(p.z)], v: +v.forwardSpeed.toFixed(1), nearCar: near && +near.toFixed(1), s: b && Math.round(b.d.s), lat: b && +b.d.lat.toFixed(1), off: b && +b.d.offset.toFixed(1), rev: b ? b.rev > 0 : null, steer: +(v.input.steerAngle ?? 0).toFixed(2) });
+    };
+  };
+  const trail = () => { const t = g.simTime || 0; if (!g.__trail || t - (g.__trailT || 0) < 0.5) return; g.__trailT = t; const v = g.vehicle, p = v.position, b = g.__auto, i = v.input; g.__trail.push([+t.toFixed(1), Math.round(p.x), Math.round(p.z), +v.forwardSpeed.toFixed(1), b && Math.round(b.d.s), b && +b.d.lat.toFixed(1), +(i.steerAngle ?? 0).toFixed(2), +(+i.throttle).toFixed(1), +(+i.brake).toFixed(1), b ? +(b.d.blockedBy ? 1 : 0) : null]); };
+  g.fixedStep = (dt) => { wrapDamage(); trail(); if (g.__auto && !g.events.locked) g.__auto.update(dt, ctx); g.__origFixed(dt); };
 }, CAR);
 await G((t) => { window.__botTune = t; }, TUNE);
 await G((st) => { for (const [k, val] of Object.entries(st)) window.__cruise.settings.set(k, val); }, SETTINGS);
@@ -88,6 +101,7 @@ const autopilot = (pace, points = null, opts = {}, mode = 'race') => G(async ({ 
     get s() { return d.s; },
     update(dt, ctx) {
       const inp = v.input, speed = v.forwardSpeed, p = v.position;
+      if (v.damage.failed) { inp.throttle = 0; inp.brake = 0; inp.handbrake = 0; inp.boost = false; inp.steerAngle = 0; return; } // broken down: nothing to drive
       d.stuck = 0; // the racer's own respawn needs the race code; the bot recovers by itself
       this.triesT = Math.max(0, this.triesT - dt);
       if (this.triesT === 0) this.tries = 0;
@@ -242,6 +256,20 @@ const stopCar = async () => {
   await waitSimUntil(() => Math.abs(window.__cruise.vehicle.forwardSpeed) < 0.5, 8);
   await page.keyboard.up('KeyS');
 };
+/** Brake to a stop while steering along the road ahead (a player keeps the car in lane while stopping). */
+const brakeInLane = async () => {
+  const pts = await G(() => {
+    const g = window.__cruise, v = g.vehicle, p = v.position;
+    const f = new p.constructor(0, 0, -1).applyQuaternion(v.quaternion);
+    const r = g.roadGraph.route({ x: p.x, z: p.z }, { x: p.x + f.x * 160, z: p.z + f.z * 160 }, { x: f.x, z: f.z });
+    return r && r.points.length >= 2 ? [{ x: p.x, z: p.z }, ...r.points] : null;
+  });
+  if (!pts) return stopCar();
+  await autopilot(1.0, pts, { offset: 4 });
+  await G(() => { window.__cruise.__auto.d.vmax = 0; }); // the racer's speed control brakes; its steering keeps the line
+  await waitSimUntil(() => Math.abs(window.__cruise.vehicle.forwardSpeed) < 1 || window.__cruise.vehicle.damage.failed, 10);
+  await stopCar();
+};
 const money = () => G(() => ({ money: window.__cruise.wallet.money, earned: window.__cruise.wallet.earned }));
 const marker = (id) => G((id) => { const pl = window.__cruise.events.places.find((p) => p.eventId === id); return { x: pl.x, z: pl.z }; }, id);
 
@@ -258,6 +286,12 @@ async function serviceIfNeeded(when) {
 async function travel(id) {
   const service = await serviceIfNeeded('before the leg');
   const to = await marker(id);
+  // An event can end at full speed (a sprint's finish line): brake to a stop before planning the drive,
+  // as a player would. Before this, the Street Racer left Neon Sprint's finish at 138 km/h, 10 m before a
+  // sharp right turn, and hit a pole in the block (engine failure in every Street Racer pass).
+  const t00 = await sim();
+  if (!NO_TRAVEL && Math.abs(await G(() => window.__cruise.vehicle.forwardSpeed)) > 1) await brakeInLane();
+  const braking = (await sim()) - t00;
   const leg = NO_TRAVEL ? null : await G((to) => {
     const g = window.__cruise, p = g.vehicle.position;
     const f = new g.vehicle.position.constructor(0, 0, -1).applyQuaternion(g.vehicle.quaternion);
@@ -265,14 +299,19 @@ async function travel(id) {
     return r ? { points: r.points, length: r.length } : null;
   }, to);
   const m0 = await money(), t0 = await sim();
+  if (process.env.TELEMETRY && leg) { await G(() => { window.__cruise.__impacts = []; window.__cruise.__trail = []; }); log('  route', JSON.stringify(leg.points.map((q) => [Math.round(q.x), Math.round(q.z)]))); }
   let driven = false;
   if (leg && leg.points.length >= 2 && leg.length > 60) {
     await autopilot(Math.min(PACE, 0.85), leg.points, { offset: 4 });
-    driven = await waitSimUntil((to) => { const p = window.__cruise.vehicle.position; return Math.hypot(p.x - to.x, p.z - to.z) < 18; }, Math.max(60, leg.length / 5), 1500000, to);
+    // A broken-down car ends the drive at once (a player would call for a repair, not keep pushing).
+    driven = await waitSimUntil((to) => { const v = window.__cruise.vehicle, p = v.position; return Math.hypot(p.x - to.x, p.z - to.z) < 18 || v.damage.failed; }, Math.max(60, leg.length / 5), 1500000, to);
+    if (await G(() => window.__cruise.vehicle.damage.failed)) driven = false;
     await stopCar();
   }
   if (!driven && leg) log('  leg not finished:', JSON.stringify(await G((to) => { const g = window.__cruise, p = g.vehicle.position; return { left: Math.round(Math.hypot(p.x - to.x, p.z - to.z)), speed: g.vehicle.forwardSpeed.toFixed(1), ...carState() }; }, to)));
-  const t = (await sim()) - t0, m1 = await money();
+  if (process.env.TELEMETRY && leg) for (const im of await G(() => window.__cruise.__impacts || [])) if (im.lost > 0 || im.dv > 4) log('  impact', JSON.stringify(im));
+  if (process.env.TRAIL && leg) log('  trail [t,x,z,v,s,lat,steer,thr,brk,blocked]', JSON.stringify((await G(() => { const g = window.__cruise, tr = g.__trail; g.__trail = null; return tr; })).slice(0, Number(process.env.TRAIL))));
+  const t = (await sim()) - t0 + braking, m1 = await money();
   // Markers on the highway link roads are off the street grid: finish the leg by placing the car.
   await G((id) => {
     const g = window.__cruise, pl = g.events.places.find((p) => p.eventId === id), e = g.events.zoneAt(pl.x, pl.z).event;
@@ -309,6 +348,14 @@ async function result(capSim) {
 
 const EVENTS = ['downtown-dash', 'neon-sprint', 'ring-trial', 'rush-hour', 'ironworks-drift', 'coast-speedtrap', 'harbor-courier', 'coast-gp'].filter((id) => !ONLY || ONLY.includes(id));
 const report = { car: CAR, pace: PACE, events: [], legs: [] };
+// LAUNCH="x,z,yawDeg,m/s" (dev): start the first drive from a given position, heading and speed, to recreate
+// how an event left the car (e.g. LAUNCH="330,92,-90,38" is Neon Sprint's finish at full speed, heading east).
+if (process.env.LAUNCH) {
+  const [x, z, yawDeg, sp] = process.env.LAUNCH.split(',').map(Number);
+  await G(([x, z, yaw, sp]) => { const v = window.__cruise.vehicle; v.reset(new v.position.constructor(x, 1, z), yaw); v.body.setLinvel({ x: -Math.sin(yaw) * sp, y: 0, z: -Math.cos(yaw) * sp }, true); }, [x, z, (yawDeg * Math.PI) / 180, sp]);
+  await waitSim(0.1);
+  log('launch', JSON.stringify(await G(() => { const v = window.__cruise.vehicle; return { p: [Math.round(v.position.x), Math.round(v.position.z)], v: +v.forwardSpeed.toFixed(1) }; })));
+}
 const tStart = await sim();
 for (const id of EVENTS) {
   const leg = await travel(id);
