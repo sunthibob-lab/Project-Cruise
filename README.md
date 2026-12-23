@@ -485,7 +485,7 @@ What it showed:
 
 **The bot now drives like a player** (a "human" layer around the AI racer's driver):
 - **Recovery:** when stuck or facing the wrong way, it brakes to a stop so the car selects reverse, backs off with the wheels turned to swing the nose back toward the road, and drives on. After three failed tries, or when on its side, it presses R (the game's own reset).
-- **Dodge mode:** it cruises at about 75 km/h and keeps its speed up while passing slower traffic.
+- **Dodge mode (near-miss hunting):** it laps a loop of downtown streets around the marker at up to 86 km/h. It picks the next car it can pass at least 9 m/s faster (oncoming, or slower in its own lanes) and only if it has time to line up. It aims for 0.45 m of clear air beside it, and yields to cars crossing its path at junctions.
 - **Drift mode:** keyboard-style inputs: turn in, handbrake, then throttle with the steering centred so the game's countersteer assist holds the slide.
 
 A second Street Racer pass with this bot earned $7,733 in 18.8 minutes ($412 a minute; it was $331). It won Downtown Dash, took gold on Neon Sprint and bronze on the Speed Trap, and delivered for $750. It reversed out of trouble 14 times and pressed R twice, and every drive between events except the one from the Speed Trap marker made it. Crashes in traffic still broke the engine three times (Ring Road, Rush Hour, Drift). It ran out of time once on the Coast Loop GP, and a rerun drove a clean lap.
@@ -510,7 +510,17 @@ Drift findings (`npm run test:drift`, headless, open tarmac, using the event's o
 
 Before the factor, front-drive cars managed 34-49% of the Street Racer's score and all-wheel-drive cars 34-72%; now they average 83% and 84%. The physics is unchanged: the factor (`DRIFT_DRIVE_FACTOR` in `src/game/Economy.js`) only multiplies the points. The medal targets are unchanged, so the rear-drive cars score exactly what they did. The Muscle Car stays the drift car. Over the 60 s event, every car can reach bronze at this pace. `npm run test:drift` fails if either drivetrain averages under 70% of the Street Racer, if the Starter falls under 60%, or if any car can't reach bronze.
 
-The bot still got no near misses in Rush Hour Dodger.
+**Rush Hour Dodger with the near-miss bot** (6 near misses within 90 s; gold under 35 s, silver 55 s, bronze 90 s):
+
+| Car, traffic | Near misses | Result |
+|---|---|---|
+| Street Racer, Normal (3 runs) | 4, 4, 3 | Time up |
+| Starter Coupe, Normal | 3 | Time up |
+| Street Racer, Heavy | 6 | Bronze, 72.7 s |
+
+The old bot got 0 and broke its engine. No run broke the engine this time (condition 87-100%). Each run logs every planned pass (closest gap, closing speed, counted or not; `TELEMETRY=1`). Almost every pass that got within 1 m counted, so the bot's driving is accurate. What holds it back is how few cars there are to pass: on Normal traffic (30 cars around the player) it found only 2-9 chances in 90 s. On Heavy (48 cars) it found enough to finish.
+
+**Finding, not changed yet:** at Normal traffic even a precise bot can't finish, and the gold time (35 s for six) looks out of reach at any density. A human might find more chances by choosing busier streets, but that's not measured.
 
 ### Car models
 

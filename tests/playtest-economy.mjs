@@ -82,7 +82,7 @@ const autopilot = (pace, points = null, opts = {}, mode = 'race') => G(async ({ 
   d.track_(v.position);
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
   const stats = (g.__botStats ||= { reverses: 0, resets: 0 });
-  const K = { dodgeV: 21, dodgeMax: 23, dodgeGap: 0.1, skimGap: 0.45, skimRel: 9, hbTime: 0.45, entrySteer: 0.7, entryThr: 0.5, kCorner: 0.02, ...(window.__botTune || {}) };
+  const K = { dodgeV: 24, dodgeMax: 26, dodgeGap: 0.1, skimGap: 0.45, skimRel: 9, hbTime: 0.45, entrySteer: 0.7, entryThr: 0.5, kCorner: 0.02, ...(window.__botTune || {}) };
   const bot = {
     d, track: T, stuckT: 0, rev: 0, revFrom: null, revSteer: 0, tries: 0, triesT: 0, sideT: 0, hb: 0,
     get s() { return d.s; },
@@ -161,12 +161,14 @@ const autopilot = (pace, points = null, opts = {}, mode = 'race') => G(async ({ 
       let best = null;
       for (const c of seen) {
         if (c.along < 3 || Math.abs(c.par) < 0.8 || c.closing < K.skimRel || c.along > 25 + c.closing * 1.6) continue;
+        if (c.lat < -12.5 || c.lat > 4.5) continue; // not on our road (the line runs 4 m right of the centreline of a 16 m road)
         if (best && c.along > best.along) continue;
         const need = d.halfWidth + c.hw + K.skimGap;
         const sides = [c.lat - need, c.lat + need].filter((o) => o >= lmin && o <= lmax)
           .filter((o) => !seen.some((x) => x !== c && x.along > -6 && x.along < c.along + 15 && Math.abs(x.lat - o) < d.halfWidth + x.hw + 0.6))
           .sort((a2, b2) => Math.abs(a2 - d.offset) - Math.abs(b2 - d.offset));
-        if (sides.length) best = { ...c, target: sides[0] };
+        // Only passes we can line up in time: the racer moves its offset at 2.5 m/s, plus about 0.6 s of steering lag.
+        if (sides.length && Math.abs(sides[0] - d.offset) / 2.5 + 0.6 < c.along / c.closing) best = { ...c, target: sides[0] };
       }
       // Log each attempt: closest clear gap reached, closing speed, and whether the game counted it.
       const cur = this.skimRec;
