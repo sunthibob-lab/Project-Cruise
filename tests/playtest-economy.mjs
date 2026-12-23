@@ -246,15 +246,17 @@ const money = () => G(() => ({ money: window.__cruise.wallet.money, earned: wind
 const marker = (id) => G((id) => { const pl = window.__cruise.events.places.find((p) => p.eventId === id); return { x: pl.x, z: pl.z }; }, id);
 
 /** Drive from where the car is to an event marker along the GPS route, in traffic; returns the leg. */
-async function travel(id) {
+/** Repair and refuel when needed, as a player would at a repair shop / fuel station: counts a 60 s detour plus the service. */
+async function serviceIfNeeded(when) {
   const st = await G(() => window.carState());
-  let service = 0;
-  if (st.failed || st.condition < 35 || st.fuel < 15) {
-    // A player would drive to a repair shop / fuel station: count a 60 s detour plus the service itself.
-    await G(() => { const g = window.__cruise; g.repairVehicle(); g.vehicle.fuel?.refill?.(); if (g.vehicle.fuel && !g.vehicle.fuel.refill) g.vehicle.fuel.litres = g.vehicle.fuel.cfg.tank; });
-    service = 60 + 8;
-    log(`  service before the leg (${JSON.stringify(st)}): counted ${service} s`);
-  }
+  if (!(st.failed || st.condition < 35 || st.fuel < 15)) return 0;
+  await G(() => { const g = window.__cruise; g.repairVehicle(); g.vehicle.fuel?.refill?.(); if (g.vehicle.fuel && !g.vehicle.fuel.refill) g.vehicle.fuel.litres = g.vehicle.fuel.cfg.tank; });
+  log(`  service ${when} (${JSON.stringify(st)}): counted 68 s`);
+  return 60 + 8;
+}
+
+async function travel(id) {
+  const service = await serviceIfNeeded('before the leg');
   const to = await marker(id);
   const leg = NO_TRAVEL ? null : await G((to) => {
     const g = window.__cruise, p = g.vehicle.position;
@@ -278,7 +280,7 @@ async function travel(id) {
     g.cameraRig.initialized = false;
   }, id);
   await waitSim(0.5);
-  return { to: id, metres: Math.round(leg?.length || 0), seconds: +t.toFixed(1), reached: driven, skillCash: m1.earned - m0.earned, service, before: st };
+  return { to: id, metres: Math.round(leg?.length || 0), seconds: +t.toFixed(1), reached: driven, skillCash: m1.earned - m0.earned, service };
 }
 
 /** Start the event at the marker the car is in; returns once it is running. */
@@ -312,6 +314,7 @@ for (const id of EVENTS) {
   const leg = await travel(id);
   report.legs.push(leg);
   log(`travel -> ${id}: ${leg.metres} m in ${leg.seconds} s${leg.reached ? '' : ' (placed)'}, skill cash $${leg.skillCash}`);
+  leg.service += await serviceIfNeeded('after the leg, before the event'); // a car that broke down on the way can't start an event
   const m0 = await money(), t0 = await sim();
   if (!(await startEvent())) { log(`${id}: could not start`); continue; }
   const type = await G(() => window.__cruise.events.run.type);
@@ -355,7 +358,8 @@ for (const id of EVENTS) {
   log(`${id}: ${row.title} in ${row.seconds} s, paid $${row.paid} (prize $${row.reward - row.bonus} + bonus $${row.bonus}) ${note} · car ${JSON.stringify(row.after)}\n    ${row.lines.join(" | ")}`);
   await waitSim(0.5);
 }
-report.totalSim = +((await sim()) - tStart).toFixed(1);
+report.serviceSec = report.legs.reduce((a, l) => a + (l.service || 0), 0); // repair-shop / fuel-station stops a player would make
+report.totalSim = +((await sim()) - tStart + report.serviceSec).toFixed(1);
 report.bot = await G(() => window.__cruise.__botStats || {});
 report.money = await money();
 report.errors = errors.slice(0, 5);

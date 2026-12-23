@@ -488,7 +488,28 @@ What it showed:
 - **Dodge mode (near-miss hunting):** it laps a loop of downtown streets around the marker at up to 86 km/h. It picks the next car it can pass at least 9 m/s faster (oncoming, or slower in its own lanes) and only if it has time to line up. It aims for 0.45 m of clear air beside it, and yields to cars crossing its path at junctions.
 - **Drift mode:** keyboard-style inputs: turn in, handbrake, then throttle with the steering centred so the game's countersteer assist holds the slide.
 
-A second Street Racer pass with this bot earned $7,733 in 18.8 minutes ($412 a minute; it was $331). It won Downtown Dash, took gold on Neon Sprint and bronze on the Speed Trap, and delivered for $750. It reversed out of trouble 14 times and pressed R twice, and every drive between events except the one from the Speed Trap marker made it. Crashes in traffic still broke the engine three times (Ring Road, Rush Hour, Drift). It ran out of time once on the Coast Loop GP, and a rerun drove a clean lap.
+A second Street Racer pass with this bot earned $7,733 in 22.2 minutes, counting its three repair stops ($348 a minute). It won Downtown Dash, took gold on Neon Sprint and bronze on the Speed Trap, and delivered for $750. It reversed out of trouble 14 times and pressed R twice, and every drive between events except the one from the Speed Trap marker made it. Crashes in traffic still broke the engine three times (Ring Road, Rush Hour, Drift). It ran out of time once on the Coast Loop GP, and a rerun drove a clean lap.
+
+**Full passes with the finished bot** (near-miss hunting and the drift scoring change included; repair stops counted at 68 s each):
+
+| | Starter Coupe | Street Racer |
+|---|---|---|
+| Downtown Dash | 3rd | 2nd |
+| Neon Sprint | silver | bronze |
+| Ring Road | silver | gold |
+| Rush Hour Dodger | 0 of 6 | 2 of 6 |
+| Ironworks Drift | engine failed | engine failed |
+| Speed Trap | silver | finished, no medal (damaged) |
+| Harbor Courier | $1,030 | $740 |
+| Coast Loop GP | 3rd | 2nd |
+| Earned | $9,790 in 20.0 min ($489 a minute) | $11,076 in 26.6 min ($416 a minute) |
+| Repair stops | 1 | 4 |
+
+- **Compared with the first pass** ($210 and $331 a minute, which also left out any repair stops), both cars earn more. Part of that comes from the flatter medal curve (silver and bronze now pay 70% and 50% of gold), not only from the bot.
+- **The Street Racer crashes much more than the Starter.** Its engine broke on three drives between events and once in the drift event. In both Street Racer passes the drive from Neon Sprint to the Ring Road ended in a broken engine with 635 m left. A broken car can't move, so the bot kept reversing and pressing R until the leg timed out (145 reverses, 45 resets).
+- **Rush Hour Dodger did worse inside a full pass** (0 and 2) than alone (3-4), with telemetry off, so the cause isn't recorded. The car arrived after 10+ minutes of driving and fewer cars may have been around.
+
+**Script fixes:** a car that broke down on the way to an event is now repaired before the event starts; before, the event failed at once (or the script crashed on the delivery). Repair stops were logged as 68 s but never added to the game time, so the earlier per-minute figures were too high; they now count, and the figures above are corrected.
 
 Drift findings (`npm run test:drift`, headless, open tarmac, using the event's own scoring):
 - Circling (`EXPLOIT=1 node tests/drift-lab.mjs`): the rear-drive Street Racer scores 4,400-4,600 points in 20 s by holding a power-drift circle (35 m across), and about 2,800 with donuts on the Normal preset (24 m). That's gold (3,200) in under 15 s. In the real Ironworks streets circling doesn't work: on Easy the stability control keeps the car under the 6 m/s the score needs, and on Normal the circle hits a wall within 2 s. So it isn't changed.
