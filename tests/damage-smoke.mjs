@@ -91,14 +91,14 @@ check('found a building to crash into', !!setup, JSON.stringify(setup) + JSON.st
 if (!setup) process.exit(1);
 
 /** Put the car `runUp` m before the wall, moving at kmh toward it (real body velocity). side: left side first. */
-const crash = async (kmh, runUp = 14, side = false) => {
+const crash = async (kmh, runUp = 14, side = false, rear = false) => {
   const n0 = (await state()).events;
-  await page.evaluate(({ kmh, runUp, side }) => {
+  await page.evaluate(({ kmh, runUp, side, rear }) => {
     const g = window.__cruise, W = window.__wall, v = g.vehicle;
     const d = W.dist - runUp;
     const pos = v.position.clone().set(W.origin.x + W.dir.x * d, W.origin.y, W.origin.z + W.dir.z * d);
     g.traffic.clearArea(pos, 30);
-    let yaw = W.yaw;
+    let yaw = rear ? W.yaw + Math.PI : W.yaw; // rear: reversing into the wall
     if (side) {
       // Turn the car so its left side faces the wall, then slide it in sideways.
       for (const y of [W.yaw + Math.PI / 2, W.yaw - Math.PI / 2]) {
@@ -110,12 +110,12 @@ const crash = async (kmh, runUp = 14, side = false) => {
     v.reset(pos, yaw);
     const s = kmh / 3.6;
     v.body.setLinvel({ x: W.dir.x * s, y: 0, z: W.dir.z * s }, true);
-    if (!side) for (const w of v.wheels) w.omega = s / v.cfg.wheelRadius;
-  }, { kmh, runUp, side });
+    if (!side) for (const w of v.wheels) w.omega = (rear ? -s : s) / v.cfg.wheelRadius;
+  }, { kmh, runUp, side, rear });
   await waitFor((n) => (window.__events || []).length > n, n0, 20000);
   await page.waitForTimeout(1500);
   const evs = await page.evaluate((n) => window.__events.slice(n).filter((e) => e.amount > 0 || e.dv > 3).map((e) => `${e.kind} dv${e.dv.toFixed(1)} a${e.amount.toFixed(2)}`), n0);
-  if (process.env.TRACE) console.log(`      crash ${kmh}${side ? ' side' : ''}: ${evs.join(', ')}`, JSON.stringify(await page.evaluate(() => window.__ai.splice(0).filter((x) => x.a > 0.05))));
+  if (process.env.TRACE) console.log(`      crash ${kmh}${side ? ' side' : ''}${rear ? ' rear' : ''}: ${evs.join(', ')}`, JSON.stringify(await page.evaluate(() => window.__ai.splice(0).filter((x) => x.a > 0.05))));
   return evs;
 };
 /** Hold throttle for up to `simSeconds` of game time; returns the top km/h. */
@@ -198,6 +198,17 @@ s = await state();
 check('repair: 100%, dents, cracks, parts and debris restored', s.overall === 1 && s.dented === 0 && !s.crack && s.hidden === 0 && s.debris === 0 && !s.compare, JSON.stringify({ dented: s.dented, hidden: s.hidden, debris: s.debris }));
 await page.click('#btn-resume');
 
+// ---- Rear crash: reversing into the building ----
+await crash(35, 8, false, true);
+s = await state();
+const rearHit = await page.evaluate(() => { const p = window.__cruise.vehicle.damage.parts; return { rearBumper: +p.rearBumper.toFixed(2), trunk: +p.trunk.toFixed(2), tail: +Math.max(p.taillightL, p.taillightR).toFixed(2), front: +p.frontBumper.toFixed(2), hood: +p.hood.toFixed(2) }; });
+check('35 km/h rear crash: rear bumper, trunk area and taillights damaged, front clean', rearHit.rearBumper > 0.1 && rearHit.front < 0.02 && rearHit.hood < 0.02, JSON.stringify(rearHit));
+check('rear crash: dents on the body, no crack in the windshield', s.dented > 100 && !s.crack, `${s.dented} vertices`);
+await page.evaluate(() => { const g = window.__cruise; g.cameraRig.initialized = false; });
+await page.waitForTimeout(800);
+await shot('d7b-rear');
+await page.evaluate(() => window.__cruise.repairVehicle(undefined, { compare: false }));
+
 // ---- Side crashes: doors dented, a wheel comes off as a physics body ----
 await crash(55, 2.2, true);
 s = await state();
@@ -271,6 +282,48 @@ await page.click('#g-drive');
 await page.waitForTimeout(700);
 s = await state();
 check('back in the repaired first car', s.id === 'starter' && s.overall === 1, `${s.id} ${s.overall}`);
+
+// ---- Roof accessories and a rear wing bend, then come off as debris; repair puts them back ----
+const acc = await page.evaluate(async () => {
+  const g = window.__cruise;
+  const out = {};
+  for (const [id, part, name, top] of [['suv', 'roof', 'roofAcc', true], ['street', 'trunk', 'wing', false]]) {
+    g.setPlayerCar(id);
+    await new Promise((r) => setTimeout(r, 400));
+    const v = g.vehicle, d = v.damage, dv = g.carVisual.damage;
+    const THREE_V = v.position.constructor;
+    const meshes = dv.detachedMeshes(name);
+    const hx = v.cfg.chassisHalfExtents, o = v.cfg.chassisOffset;
+    // A blow straight onto the roof (from above) / straight into the tail, in body space.
+    const p = top ? new THREE_V(0, o[1] + hx[1], 0) : new THREE_V(0, o[1], o[2] + hx[2]);
+    const dir = top ? new THREE_V(0, 1, 0) : new THREE_V(0, 0, 1);
+    const debris0 = g.debris.items.length;
+    const steps = [];
+    for (let k = 0; k < 8 && !d.detached[name]; k++) {
+      // The same path as a real crash: update the state, then tell the game (effects, debris).
+      // A flat wall's contact patch: the four corners of that face (as Rapier reports them).
+      const pts = top
+        ? [[-0.8, -0.8], [0.8, -0.8], [-0.8, 0.8], [0.8, 0.8]].map(([a, b]) => new THREE_V(o[0] + a * hx[0], o[1] + hx[1], o[2] + b * hx[2] * 0.5))
+        : [[-0.9, -0.3], [0.9, -0.3], [-0.9, 0.9], [0.9, 0.9]].map(([a, b]) => new THREE_V(o[0] + a * hx[0], o[1] + b * hx[1], o[2] + hx[2]));
+      const ev = d.applyImpact(p, dir, 0.45, 12, 'wall', pts);
+      ev.first = true;
+      ev.worldPoint = p.clone().applyQuaternion(v.quaternion).add(v.position);
+      ev.worldNormal = dir.clone().applyQuaternion(v.quaternion);
+      for (const fn of d.listeners) fn(ev);
+      await new Promise((r) => setTimeout(r, 250));
+      steps.push({ v: +d.parts[part].toFixed(2), moved: meshes.some((m, i) => Math.abs(m.rotation.z - dv.loose.find((l) => l.mesh === m).rot.z) > 0.01), hidden: meshes.filter((m) => !m.visible).length });
+    }
+    out[id] = { n: meshes.length, steps, detached: d.detached[name], debris: g.debris.items.length - debris0, has: dv.hasPart(name) };
+    g.repairVehicle(undefined, { compare: false });
+    await new Promise((r) => setTimeout(r, 300));
+    out[id].restored = meshes.every((m) => m.visible) && g.debris.items.length === 0;
+  }
+  g.setPlayerCar('starter');
+  return out;
+}).catch((e) => ({ error: e.message }));
+check('SUV roof rack: bends with the roof, then comes off as debris', acc.suv?.n > 0 && acc.suv.steps.some((x) => x.moved && !x.hidden) && acc.suv.detached && acc.suv.debris >= acc.suv.n, JSON.stringify(acc.suv ?? acc).slice(0, 300));
+check('Street Racer wing: bends with the trunk, then comes off as debris', acc.street?.n > 0 && acc.street.steps.some((x) => x.moved && !x.hidden) && acc.street.detached && acc.street.debris > 0, JSON.stringify(acc.street ?? acc).slice(0, 300));
+check('repair puts the roof rack and the wing back', acc.suv?.restored && acc.street?.restored);
 
 // ---- Frame cost with effects ----
 const ms = await page.evaluate(async () => {

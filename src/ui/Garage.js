@@ -158,7 +158,7 @@ export class Garage {
     };
     this.ui.repair.onclick = () => {
       const state = this.handlers.getDamage?.(this.car.id) || null;
-      const fixed = repairSummary(state);
+      const fixed = repairSummary(state, (n) => this.visualFor(this.car.id).damage.hasPart(n));
       const before = fixed.length && this.renderer ? snapshot(this.renderer, this.scene, this.camera) : null;
       this.handlers.onRepair?.(this.car.id);
       this.renderInfo();

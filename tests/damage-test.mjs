@@ -152,6 +152,41 @@ async function sideHit(kmh, { cfg = CAR_BY_ID.starter, wheelZ = null, pole = fal
   check('roof landing: bumpers untouched', p.frontBumper < 0.05 && p.rearBumper < 0.05);
 }
 
+// Roof accessories (SUV rails / crossbars) bend with the roof, then come off; a rear wing with the trunk.
+{
+  const physics = await makeWorld({ wall: false });
+  const cfg = CAR_BY_ID.suv;
+  const car = new Vehicle(physics, cfg, new THREE.Vector3(0, 4, 0), 0);
+  const evs = [];
+  car.damage.onImpact((e) => evs.push(e));
+  const step = stepper(physics, [car]);
+  const drops = [];
+  for (let k = 0; k < 6 && !car.damage.detached.roofAcc; k++) {
+    car.reset(new THREE.Vector3(0, 5, 0), 0);
+    car.body.setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI), true);
+    step(300);
+    drops.push(f2(car.damage.parts.roof));
+  }
+  const bent = evs.some((e) => e.loose.includes('roofAcc')), off = evs.some((e) => e.detached.includes('roofAcc'));
+  check('roof accessories: repeated roof landings bend the rack, then knock it off', bent && off && car.damage.detached.roofAcc, `roof after each drop ${drops.join(' ')}`);
+  check('roof accessories: none of the other detachables came off', !car.damage.detached.wing && !car.damage.detached.frontBumper && !car.damage.detached.rearBumper);
+}
+{
+  const physics = await makeWorld();
+  const r = rig(physics, CAR_BY_ID.street, new THREE.Vector3(0, 0, -50), Math.PI);
+  const step = stepper(physics, [r.car]);
+  let hits = 0;
+  while (!r.car.damage.detached.wing && hits < 6) {
+    r.car.reset(new THREE.Vector3(0, restHeight(r.car.cfg) + 0.05, -50), Math.PI);
+    step(60);
+    launch(r.car, 45, true);
+    step(300);
+    hits++;
+  }
+  check('rear wing: repeated reversing hits bend, then detach it', r.car.damage.detached.wing && r.events.some((e) => e.loose.includes('wing')), `${hits} hits, trunk ${f2(r.car.damage.parts.trunk)}`);
+  check('rear wing: the roof accessories are untouched', !r.car.damage.detached.roofAcc && r.car.damage.parts.roof < 0.1);
+}
+
 // --------------------------------------------------------------------- 3. progressive damage
 {
   const small = await wallHit('starter', 16);

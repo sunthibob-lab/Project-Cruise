@@ -193,7 +193,8 @@ export class DamageVisual {
     });
     this.bumpers = { frontBumper: endParts(-1), rearBumper: endParts(1) };
     this.mirrors = { mirrorL: parts.mirrors.filter((m) => m.side < 0).map((m) => m.mesh), mirrorR: parts.mirrors.filter((m) => m.side > 0).map((m) => m.mesh) };
-    this.loose = [...this.bumpers.frontBumper, ...this.bumpers.rearBumper, ...this.mirrors.mirrorL, ...this.mirrors.mirrorR].map((mesh) => ({
+    this.accessories = { roofAcc: parts.roofAcc || [], wing: parts.wing || [] };
+    this.loose = [...this.bumpers.frontBumper, ...this.bumpers.rearBumper, ...this.mirrors.mirrorL, ...this.mirrors.mirrorR, ...this.accessories.roofAcc, ...this.accessories.wing].map((mesh) => ({
       mesh,
       pos: mesh.position.clone(),
       rot: mesh.rotation.clone(),
@@ -287,6 +288,21 @@ export class DamageVisual {
         mesh.visible = !detached[name];
         if (!detached[name] && dmg > 0.12) mesh.rotation.y += (name === 'mirrorL' ? 1 : -1) * Math.min(0.6, dmg * 1.6); // folded back
       }
+    }
+
+    // Accessories: roof rails / racks / scoops / light bars bend with the roof, wings and spoilers with the
+    // trunk (each piece tilts its own way, so a rack looks twisted rather than moved as a block).
+    for (const [acc, part, sign] of [['roofAcc', 'roof', 1], ['wing', 'trunk', -1]]) {
+      const dmg = P[part] || 0;
+      this.accessories[acc].forEach((mesh, k) => {
+        if (detached[acc]) { mesh.visible = false; return; }
+        if (dmg < BREAK[acc].bent * 0.6) return;
+        const t = Math.min(1, (dmg - BREAK[acc].bent * 0.6) / (BREAK[acc].off - BREAK[acc].bent * 0.6));
+        const j = hash(k * 7.3, acc === 'wing' ? 3 : 0, 1.7) - 0.5;
+        mesh.position.y -= (acc === 'roofAcc' ? 0.05 : 0.03) * t;
+        mesh.rotation.z += j * 0.35 * t;
+        mesh.rotation.x += sign * (0.12 + j * 0.1) * t;
+      });
     }
 
     // Lights: cracked (dimmer, see update) or broken (dark).
@@ -454,6 +470,12 @@ export class DamageVisual {
   detachedMeshes(name) {
     if (this.bumpers[name]) return this.bumpers[name];
     if (this.mirrors[name]) return this.mirrors[name];
+    if (this.accessories[name]) return this.accessories[name];
     return [];
+  }
+
+  /** Does this car model have that detachable part (roof accessories and wings are on some cars only)? */
+  hasPart(name) {
+    return this.detachedMeshes(name).length > 0;
   }
 }

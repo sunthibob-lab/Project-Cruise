@@ -54,7 +54,11 @@ export const BREAK = {
   glass: { crack: 0.25, shatter: 0.7 }, // windshield, rear and side windows
   mirror: 0.3, // comes off
   bumper: { loose: 0.45, off: 0.9 },
-  panel: { loose: 0.5 }, // hood / trunk pops and sits ajar
+  panel: { loose: 0.5 }, // hood / trunk lid buckled up
+  // Accessories (only on cars that have them): roof rails / racks / scoops / light bars follow the roof's
+  // damage, rear wings and spoilers the trunk's. They bend, then come off as debris.
+  roofAcc: { bent: 0.3, off: 0.7 },
+  wing: { bent: 0.35, off: 0.8 },
   wheel: 1, // comes off
 };
 const GLASS = new Set(['windshield', 'rearWindow', 'windowL', 'windowR']);
@@ -107,11 +111,15 @@ const LABELS = {
 const WHEEL_NAMES = ['front-left', 'front-right', 'rear-left', 'rear-right'];
 
 /** What a repair of `state` fixes, worst first, in words (for the before / after screen). */
-export function repairSummary(state) {
+export function repairSummary(state, has = () => true) {
   if (!state) return [];
   const out = [];
   const det = state.detached || {};
   (state.wheelOff || []).forEach((off, i) => { if (off) out.push([3, `Refitted the ${WHEEL_NAMES[i]} wheel`]); });
+  if (det.roofAcc && has('roofAcc')) out.push([2.4, 'Refitted the roof accessories']);
+  else if ((state.parts?.roof || 0) >= BREAK.roofAcc.bent && has('roofAcc')) out.push([1.5, 'Straightened the roof accessories']);
+  if (det.wing && has('wing')) out.push([2.4, 'Refitted the rear wing']);
+  else if ((state.parts?.trunk || 0) >= BREAK.wing.bent && has('wing')) out.push([1.5, 'Straightened the rear wing']);
   for (const [name, v] of Object.entries(state.parts || {})) {
     if (v < 0.05) continue;
     const label = LABELS[name] || name;
@@ -156,7 +164,7 @@ export class VehicleDamage {
     this.parts = Object.fromEntries(PART_NAMES.map((n) => [n, 0]));
     this.wheels = [0, 0, 0, 0]; // 0..1 per wheel (hub, rim and mounting); 1 = comes off
     this.wheelOff = [false, false, false, false];
-    this.detached = { frontBumper: false, rearBumper: false, mirrorL: false, mirrorR: false };
+    this.detached = { frontBumper: false, rearBumper: false, mirrorL: false, mirrorR: false, roofAcc: false, wing: false };
     this.dents = []; // { p:[x,y,z] body space, d:[x,y,z] toward the obstacle, depth, seed }
     this.scratches = []; // { p:[x,y,z], t:[x,y,z] (scrape direction), len, s (strength) }
     // Traffic only: a heavily damaged AI car pulls over (the player's car is never disabled).
@@ -406,6 +414,12 @@ export class VehicleDamage {
         if (!this.detached[name] && now >= BREAK.bumper.off) { this.detached[name] = true; ev.detached.push(name); }
         else if (crossed(BREAK.bumper.loose)) ev.loose.push(name);
       } else if ((name === 'hood' || name === 'trunk') && crossed(BREAK.panel.loose)) ev.loose.push(name);
+      // Accessories carried by this part.
+      const acc = name === 'roof' ? 'roofAcc' : name === 'trunk' ? 'wing' : null;
+      if (acc) {
+        if (!this.detached[acc] && now >= BREAK[acc].off) { this.detached[acc] = true; ev.detached.push(acc); }
+        else if (crossed(BREAK[acc].bent)) ev.loose.push(acc);
+      }
     }
 
     // Wheels near the contact. A blow from the side at the wheel hurts it most (it pushes the wheel in

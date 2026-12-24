@@ -133,7 +133,7 @@ export class CarVisual {
     const fs = stations(shape, D.body.stations ?? 76, extra);
     const sOpen = D.body.sOpen ?? 0.72;
 
-    const parts = (this.parts = { details: [], mirrors: [], heads: [], tails: [], windshield: null });
+    const parts = (this.parts = { details: [], mirrors: [], heads: [], tails: [], roofAcc: [], wing: [], windshield: null });
     this.indicatorMats = { L: indicatorMat(), R: indicatorMat() };
     this.headMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3d8, emissiveIntensity: 1.3 });
     this.tailMat = new THREE.MeshStandardMaterial({ color: 0x5a0606, emissive: 0xff1410, emissiveIntensity: 0.5, roughness: 0.3 });
@@ -157,6 +157,8 @@ export class CarVisual {
       else if (list === 'heads') parts.heads.push(me);
       else if (list === 'tails') parts.tails.push(me);
       else if (list === 'mirror') parts.mirrors.push({ mesh: me, side });
+      else if (list === 'roofAcc') parts.roofAcc.push(me); // roof rails, racks, scoops, light bars: bend and come off with the roof
+      else if (list === 'wing') parts.wing.push(me); // rear wings and spoilers: bend and come off with the trunk
       return me;
     };
 
@@ -421,19 +423,19 @@ export class CarVisual {
         g.rotateX(aoa);
         g.translate(0, y, -f);
         g.computeVertexNormals();
-        mesh(g, mat, { shadow: true });
+        mesh(g, mat, { shadow: true, list: 'wing' });
         for (const sx of stalks) {
           const yb = stalkBase ?? shape.topY(f, sx);
           const h = y - yb;
           const st = rbox(0.05, h, chord * 0.55, 0.012); // sturdy enough to read as holding the wing up
           st.translate(sx, yb + h / 2, -f + 0.02);
-          mesh(st, mat);
+          mesh(st, mat, { list: 'wing' });
         }
         if (plates) {
           for (const sx of [1, -1]) {
             const p = rbox(0.012, thick * 3.2, chord * 1.05, 0.006);
             p.translate(sx * (span / 2 + 0.006), y + 0.02, -f);
-            mesh(p, 'trim');
+            mesh(p, 'trim', { list: 'wing' });
           }
         }
       },
@@ -514,7 +516,7 @@ export class CarVisual {
     this.wheelStyle = wd.style;
     // Fewer draw calls: merge the static shell pieces and the interior per material (lights, mirrors,
     // bumpers and other parts the damage system moves stay separate meshes).
-    const keep = new Set([...parts.details, ...parts.heads, ...parts.tails, ...parts.mirrors.map((p) => p.mesh), ...this.indicators]);
+    const keep = new Set([...parts.details, ...parts.heads, ...parts.tails, ...parts.mirrors.map((p) => p.mesh), ...parts.roofAcc, ...parts.wing, ...this.indicators]);
     mergeByMaterial(this.body, (o) => !keep.has(o) && o.parent === this.body);
     mergeByMaterial(this.interior, (o) => o.parent === this.interior && o !== this.steeringWheel && !o.material.map);
     this.staticPose();

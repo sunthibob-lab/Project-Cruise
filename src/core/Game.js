@@ -414,7 +414,7 @@ export class Game {
       return;
     }
     const d = this.vehicle.damage;
-    const fixed = repairSummary(d);
+    const fixed = repairSummary(d, (n) => this.carVisual.damage.hasPart(n));
     const before = compare && fixed.length ? this.snapCar() : null;
     d.reset();
     delete this.damageStates[id];

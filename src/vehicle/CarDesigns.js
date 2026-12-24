@@ -318,11 +318,11 @@ export const DESIGNS = {
       b.topLine([[0.66, 1.24], [0.68, 1.8], [0.66, 2.3]]);
       // Roof rails and crossbars
       for (const sx of [1, -1]) {
-        b.box(0.045, 0.045, 2.5, 'metal', sx * 0.6, b.roofY(-0.6, 0.6) + 0.06, 0.6, { list: null, shadow: true });
-        for (const f of [0.6, -1.8]) b.box(0.04, 0.05, 0.06, 'trim', sx * 0.6, b.roofY(f, 0.6) + 0.025, -f, { list: null });
+        b.box(0.045, 0.045, 2.5, 'metal', sx * 0.6, b.roofY(-0.6, 0.6) + 0.06, 0.6, { list: 'roofAcc', shadow: true });
+        for (const f of [0.6, -1.8]) b.box(0.04, 0.05, 0.06, 'trim', sx * 0.6, b.roofY(f, 0.6) + 0.025, -f, { list: 'roofAcc' });
       }
-      for (const f of [0.1, -1.1]) b.box(1.26, 0.03, 0.05, 'trim', 0, b.roofY(f, 0) + 0.08, -f, { list: null });
-      b.box(1.3, 0.04, 0.16, 'trim', 0, b.roofY(-1.95, 0) - 0.01, 1.98, { list: null, rot: [-0.1, 0, 0] }); // roof spoiler
+      for (const f of [0.1, -1.1]) b.box(1.26, 0.03, 0.05, 'trim', 0, b.roofY(f, 0) + 0.08, -f, { list: 'roofAcc' });
+      b.box(1.3, 0.04, 0.16, 'trim', 0, b.roofY(-1.95, 0) - 0.01, 1.98, { list: 'wing', rot: [-0.1, 0, 0] }); // roof spoiler
       // Rear: vertical lamps, dark bumper, spare wheel
       b.bumper('rear', 0.05, 'dark', { off: 0.012 });
       b.taillamp({
@@ -333,7 +333,7 @@ export const DESIGNS = {
       b.plate('rear', -0.05, 0.44, 0.1);
       b.exhaust(0.6, -0.3, 0.045);
       b.spareWheel(b.shape.rear - 0.02, 0.32, 0.36, 0.22);
-      b.box(0.3, 0.018, 0.02, 'brake', 0, b.roofY(-1.95, 0) - 0.005, 2.07, { r: 0.005, list: null });
+      b.box(0.3, 0.018, 0.02, 'brake', 0, b.roofY(-1.95, 0) - 0.005, 2.07, { r: 0.005, list: 'wing' });
     },
   },
   // ------------------------------------------------------------------ City Hatch: friendly modern hatchback, tall roof, short overhangs
@@ -390,8 +390,8 @@ export const DESIGNS = {
       b.plate('rear', 0.06, 0.44, 0.1);
       b.patch('rear', rrect(-0.78, -0.24, 0.78, -0.08, 0.03), 'dark', 0.011, { mirror: false, list: 'details' });
       b.exhaust(0.45, -0.22, 0.032);
-      b.box(1.2, 0.035, 0.2, 'paint', 0, b.roofY(-1.48, 0) + 0.0, 1.56, { r: 0.012, rot: [-0.12, 0, 0], shadow: true });
-      b.box(0.22, 0.014, 0.02, 'brake', 0, b.roofY(-1.48, 0) + 0.02, 1.66, { r: 0.005, list: null });
+      b.box(1.2, 0.035, 0.2, 'paint', 0, b.roofY(-1.48, 0) + 0.0, 1.56, { r: 0.012, rot: [-0.12, 0, 0], shadow: true, list: 'wing' });
+      b.box(0.22, 0.014, 0.02, 'brake', 0, b.roofY(-1.48, 0) + 0.02, 1.66, { r: 0.005, list: 'wing' });
     },
   },
 
@@ -495,8 +495,8 @@ export const DESIGNS = {
       // Hood ducts, roof scoop, central fin
       b.patch('top', rrect(-0.32, 1.55, 0.32, 1.95, 0.05), 'carbon', 0.004, { mirror: false });
       b.patch('top', rrect(-0.26, 1.6, 0.26, 1.9, 0.04), 'grille', 0.006, { mirror: false });
-      b.box(0.26, 0.06, 0.42, 'carbon', 0, b.roofY(-0.22, 0) + 0.02, 0.22, { r: 0.025, list: null, shadow: true }); // roof scoop
-      b.box(0.2, 0.04, 0.012, 'grille', 0, b.roofY(-0.02, 0) + 0.03, 0.01, { r: 0.006, list: null });
+      b.box(0.26, 0.06, 0.42, 'carbon', 0, b.roofY(-0.22, 0) + 0.02, 0.22, { r: 0.025, list: 'roofAcc', shadow: true }); // roof scoop
+      b.box(0.2, 0.04, 0.012, 'grille', 0, b.roofY(-0.02, 0) + 0.03, 0.01, { r: 0.006, list: 'roofAcc' });
       b.box(0.014, 0.14, 1.3, 'carbon', 0, b.shape.topY(-1.4, 0) + 0.07, 1.4, { list: null, shadow: true });
       // Sides: deep intake ahead of the rear wheel, carbon sills, dihedral door cut
       b.patch('side', [[-1.02, -0.26], [-0.4, -0.18], [-0.46, 0.08], [-0.96, 0.12]], 'grille', 0.004);
@@ -577,8 +577,8 @@ export const DESIGNS = {
       // Load bed: soft tonneau cover, bed rails, cab-back light bar
       b.patch('top', rrect(-0.8, -2.6, 0.8, -0.84, 0.03), 'dark', 0.008, { mirror: false, list: 'details' });
       for (const sx of [1, -1]) b.box(0.07, 0.04, 1.86, 'trim', sx * 0.92, 0.68, 1.72, { list: null, shadow: true });
-      b.box(1.5, 0.05, 0.06, 'trim', 0, b.roofY(-0.6, 0) + 0.02, 0.62, { list: null });
-      b.box(0.3, 0.02, 0.02, 'brake', 0, b.roofY(-0.6, 0) + 0.025, 0.66, { r: 0.005, list: null });
+      b.box(1.5, 0.05, 0.06, 'trim', 0, b.roofY(-0.6, 0) + 0.02, 0.62, { list: 'roofAcc' });
+      b.box(0.3, 0.02, 0.02, 'brake', 0, b.roofY(-0.6, 0) + 0.025, 0.66, { r: 0.005, list: 'roofAcc' });
       // Rear: tall lamps, tailgate handle, steel step bumper
       b.bumper('rear', 0.0, 'dark', { off: 0.012 });
       b.taillamp({
