@@ -170,6 +170,7 @@ export class CarVisual {
     if (gh.roofglass) mesh(gh.roofglass, 'roofglass', { shadow: true });
     if (gh.liner) this.liner = mesh(gh.liner, 'liner');
     parts.windshield = gh.windshield;
+    parts.glass = { windshield: gh.windshield, rearWindow: gh.rearWindow || null, windowL: gh.sideWindow(-1), windowR: gh.sideWindow(1) };
 
     // Arch liners (dark wheel wells) and lips.
     for (const a of arches) {
@@ -721,6 +722,11 @@ export class CarVisual {
     this.indicatorMats.L.emissiveIntensity = lit.L ? 3.2 : 0;
     this.indicatorMats.R.emissiveIntensity = lit.R ? 3.2 : 0;
     this.blinkOn = lit;
+  }
+
+  /** World position of wheel i's centre (as drawn). */
+  wheelWorldPosition(i, out = new THREE.Vector3()) {
+    return this.wheelPivots[i].spin.getWorldPosition(out);
   }
 
   update(alpha, dt = 1 / 60) {

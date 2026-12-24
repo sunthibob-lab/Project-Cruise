@@ -1,3 +1,5 @@
+import { repairSummary } from '../vehicle/Damage.js';
+import { snapshot, carCamera, RepairCompare } from '../ui/RepairCompare.js';
 import * as THREE from 'three';
 import { PhysicsWorld } from '../physics/PhysicsWorld.js';
 import { Vehicle } from '../vehicle/Vehicle.js';
@@ -151,7 +153,9 @@ export class Game {
     this.provingGround = new ProvingGround(this.scene, this.physics);
     this.labReadout = new LabReadout();
     this.inTestArea = false;
+    this.repairCompare = new RepairCompare(this.ui);
     this.debris = new Debris(this.scene, this.physics);
+    this.debris.onThud = (k, p) => this.audio.thud(k, p.distanceTo(this.vehicle.position));
     this.services = new Services(this.scene, this.physics, PLACES);
     this.spawn = this.city.spawnPoint();
     // Career (owned cars, upgrades) before the first car is built: its upgrades are part of the physics.
@@ -271,21 +275,15 @@ export class Game {
       usingGamepad: () => this.input.usingGamepad,
       onWheels: (id, wh) => { if (id === this.vehicle.cfg.id) this.carVisual.setWheels(wh.style, wh.finish); },
       getDamage: (id) => (id === this.vehicle.cfg.id ? this.vehicle.damage.serialize() : this.damageStates[id]),
-      onRepair: (id) => this.repairVehicle(id),
+      onRepair: (id) => this.repairVehicle(id, { compare: false }),
+      showRepairCompare: (before, after, fixed) => this.repairCompare.show(before, after, fixed),
       career: this.career,
       wallet: this.wallet,
       progress: () => this.events?.progress,
       onMoney: () => this.hud.setMoney(this.wallet.money),
     });
-    this.ui.querySelector('#btn-repair-now').onclick = () => this.repairVehicle();
     this.ui.querySelector('#btn-event-restart').onclick = () => { this.audio.uiSound('ok'); this.menu.close(); this.events.restart(); };
     this.ui.querySelector('#btn-event-quit').onclick = () => { this.audio.uiSound('back'); this.events.abandon(); this.menu.close(); };
-    window.addEventListener('keydown', (e) => {
-      if (e.code === 'Enter' && this.hud.failureShown && !this.paused && !this.garage.isOpen) {
-        e.preventDefault();
-        this.repairVehicle();
-      }
-    });
     // On-screen BOOST button (hold).
     const boostBtn = this.ui.querySelector('#boost');
     const setUiBoost = (on) => (e) => { this.input.uiBoost = on; if (on) e.preventDefault(); };
@@ -407,39 +405,57 @@ export class Game {
     if (this.cameraRig) this.cameraRig.initialized = false;
     this.accumulator = 0;
     if (this.menu) this.updateTitleInfo();
-    if (this.hud) {
-      if (v.damage.failed) this.hud.showFailure(v.damage.failReason);
-      else this.hud.hideFailure();
-    }
   }
 
   /** Repair the player's car (id omitted) or a stored car from the garage. */
-  repairVehicle(id = this.vehicle.cfg.id) {
+  repairVehicle(id = this.vehicle.cfg.id, { compare = true } = {}) {
     if (id !== this.vehicle.cfg.id) {
       delete this.damageStates[id];
       return;
     }
     const d = this.vehicle.damage;
+    const fixed = repairSummary(d);
+    const before = compare && fixed.length ? this.snapCar() : null;
     d.reset();
     delete this.damageStates[id];
+    this.debris.clear(); // the bits and wheels that came off are cleared away
     this.lastLevel = 'good';
-    this.hud.hideFailure();
     this.hud.updateCondition(d);
     this.menu.updateRepair(1);
     this.hud.showToast('Vehicle repaired');
     // A wreck may be on its side: put it back on its wheels where it is.
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.vehicle.quaternion);
     if (up.y < 0.5) this.vehicle.recover();
+    if (before) {
+      this.carVisual.damage.apply(d, d.revision);
+      this.carVisual.damage.update();
+      this.repairCompare.show(before, this.snapCar(), fixed);
+    }
   }
 
-  /** A crash the player's car felt (from VehicleDamage, during the physics step). */
+  /** A snapshot of the player's car from a three-quarter view, for the repair comparison. */
+  snapCar() {
+    const v = this.vehicle;
+    this.carVisual.update(1);
+    const len = v.cfg.chassisHalfExtents[2] * 2;
+    return snapshot(this.renderer, this.scene, carCamera(v.position, v.quaternion, len));
+  }
+
+  /** A crash the player's car felt (from VehicleDamage, during the physics step). Looks and sound only. */
   onPlayerImpact(ev) {
     const v = this.vehicle;
-    const severity = Math.min(1, Math.max(0, (ev.dv - 1.6) / 16));
     const lv = v.body.linvel();
     const base = { x: lv.x, y: lv.y, z: lv.z };
-    const away = ev.worldNormal.clone().negate(); // from the obstacle back toward the car
     const p = ev.worldPoint;
+    if (ev.kind === 'scrape') {
+      // Sliding along a wall or a car: sparks and a grind, no dent.
+      const away = ev.worldNormal.clone().negate();
+      this.particles.sparks(p, away, base, Math.min(0.5, ev.scrape / 30));
+      this.audio.scrape(Math.min(1, ev.scrape / 20));
+      return;
+    }
+    const severity = Math.min(1, Math.max(0, (ev.dv - 1.6) / 16));
+    const away = ev.worldNormal.clone().negate(); // from the obstacle back toward the car
     if (ev.first || ev.amount > 0.02) {
       this.audio.impact(severity, ev.kind);
       this.cameraRig.addShake(0.12 + severity * 0.9);
@@ -454,27 +470,30 @@ export class Game {
     this.events?.onImpact(ev);
     if (ev.kind === 'wall' || ev.kind === 'ground' || ev.kind === 'pole') this.particles.dust(p, base, severity);
     if (ev.amount > 0.03) this.particles.chunks(p, away, base, this.carVisual.paint.color, Math.round(4 + severity * 14));
-    const glass = ev.broken.filter((b) => /light|windshield|mirror/.test(b));
+    const glass = [...ev.broken, ...ev.cracked].filter((b) => /light|window|windshield|mirror/i.test(b));
     if (glass.length) {
-      this.particles.glass(p, away, base, 14 + glass.length * 8);
-      this.audio.glass(Math.min(1, 0.5 + glass.length * 0.25));
+      this.particles.glass(p, away, base, 10 + glass.length * 8);
+      this.audio.glass(Math.min(1, 0.4 + glass.length * 0.25));
     }
     if (ev.amount > 0) this.hud.flashCondition();
-    // Parts that came off become real debris.
+    // Parts that came off become real debris (rigid bodies that tumble and settle).
     for (const name of ev.detached) {
       const meshes = this.carVisual.damage.detachedMeshes(name);
       const push = name.startsWith('mirror') ? new THREE.Vector3(name === 'mirrorL' ? -1 : 1, 0, 0).applyQuaternion(v.quaternion) : away;
       this.debris.spawn(meshes, base, push, severity);
     }
-    // Status changes
-    const d = v.damage;
-    const key = d.level.key;
+    for (const i of ev.wheelsOff) {
+      this.debris.spawnWheel(this.carVisual, i, v, away, severity);
+      this.audio.wheelOff(severity);
+      this.particles.sparks(this.carVisual.wheelWorldPosition(i), away, base, 0.8);
+      this.particles.chunks(this.carVisual.wheelWorldPosition(i), away, base, 0x222222, 10);
+      this.hud.showToast(`Lost a wheel! (${['front left', 'front right', 'rear left', 'rear right'][i]}) · still drivable · repair at a garage`);
+    }
+    // Status changes (cosmetic).
+    const key = v.damage.level.key;
     const order = ['good', 'moderate', 'severe', 'critical'];
-    if (d.failed && !this.hud.failureShown) {
-      this.hud.showFailure(d.failReason);
-      this.audio.engineDie();
-    } else if (order.indexOf(key) > order.indexOf(this.lastLevel)) {
-      const msg = { moderate: 'Moderate damage — handling affected', severe: 'Severe damage — performance reduced', critical: 'Critical damage — car barely drivable' }[key];
+    if (order.indexOf(key) > order.indexOf(this.lastLevel) && !ev.wheelsOff.length) {
+      const msg = { moderate: 'Dented — repair at a garage', severe: 'Badly damaged — repair at a garage', critical: 'Wrecked bodywork — still drivable' }[key];
       if (msg) this.hud.showToast(msg);
     }
     this.lastLevel = key;
@@ -943,16 +962,23 @@ export class Game {
     if (play) play.textContent = this.started ? 'Continue' : 'Play';
   }
 
-  /** Continuous damage effects: engine smoke and bent-wheel judder. */
+  /** Continuous damage effects: a corner riding on its hub grinds the road with sparks. */
   updateDamageFX(dt) {
     const v = this.vehicle, d = v.damage;
-    if (d.engine < 0.45 || d.failed) {
-      const level = d.failed ? 1 : (0.45 - d.engine) / 0.45;
-      const p = this.carVisual.damage.engineAnchor.clone().applyQuaternion(v.quaternion).add(v.position);
-      const lv = v.body.linvel();
-      this.particles.smoke(p, lv, level, dt);
+    this.cameraRig.vibration = d.wheelsOff ? 0.25 : 0;
+    if (!d.wheelsOff || v.speed < 2) return;
+    this.hubFx = (this.hubFx || 0) + dt;
+    if (this.hubFx < 0.06) return;
+    this.hubFx = 0;
+    const lv = v.body.linvel(), base = { x: lv.x, y: lv.y, z: lv.z };
+    const k = Math.min(1, v.speed / 25);
+    for (let i = 0; i < 4; i++) {
+      if (!d.wheelOff[i] || !v.wheels[i].contact) continue;
+      const p = this.carVisual.wheelWorldPosition(i);
+      p.y -= v.cfg.wheelRadius * 0.68;
+      this.particles.sparks(p, new THREE.Vector3(0, 1, 0), base, 0.12 + 0.3 * k);
+      this.audio.scrape(0.3 + 0.6 * k);
     }
-    this.cameraRig.vibration = Math.max(...d.bend) + (1 - Math.min(...d.tires)) * 0.3;
   }
 
   /** In the canal or the sea: after a moment the car is towed back to the nearest city street. */

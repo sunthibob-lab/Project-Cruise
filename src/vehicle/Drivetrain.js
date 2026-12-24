@@ -18,8 +18,7 @@ export class Drivetrain {
     this.throttleOut = 0;
     this.torqueOut = 0;
     this.boost = 0; // extra engine torque fraction from nitrous (0 = none)
-    this.torqueScale = 1; // engine damage (misfires, lost power)
-    this.engineOn = true; // false = stalled / destroyed
+    this.torqueScale = 1; // power scale (1: crashes never reduce the engine's power)
     this.drifting = false; // set by the vehicle while sliding: the gearbox holds a low gear so the engine can keep the rear loose
   }
 
@@ -140,15 +139,6 @@ export class Drivetrain {
     // Wheels turning against the selected gear direction: the clutch must slip.
     const against = ratio !== 0 && wheelOmega * Math.sign(ratio) < -0.5;
 
-    if (!this.engineOn) {
-      // Dead engine: no drive, the crank winds down, the car just rolls.
-      this.rpm = Math.max(0, this.rpm - 2500 * dt);
-      this.throttleOut = 0;
-      this.torqueOut = 0;
-      this.coupledInertia = 0;
-      this.clutch = 0;
-      return 0;
-    }
     let clutch = 1;
     if (ratio === 0 || this.isShifting) clutch = 0;
     clutch *= clutchOverride;

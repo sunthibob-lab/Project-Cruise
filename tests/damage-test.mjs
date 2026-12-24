@@ -1,9 +1,12 @@
-// Crash & damage physics test (headless, real Rapier physics). Run: npm run test:damage
+// Body damage and detachable wheels (headless, real Rapier physics). Run: npm run test:damage
+// Damage is cosmetic: these checks also prove crashes never change the engine, steering, brakes or grip.
 import * as THREE from 'three';
 import { PhysicsWorld, SURFACES } from '../src/physics/PhysicsWorld.js';
 import { Vehicle } from '../src/vehicle/Vehicle.js';
 import { SEDAN } from '../src/vehicle/VehicleConfig.js';
 import { CARS, CAR_BY_ID, restHeight } from '../src/vehicle/Cars.js';
+import { PART_GROUPS, HUB_RADIUS } from '../src/vehicle/Damage.js';
+import { Debris } from '../src/fx/Debris.js';
 
 let failures = 0;
 const check = (name, ok, detail = '') => {
@@ -76,266 +79,229 @@ async function accelRun(car, physics, step, targetKmh = 80, maxT = 25) {
   return t;
 }
 
+
+const P = (car) => car.damage.parts;
+const grp = (car, label) => car.damage.groupDamage(PART_GROUPS.find((g) => g[0] === label)[1]);
+const groups = (car) => PART_GROUPS.map(([l]) => `${l} ${f2(grp(car, l))}`).join(' ');
+/** Drive the car sideways (its left side first, toward -x) into a wall along x = -21, or a post at x = -21, z = 0. */
+async function sideHit(kmh, { cfg = CAR_BY_ID.starter, wheelZ = null, pole = false } = {}) {
+  const physics = await makeWorld({ wall: false });
+  if (pole) physics.addStaticBox(-21, 2, 0, 0.15, 2, 0.15, SURFACES.concrete); // a 30 cm post, right at the wheel
+  else physics.addStaticBox(-22, 3, 0, 1, 3, 30, SURFACES.concrete);
+  const z = wheelZ === null ? 0 : -cfg.wheelMounts[0][2] + wheelZ; // put a chosen body z at world z = 0
+  const r = rig(physics, cfg, new THREE.Vector3(-19.4, 0, z)); // close to the wall: a car sliding sideways on its tyres stops fast
+  const step = stepper(physics, [r.car]);
+  step(240);
+  r.car.body.setLinvel({ x: -kmh / 3.6, y: 0, z: 0 }, true);
+  step(360);
+  return { ...r, physics, step };
+}
+
 // --------------------------------------------------------------------- 1. no damage from small things
 {
   const physics = await makeWorld({ wall: false });
-  physics.addStaticBox(0, 0.05, -80, 10, 0.06, 0.3, SURFACES.curb); // 11 cm step / curb
+  physics.addStaticBox(0, 0.05, -80, 10, 0.06, 0.3, SURFACES.curb);
   const { car, events } = rig(physics, CAR_BY_ID.starter);
   const step = stepper(physics, [car]);
-  step(120 * 5);
+  step(240);
   check('no damage at rest', events.length === 0 && car.damage.overall === 1);
-  // Drive over the curb at ~40 km/h, then hard braking.
-  input(car, { throttle: 1 });
-  step(120 * 12, () => input(car, { throttle: car.kmh < 40 ? 1 : 0 }));
+  launch(car, 40);
+  step(240);
   input(car, { brake: 1 });
-  step(120 * 3);
-  check('curb strike at 40 km/h + hard braking: no damage', events.length === 0 && car.damage.overall === 1,
-    `events=${events.length} z=${car.position.z.toFixed(0)}`);
-  // 10 km/h parking tap into a wall.
+  step(240);
+  check('curb strike at 40 km/h + hard braking: no damage', car.damage.overall === 1, `overall=${f2(car.damage.overall)}`);
   const t = await wallHit('starter', 10);
-  check('10 km/h parking tap: felt (sound) but no damage', t.car.damage.overall === 1 && t.events.every((e) => e.amount === 0),
-    `events=${t.events.length} dv=${t.events.map((e) => f2(e.dv)).join(',')}`);
+  check('10 km/h parking tap: felt (sound) but no damage', t.car.damage.overall === 1 && t.events.every((e) => e.amount === 0), `${t.events.length} events`);
 }
 
-// --------------------------------------------------------------------- 2. light collision with a car
+// --------------------------------------------------------------------- 2. location: front, rear, side, roof
+{
+  const { car, events } = await wallHit('starter', 35);
+  const p = P(car);
+  check('front hit (35 km/h): front parts damaged', p.frontBumper > 0.15 && grp(car, 'Front') > 0.15, groups(car));
+  check('front hit: rear, sides and roof untouched', grp(car, 'Rear') < 0.02 && grp(car, 'Roof') < 0.05 && p.doorL < 0.05 && p.doorR < 0.05, groups(car));
+  check('front hit: one impact, kind wall, did not pass through', events.filter((e) => e.amount > 0).length === 1 && events[0].kind === 'wall' && car.position.z > -59.5);
+}
+{
+  const physics = await makeWorld();
+  const r = rig(physics, CAR_BY_ID.starter, new THREE.Vector3(0, 0, -50), Math.PI); // facing +z: tail toward the wall
+  const step = stepper(physics, [r.car]);
+  step(240);
+  launch(r.car, 30, true);
+  step(360);
+  const p = P(r.car);
+  check('rear hit (reversing, 30 km/h): rear bumper and trunk area damaged', p.rearBumper > 0.12 && grp(r.car, 'Rear') > 0.12, groups(r.car));
+  check('rear hit: front untouched', grp(r.car, 'Front') < 0.02, groups(r.car));
+}
+{
+  const { car } = await sideHit(40);
+  const p = P(car);
+  check('side hit (left side, 40 km/h): left door / panels damaged', Math.max(p.doorL, p.fenderFL, p.fenderRL, p.sideSkirtL) > 0.15, `doorL ${f2(p.doorL)} fenderFL ${f2(p.fenderFL)} fenderRL ${f2(p.fenderRL)} skirt ${f2(p.sideSkirtL)}`);
+  check('side hit: right side, front and rear bumpers untouched', p.doorR < 0.02 && p.frontBumper < 0.05 && p.rearBumper < 0.05, `doorR ${f2(p.doorR)} front ${f2(p.frontBumper)} rear ${f2(p.rearBumper)}`);
+  check('side hit: left mirror broken off', car.damage.detached.mirrorL && !car.damage.detached.mirrorR);
+}
 {
   const physics = await makeWorld({ wall: false });
-  const p = rig(physics, CAR_BY_ID.starter, new THREE.Vector3(0, 0, 0));
-  const other = new Vehicle(physics, SEDAN, new THREE.Vector3(0, restHeight(SEDAN) + 0.05, -12), 0, { liteDamage: true });
-  const step = stepper(physics, [p.car, other]);
-  step(240);
-  input(other, { brake: 0.3 });
-  launch(p.car, 22);
-  let otherPeak = 0;
-  step(360, () => (otherPeak = Math.max(otherPeak, other.speed)));
-  const d = p.car.damage;
-  check('light car collision (22 km/h): detected as vehicle impact', p.events.some((e) => e.kind === 'vehicle'),
-    p.events.map((e) => `${e.kind} dv=${f2(e.dv)}`).join(' '));
-  check('light car collision: minor damage only', d.overall > 0.9 && d.level.key === 'good' && !d.failed, `overall=${f2(d.overall)}`);
-  check('light car collision: momentum transferred to the other car', otherPeak > 2, `struck car reached ${f2(otherPeak)} m/s`);
+  const cfg = CAR_BY_ID.starter;
+  const car = new Vehicle(physics, cfg, new THREE.Vector3(0, 4, 0), 0);
+  car.body.setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI), true); // upside down
+  const step = stepper(physics, [car]);
+  step(360);
+  const p = P(car);
+  check('roof landing (upside down from 4 m): roof dented', p.roof > 0.1, `roof ${f2(p.roof)} windshield ${f2(p.windshield)} ${groups(car)}`);
+  check('roof landing: bumpers untouched', p.frontBumper < 0.05 && p.rearBumper < 0.05);
 }
 
-// --------------------------------------------------------------------- 3. moderate building hit
-let moderate;
+// --------------------------------------------------------------------- 3. progressive damage
 {
-  moderate = await wallHit('starter', 35);
-  const { car, events } = moderate;
-  const d = car.damage;
-  const e = events[0];
-  check('moderate wall hit (35 km/h): one impact, kind wall', events.length === 1 && e.kind === 'wall',
-    events.map((e) => `${e.kind} dv=${f2(e.dv)} a=${f2(e.amount)}`).join(' '));
-  check('moderate: front zone damaged, rear intact', d.zones.front > 0.08 && d.zones.rear < 0.02, `front=${f2(d.zones.front)} rear=${f2(d.zones.rear)}`);
-  check('moderate: car still drivable', !d.failed && d.overall > 0.6, `overall=${f2(d.overall)} engine=${f2(d.engine)}`);
-  check('moderate: bounced back, did not pass through', car.position.z > -59.5 && car.forwardSpeed <= 0.5,
-    `z=${f2(car.position.z)} v=${f2(car.forwardSpeed)}`);
-}
+  const small = await wallHit('starter', 16);
+  const ps = P(small.car);
+  const maxSmall = Math.max(...Object.values(ps));
+  check('small knock (16 km/h): a small dent only, nothing broken', maxSmall > 0 && maxSmall < 0.25 && small.events.every((e) => !e.broken.length && !e.detached.length), `worst part ${f2(maxSmall)}`);
+  const touched = Object.values(ps).filter((v) => v > 0.01).length;
+  check('small knock: only a few parts affected', touched <= 6, `${touched} of ${Object.keys(ps).length} parts`);
 
-// --------------------------------------------------------------------- 4. heavy collision
-{
-  const { car, events } = await wallHit('starter', 95);
-  const d = car.damage;
-  check('heavy wall hit (95 km/h): severe or critical', ['severe', 'critical'].includes(d.level.key), `overall=${f2(d.overall)} level=${d.level.key}`);
-  check('heavy: front parts broken (bumper/hood/headlights)',
-    d.parts.frontBumper >= 0.85 && d.parts.hood > 0.5 && d.parts.headlightL >= 1 && d.parts.headlightR >= 1);
-  check('heavy: front bumper detached', d.detached.frontBumper);
-  check('heavy: did not pass through the wall', car.position.z > -59.5, `z=${f2(car.position.z)}`);
-  check('heavy: dents recorded for the visuals', d.dents.length > 0 && d.dents[0].depth > 0.15);
-}
-
-// --------------------------------------------------------------------- 5. repeated collisions accumulate
-{
   const physics = await makeWorld();
   const { car, events } = rig(physics, CAR_BY_ID.starter, new THREE.Vector3(0, 0, -50));
   const step = stepper(physics, [car]);
   step(240);
   const hist = [];
-  for (let i = 0; i < 3; i++) {
+  for (let k = 0; k < 3; k++) {
     car.reset(new THREE.Vector3(0, restHeight(car.cfg) + 0.05, -50), 0);
     step(120);
     launch(car, 35);
     step(300);
-    hist.push(car.damage.overall);
+    hist.push(P(car).frontBumper);
   }
-  check('repeated 35 km/h hits: damage accumulates', events.length === 3 && hist[0] > hist[1] && hist[1] > hist[2],
-    hist.map(f2).join(' > '));
+  check('repeated 35 km/h hits: the same spot gets worse each time', hist[0] < hist[1] && hist[1] < hist[2], hist.map(f2).join(' -> '));
+  check('repeated front hits: rear still untouched', grp(car, 'Rear') < 0.02);
+  const dents = car.damage.dents;
+  check('repeated hits deepen the same dent (merged, not scattered)', dents.length <= 3 && Math.max(...dents.map((d) => d.depth)) > 0.12, `${dents.length} dents, deepest ${f2(Math.max(...dents.map((d) => d.depth)))}`);
+
+  const heavy = await wallHit('starter', 95);
+  const d = heavy.car.damage;
+  check('heavy hit (95 km/h): major front damage', d.parts.frontBumper > 0.8 && d.parts.hood > 0.4, groups(heavy.car));
+  check('heavy: front bumper came off, headlights broken', d.detached.frontBumper && d.parts.headlightL >= 0.6 && d.parts.headlightR >= 0.6);
+  check('heavy: hood popped loose', heavy.events.some((e) => e.loose.includes('hood')) || d.parts.hood >= 0.6, `hood ${f2(d.parts.hood)}`);
+  check('heavy: did not pass through the wall', heavy.car.position.z > -59.5, `z=${f2(heavy.car.position.z)}`);
 }
 
-// --------------------------------------------------------------------- 6. continuous contact doesn't keep damaging
+// --------------------------------------------------------------------- 4. wheels
 {
-  const physics = await makeWorld();
-  const { car, events } = rig(physics, CAR_BY_ID.starter, new THREE.Vector3(0, 0, -45));
-  const step = stepper(physics, [car]);
-  step(240);
-  input(car, { throttle: 1 });
-  step(120 * 4); // drives into the wall and keeps pushing
-  const afterHit = car.damage.overall;
-  const n = events.length;
-  step(120 * 6); // 6 more seconds of full throttle against the wall
-  check('pushing against a wall: no extra damage', car.damage.overall === afterHit && events.length === n,
-    `events ${n} -> ${events.length}, overall ${f2(afterHit)} -> ${f2(car.damage.overall)}`);
-  // Scraping along a wall at a shallow angle.
-  const physics2 = await makeWorld({ wall: false });
-  physics2.addStaticBox(-3, 1.5, -100, 1, 1.5, 120, SURFACES.concrete); // wall along -z at x = -2
-  const s = rig(physics2, CAR_BY_ID.starter, new THREE.Vector3(-0.7, 0, 0), 0);
-  const step2 = stepper(physics2, [s.car]);
-  step2(240);
-  launch(s.car, 50);
-  step2(120 * 4, () => input(s.car, { throttle: 0.5, steer: 0.15 })); // steer into the wall
-  check('scraping a wall at 50 km/h: light damage, no repeated hits', s.car.damage.overall > 0.8 && s.events.length <= 3,
-    `events=${s.events.length} overall=${f2(s.car.damage.overall)}`);
-}
+  const { car } = await sideHit(60, { wheelZ: 0, pole: true });
+  const w = car.damage.wheels;
+  check('side hit on a post at the front-left wheel (60 km/h): that wheel damaged most, still on', w[0] > w[1] && w[0] > w[2] && w[0] > 0.3 && !car.damage.wheelOff[0], w.map(f2).join(' '));
+  const wall = await sideHit(85);
+  check('whole side into a wall (85 km/h): both left wheels damaged, right ones untouched', wall.car.damage.wheels[0] > 0.3 && wall.car.damage.wheels[2] > 0.3 && wall.car.damage.wheels[1] === 0 && wall.car.damage.wheels[3] === 0, wall.car.damage.wheels.map(f2).join(' '));
+  const sev = await sideHit(85, { wheelZ: 0, pole: true });
+  check('severe side hit on a post at the wheel (85 km/h): the wheel comes off', sev.car.damage.wheelOff[0] && sev.events.some((e) => e.wheelsOff.includes(0)), sev.car.damage.wheels.map(f2).join(' '));
+  check('only that wheel comes off', sev.car.damage.wheelOff.filter(Boolean).length === 1);
+  check('the corner rides on the hub (smaller contact radius), the others unchanged', Math.abs(sev.car.wheels[0].radius - sev.car.cfg.wheelRadius * HUB_RADIUS) < 1e-9 && sev.car.wheels[1].radius === sev.car.cfg.wheelRadius);
 
-// --------------------------------------------------------------------- 7. engine damage & failure
-{
-  // Engine damage reduces acceleration and top speed.
-  const physics = await makeWorld({ wall: false, long: true });
-  const a = rig(physics, CAR_BY_ID.starter, new THREE.Vector3(0, 0, 0));
-  const b = rig(physics, CAR_BY_ID.starter, new THREE.Vector3(10, 0, 0));
-  const step = stepper(physics, [a.car, b.car]);
-  step(240);
-  b.car.damage.engine = 0.35;
-  b.car.damage.applyToVehicle();
-  input(a.car, { throttle: 1 });
-  input(b.car, { throttle: 1 });
-  let ta = null, tb = null, t = 0;
-  step(120 * 40, () => {
-    t += physics.dt;
-    if (ta === null && a.car.kmh >= 80) ta = t;
-    if (tb === null && b.car.kmh >= 80) tb = t;
-  });
-  check('damaged engine (35%): slower 0-80 km/h', tb === null || tb > ta * 1.4, `healthy ${f2(ta)} s, damaged ${tb === null ? 'never' : f2(tb) + ' s'}`);
-  const va = a.car.forwardSpeed * 3.6, vb = b.car.forwardSpeed * 3.6;
-  check('damaged engine: lower top speed', vb < va * 0.85 && a.car.position.y > 0, `healthy ${va.toFixed(0)} km/h, damaged ${vb.toFixed(0)} km/h`);
-
-  // A front-end crash at 110 km/h destroys the engine.
-  const { car, events, step: st } = await wallHit('starter', 110);
-  const d = car.damage;
-  check('110 km/h crash: engine failure, car undriveable', d.failed && d.level.key === 'critical' && !car.drivetrain.engineOn,
-    `engine=${f2(d.engine)} reason=${d.failReason}`);
-  // Throttle does nothing, but the body is still a normal physics object: it rolls when pushed.
-  car.reset(new THREE.Vector3(0, restHeight(car.cfg) + 0.05, 0), 0);
-  st(240);
-  input(car, { throttle: 1 });
-  st(120 * 3);
-  check('failed engine: throttle gives no drive', car.speed < 0.3, `speed=${f2(car.speed)} m/s rpm=${car.drivetrain.rpm.toFixed(0)}`);
-  launch(car, 30);
-  input(car, {});
-  st(120 * 2);
-  check('failed engine: car still rolls freely (not frozen)', car.kmh > 15, `${car.kmh.toFixed(1)} km/h after 2 s coast`);
-  check('failed engine: car still in the world, damage kept after reset', car.body.isValid?.() !== false && d.failed);
-}
-
-// --------------------------------------------------------------------- 8. wheel / suspension damage
-{
+  // Repeated medium hits at the same wheel eventually knock it off.
   const physics = await makeWorld({ wall: false });
-  const ok = rig(physics, CAR_BY_ID.starter, new THREE.Vector3(0, 0, 0));
-  const bad = rig(physics, CAR_BY_ID.starter, new THREE.Vector3(20, 0, 0));
-  const step = stepper(physics, [ok.car, bad.car]);
-  step(240);
-  // A heavy side impact at the front-left wheel.
-  const fl = bad.car.cfg.wheelMounts[0];
-  const ev = bad.car.damage.applyImpact(new THREE.Vector3(fl[0] - 0.1, 0.1, fl[2]), new THREE.Vector3(-1, 0, 0), 0.6, 12, 'wall');
-  step(240);
-  const d = bad.car.damage;
-  check('side hit at front-left wheel: that wheel/suspension damaged most', d.susp[0] < 0.7 && d.susp[0] < d.susp[3] && ev.broken.includes('wheel0'),
-    `susp=${d.susp.map(f2).join(',')} toe0=${f2(d.toe[0])}`);
-  check('side hit: left door + left mirror', d.parts.doorL > 0.4 && d.detached.mirrorL);
-  const sag = bad.car.wheels[0].length - ok.car.wheels[0].length;
-  check('damaged corner sags', sag < -0.01, `${(sag * 100).toFixed(1)} cm`);
-  // Drive both straight with the wheel centred at ~60 km/h: the damaged car pulls.
-  const x0a = ok.car.position.x, x0b = bad.car.position.x;
-  let yawRate = 0, vib = 0, vibOk = 0, n = 0;
-  step(120 * 8, () => {
-    input(ok.car, { throttle: ok.car.kmh < 60 ? 1 : 0 });
-    input(bad.car, { throttle: bad.car.kmh < 60 ? 1 : 0 });
-    if (ok.car.kmh > 40) {
-      const av = bad.car.body.angvel(), av2 = ok.car.body.angvel();
-      yawRate += Math.abs(av.y);
-      vib += Math.abs(av.x) + Math.abs(av.z);
-      vibOk += Math.abs(av2.x) + Math.abs(av2.z);
-      n++;
-    }
-  });
-  const driftOk = Math.abs(ok.car.position.x - x0a), driftBad = Math.abs(bad.car.position.x - x0b);
-  check('damaged car pulls to one side with the wheel centred', driftBad > 2 && driftBad > driftOk * 5,
-    `drift healthy ${f2(driftOk)} m, damaged ${f2(driftBad)} m`);
-  check('bent wheel: more body vibration', vib > vibOk * 1.5, `roll/pitch rate ${f2(vib / n)} vs ${f2(vibOk / n)}`);
-  // Steering response: time for the rack to reach 90% of full lock.
-  // Steering response: wheel angle 0.15 s after the key goes down, at walking pace.
-  const rackTime = (car) => {
-    input(car, { steer: 1 });
-    car.steerAngle = car.steerInput = 0;
-    for (let i = 0; i < 18; i++) car.processControls(physics.dt);
-    const a = Math.abs(car.steerAngle);
-    input(car, {});
-    return a;
-  };
-  const tOk = rackTime(ok.car), tBad = rackTime(bad.car);
-  check('damaged front suspension: slower, smaller steering response', tBad < tOk * 0.9, `${f2(tOk)} rad vs ${f2(tBad)} rad after 0.15 s`);
-}
-
-// --------------------------------------------------------------------- 9. tires
-{
-  const physics = await makeWorld({ wall: false });
-  const { car } = rig(physics, CAR_BY_ID.starter);
-  car.damage.tires = [0.1, 1, 1, 1];
-  car.damage.applyToVehicle();
-  check('flat tire: smaller rolling radius and much less grip', car.wheels[0].radius < car.cfg.wheelRadius * 0.95 && car.wheels[0].gripScale < car.wheels[0].baseGripScale * 0.5);
-}
-
-// --------------------------------------------------------------------- 10. complete failure from wear + repair
-{
-  const physics = await makeWorld();
-  const { car, events } = rig(physics, CAR_BY_ID.starter, new THREE.Vector3(0, 0, -50));
-  const step = stepper(physics, [car]);
+  physics.addStaticBox(-22, 3, 0, 1, 3, 30, SURFACES.concrete);
+  const cfg = CAR_BY_ID.starter;
+  const r = rig(physics, cfg, new THREE.Vector3(-19.4, 0, -cfg.wheelMounts[0][2]));
+  const step = stepper(physics, [r.car]);
   step(240);
   let hits = 0;
-  while (!car.damage.failed && hits < 12) {
-    car.reset(new THREE.Vector3(0, restHeight(car.cfg) + 0.05, -50), hits % 2 ? 0 : Math.PI); // rear, then front
-    step(120);
-    launch(car, 60, hits % 2 === 0); // yaw PI faces away from the wall: reverse into it with the rear
-    step(300);
+  while (!r.car.damage.wheelOff[0] && hits < 12) {
+    r.car.reset(new THREE.Vector3(-19.4, restHeight(cfg) + 0.05, -cfg.wheelMounts[0][2]), 0);
+    step(60);
+    r.car.body.setLinvel({ x: -45 / 3.6, y: 0, z: 0 }, true);
+    step(240);
     hits++;
   }
-  check('repeated 60 km/h crashes eventually wreck the car', car.damage.failed, `after ${hits} hits: ${car.damage.failReason}`);
-  check('rear impacts damage the rear (bumper / taillights)', car.damage.zones.rear > 0.2 && (car.damage.parts.taillightL >= 1 || car.damage.parts.taillightR >= 1),
-    `rear=${f2(car.damage.zones.rear)}`);
-
-  // Repair
-  car.damage.reset();
-  car.reset(new THREE.Vector3(0, restHeight(car.cfg) + 0.05, 0), Math.PI); // facing away from the wall
-  step(240);
-  const w = car.wheels[0];
-  check('repair: all damage values reset', car.damage.overall === 1 && !car.damage.failed && car.damage.dents.length === 0 && car.drivetrain.engineOn);
-  check('repair: wheel/suspension/engine physics back to stock',
-    w.radius === car.cfg.wheelRadius && w.restLength === car.cfg.suspensionRestLength && w.toe === 0 && w.gripScale === w.baseGripScale &&
-    car.engineFactor === 1 && car.steerFactor === 1 && car.topSpeedFactor === 1);
-  const t80 = await accelRun(car, physics, step);
-  const fresh = await (async () => {
-    const p = await makeWorld({ wall: false });
-    const r = rig(p, CAR_BY_ID.starter);
-    const s = stepper(p, [r.car]);
-    s(240);
-    return accelRun(r.car, p, s);
-  })();
-  check('repaired car accelerates like a new one', Math.abs(t80 - fresh) < 0.15, `${f2(t80)} s vs new ${f2(fresh)} s`);
+  check('repeated 45 km/h side hits at a wheel eventually detach it (not the first)', r.car.damage.wheelOff[0] && hits >= 2 && hits <= 8, `after ${hits} hits`);
 }
 
-// --------------------------------------------------------------------- 11. switching vehicles keeps damage per car
+// --------------------------------------------------------------------- 5. no mechanical damage: drives exactly like new
 {
-  const { car } = await wallHit('street', 70);
-  const saved = car.damage.serialize();
-  const physics = await makeWorld({ wall: false });
-  const restored = new Vehicle(physics, CAR_BY_ID.street, new THREE.Vector3(0, 1, 0), 0);
-  restored.damage.load(saved);
-  check('swap away and back: damage restored exactly', Math.abs(restored.damage.overall - car.damage.overall) < 1e-9 &&
-    restored.wheels[0].restLength === car.wheels[0].restLength && restored.engineFactor === car.engineFactor,
-    `overall ${f2(restored.damage.overall)}`);
-  const other = new Vehicle(physics, CAR_BY_ID.suv, new THREE.Vector3(10, 1, 0), 0);
-  check('other cars are unaffected', other.damage.overall === 1);
+  const measure = async (wreck) => {
+    const physics = await makeWorld({ wall: false, long: true });
+    const { car } = rig(physics, CAR_BY_ID.starter);
+    const step = stepper(physics, [car]);
+    step(240);
+    if (wreck) {
+      // Pile on damage directly: every part and wheel to just below detaching, plus a big dent set.
+      const d = car.damage;
+      for (const k of Object.keys(d.parts)) d.parts[k] = 0.95;
+      d.wheels = [0.9, 0.9, 0.9, 0.9]; // battered but all still on
+      for (let i = 0; i < 20; i++) d.dents.push({ p: [(i % 2 ? 1 : -1) * 0.8, 0, -2 + i * 0.2], d: [i % 2 ? 1 : -1, 0, 0], depth: 0.3, seed: i / 20 });
+      d.scratches.push({ p: [0.9, 0, 0], t: [0, 0, 1], len: 2, s: 1 });
+      d.revision++;
+    }
+    const t80 = await accelRun(car, physics, step, 80);
+    input(car, { throttle: 1 });
+    step(120 * 20);
+    const vmax = car.kmh;
+    // Brake from top speed and steer at 60 km/h.
+    input(car, { brake: 1 });
+    let z0 = car.position.z;
+    while (car.kmh > 60) step(1);
+    input(car, { throttle: 0.4, steer: 0.6 });
+    step(120);
+    const yaw = Math.abs(car.body.angvel().y);
+    input(car, { brake: 1 });
+    z0 = car.position.z;
+    step(240);
+    return { t80, vmax, yaw, brake: Math.abs(car.position.z - z0), failed: car.damage.failed, rpm: car.drivetrain.rpm, overall: car.damage.overall };
+  };
+  const clean = await measure(false), wreck = await measure(true);
+  const near = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(Math.abs(a), Math.abs(b));
+  check('wrecked body (every part 0.95): car is never disabled, engine runs', !wreck.failed && wreck.rpm > 500, `condition ${Math.round(wreck.overall * 100)}%`);
+  check('same acceleration as new (0-80 km/h)', near(clean.t80, wreck.t80, 0.01), `${f2(clean.t80)} s vs ${f2(wreck.t80)} s`);
+  check('same top speed as new', near(clean.vmax, wreck.vmax, 0.01), `${clean.vmax.toFixed(0)} vs ${wreck.vmax.toFixed(0)} km/h`);
+  check('same steering response as new', near(clean.yaw, wreck.yaw, 0.02), `${f2(clean.yaw)} vs ${f2(wreck.yaw)} rad/s`);
+  check('same braking as new', near(clean.brake, wreck.brake, 0.02), `${f2(clean.brake)} vs ${f2(wreck.brake)} m in 2 s`);
 }
 
-// --------------------------------------------------------------------- 12. heavier vehicles
+// --------------------------------------------------------------------- 6. drivable after losing a wheel
+{
+  const run = async (lose) => {
+    const physics = await makeWorld({ wall: false });
+    const { car } = rig(physics, CAR_BY_ID.starter);
+    const step = stepper(physics, [car]);
+    step(120);
+    if (lose != null) { car.damage.wheels[lose] = 1; car.damage.wheelOff[lose] = true; car.damage.syncWheels(); }
+    step(240);
+    const t60 = await accelRun(car, physics, step, 60, 15);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(car.quaternion).y;
+    input(car, { throttle: 0.5, steer: 1 });
+    step(240);
+    const yaw = Math.abs(car.body.angvel().y);
+    input(car, { throttle: 0.5, steer: -1 });
+    step(240);
+    const yaw2 = Math.abs(car.body.angvel().y);
+    return { t60, up, yaw, yaw2, kmh: car.kmh };
+  };
+  const ok = await run(null);
+  for (const i of [0, 3]) {
+    const r = await run(i);
+    check(`wheel ${i} off: still accelerates (0-60 within 1.3x)`, r.t60 < ok.t60 * 1.3, `${f2(r.t60)} s vs ${f2(ok.t60)} s`);
+    check(`wheel ${i} off: stays upright and turns both ways`, r.up > 0.95 && r.yaw > ok.yaw * 0.6 && r.yaw2 > ok.yaw2 * 0.6, `up ${f2(r.up)} yaw ${f2(r.yaw)}/${f2(r.yaw2)} vs ${f2(ok.yaw)}/${f2(ok.yaw2)}`);
+  }
+}
+
+// --------------------------------------------------------------------- 7. repair and persistence
+{
+  const sev = await sideHit(85, { wheelZ: 0, pole: true });
+  const car = sev.car, d = car.damage;
+  const saved = d.serialize();
+  const physics2 = await makeWorld({ wall: false });
+  const restored = new Vehicle(physics2, car.cfg, new THREE.Vector3(0, 1, 0), 0);
+  restored.damage.load(saved);
+  check('swap away and back: damage restored exactly (parts, wheels, dents)', JSON.stringify(restored.damage.serialize()) === JSON.stringify(saved) && restored.wheels[0].radius === car.wheels[0].radius);
+  d.reset();
+  check('repair: every part, wheel, dent and scratch cleared', d.overall === 1 && d.dents.length === 0 && d.scratches.length === 0 && d.wheelOff.every((x) => !x) && Object.values(d.parts).every((x) => x === 0));
+  check('repair: the wheel is back (full radius)', car.wheels.every((w) => w.radius === car.cfg.wheelRadius));
+  const old = new Vehicle(physics2, car.cfg, new THREE.Vector3(10, 1, 0), 0);
+  old.damage.load({ engine: 0.2, tires: [1, 1, 1, 1], zones: { front: 0.5 }, parts: {}, failed: true });
+  check('an old save (engine model) loads as a clean car, never failed', old.damage.overall === 1 && !old.damage.failed);
+}
+
+// --------------------------------------------------------------------- 8. heavier vehicles
 {
   const res = {};
   for (const id of ['starter', 'suv']) {
@@ -348,29 +314,22 @@ let moderate;
     step(360);
     res[id] = { dv: Math.max(0, ...p.events.map((e) => e.dv)), dmg: 1 - p.car.damage.overall, pushed: tgt.speed, mass: p.car.body.mass() };
   }
-  check('heavier car (SUV) feels a smaller velocity change hitting the same car', res.suv.dv < res.starter.dv * 0.85,
-    `dv starter ${f2(res.starter.dv)} (${res.starter.mass.toFixed(0)} kg), SUV ${f2(res.suv.dv)} (${res.suv.mass.toFixed(0)} kg)`);
-  check('heavier car takes less damage and shoves the other car harder', res.suv.dmg < res.starter.dmg && res.suv.pushed > res.starter.pushed,
-    `damage ${f2(res.starter.dmg)} vs ${f2(res.suv.dmg)}, struck car speed ${f2(res.starter.pushed)} vs ${f2(res.suv.pushed)} m/s`);
+  check('heavier car (SUV) feels a smaller velocity change hitting the same car', res.suv.dv < res.starter.dv * 0.85, `dv starter ${f2(res.starter.dv)}, SUV ${f2(res.suv.dv)}`);
+  check('heavier car takes less damage and shoves the other car harder', res.suv.dmg < res.starter.dmg && res.suv.pushed > res.starter.pushed, `damage ${f2(res.starter.dmg)} vs ${f2(res.suv.dmg)}`);
 }
 
-// --------------------------------------------------------------------- 13. every car
+// --------------------------------------------------------------------- 9. every car
 {
   const rows = [];
   for (const cfg of CARS) {
     const { car, events } = await wallHit(cfg.id, 55);
-    const d = car.damage;
-    rows.push(`${cfg.id}: overall ${f2(d.overall)} engine ${f2(d.engine)}`);
-    check(`${cfg.id}: 55 km/h wall hit damages it, stays in the world`, events.length >= 1 && d.overall < 0.95 && Number.isFinite(car.position.y) && car.position.y > -1);
+    rows.push(`${cfg.id}: ${Math.round(car.damage.overall * 100)}%`);
+    check(`${cfg.id}: 55 km/h wall hit damages the front, stays in the world`, events.length >= 1 && grp(car, 'Front') > 0.1 && grp(car, 'Rear') < 0.05 && Number.isFinite(car.position.y) && car.position.y > -1, groups(car));
   }
-  const { car: sup } = await wallHit('super', 55);
-  const { car: str } = await wallHit('street', 55);
-  check('mid-engine supercar: front crash hurts its engine less than a front-engine car', sup.damage.engine > str.damage.engine,
-    `super ${f2(sup.damage.engine)} vs street ${f2(str.damage.engine)}`);
   console.log('      ' + rows.join(' | '));
 }
 
-// --------------------------------------------------------------------- 14. performance
+// --------------------------------------------------------------------- 10. performance
 {
   const physics = await makeWorld();
   const { car } = rig(physics, CAR_BY_ID.starter, new THREE.Vector3(0, 0, -50));
@@ -384,6 +343,69 @@ let moderate;
   }
   const ms = (performance.now() - t0) / (20 * 120);
   check('performance: step cost with crashes', ms < 1.0, `${ms.toFixed(3)} ms/step`);
+}
+
+// ---------- 11. A wheel that comes off is a real physics body ----------
+console.log('\n-- loose wheel physics --');
+{
+  // A stand-in for the car model's wheel (the real one needs a browser): same groups, real sizes.
+  const fakeVisual = (cfg) => {
+    const scene = new THREE.Scene();
+    const geo = new THREE.CylinderGeometry(cfg.wheelRadius, cfg.wheelRadius, cfg.wheelWidth, 12).rotateZ(Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial();
+    const root = new THREE.Group();
+    scene.add(root);
+    const wheelPivots = cfg.wheelMounts.map(() => {
+      const pivot = new THREE.Group(), spin = new THREE.Group();
+      const tire = new THREE.Mesh(geo, mat), rim = new THREE.Mesh(geo, mat), dark = new THREE.Mesh(geo, mat);
+      spin.add(tire, rim, dark);
+      pivot.add(spin);
+      root.add(pivot);
+      return { pivot, spin, tire, rim, dark };
+    });
+    return { scene, root, wheelPivots, wheelWidths: cfg.wheelMounts.map(() => cfg.wheelWidth) };
+  };
+  for (const [label, kmh] of [['at 60 km/h', 60], ['at 120 km/h', 120], ['standing still', 0]]) {
+    const physics = await makeWorld({ wall: false });
+    const { car } = rig(physics, CAR_BY_ID.starter, new THREE.Vector3(0, 0, 0));
+    const step = stepper(physics, [car]);
+    step(120);
+    launch(car, kmh);
+    step(2);
+    const vis = fakeVisual(car.cfg);
+    // Put the stand-in wheels where the car's wheels are.
+    vis.root.position.copy(car.position);
+    vis.root.quaternion.copy(car.quaternion);
+    car.wheels.forEach((w, i) => vis.wheelPivots[i].pivot.position.set(w.mount.x, w.mount.y - w.length, w.mount.z));
+    vis.root.updateMatrixWorld(true);
+    const debris = new Debris(vis.scene, physics);
+    let thuds = 0;
+    debris.onThud = () => thuds++;
+    const it = debris.spawnWheel(vis, 0, car, new THREE.Vector3(-1, 0, 0).applyQuaternion(car.quaternion), 0.8);
+    const start = it.body.translation();
+    let minY = Infinity, maxV = 0, nan = false, rolled = 0;
+    for (let i = 0; i < 60 * 20; i++) {
+      car.step(physics.dt);
+      physics.step();
+      car.postStep();
+      debris.update(physics.dt);
+      const t = it.body.translation(), v = it.body.linvel(), a = it.body.angvel();
+      if (![t.x, t.y, t.z, v.x, v.y, v.z].every(Number.isFinite)) nan = true;
+      minY = Math.min(minY, t.y);
+      maxV = Math.max(maxV, Math.hypot(v.x, v.y, v.z));
+      rolled += Math.hypot(a.x, a.y, a.z) * physics.dt;
+      if (process.env.TRACE && i % 60 === 0) console.log(label, (i/60)|0, f2(t.y), f2(Math.hypot(v.x, v.z)), f2(v.y), f2(Math.hypot(a.x,a.y,a.z)));
+    }
+    const end = it.body.translation(), v = it.body.linvel();
+    const dist = Math.hypot(end.x - start.x, end.z - start.z);
+    const R = car.cfg.wheelRadius;
+    check(`loose wheel ${label}: stable (no NaN, no fling, never through the road)`, !nan && maxV < kmh / 3.6 + 8 && minY > R * 0.25, `max ${f2(maxV)} m/s, lowest ${f2(minY)} m`);
+    check(`loose wheel ${label}: settles within 20 s`, Math.hypot(v.x, v.y, v.z) < 0.6 && end.y < R * 1.3 + 0.05, `${f2(Math.hypot(v.x, v.y, v.z))} m/s at y ${f2(end.y)}`);
+    if (kmh > 0) check(`loose wheel ${label}: rolls and travels on (bounced ${thuds}x)`, dist > kmh / 3.6 && rolled > 10, `${dist.toFixed(1)} m, ${rolled.toFixed(0)} rad`);
+    check(`loose wheel ${label}: the car's own collider ignores it (car unaffected)`, car.body.linvel().y < 1 && Math.abs(car.position.y - restHeight(car.cfg)) < 0.3, `${f2(car.position.y)}`);
+    debris.clearWheels();
+    check(`loose wheel ${label}: cleared on repair`, debris.count === 0 && vis.scene.children.length === 1);
+  }
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nAll damage checks passed');

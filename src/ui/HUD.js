@@ -1,3 +1,4 @@
+import { PART_GROUPS } from '../vehicle/Damage.js';
 const RPM_SEGMENTS = 20;
 const money = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
 
@@ -50,7 +51,6 @@ export class HUD {
       rows: Object.fromEntries([...ce.querySelectorAll('.cond-row')].map((r) => [r.dataset.k, { root: r, bar: r.querySelector('i'), val: r.querySelector('b') }])),
       revision: -1,
     };
-    this.failureEl = root.querySelector('#failure');
     // Fuel gauge
     const fe = root.querySelector('#fuel');
     this.fuelUi = { root: fe, bar: fe.querySelector('.fuel-bar i'), amt: fe.querySelector('.fuel-amt'), status: fe.querySelector('.fuel-status'), last: '', cls: '', lPerM: 0, warned: 0 };
@@ -66,22 +66,24 @@ export class HUD {
     };
   }
 
-  /** Condition panel: overall %, status, and engine / tires / suspension / body bars. */
+  /** Condition panel (looks only: damage never affects driving): overall %, body areas and wheels. */
   updateCondition(damage) {
     const c = this.cond;
     if (damage.revision === c.revision) return;
     c.revision = damage.revision;
     const overall = damage.overall;
-    const cls = damage.failed ? 'critical' : condClass(overall);
-    c.root.className = cls + (!damage.failed && overall >= 0.995 ? ' compact' : '');
+    c.root.className = condClass(overall) + (overall >= 0.995 ? ' compact' : '');
     c.pct.textContent = `${Math.round(overall * 100)}%`;
-    c.status.textContent = damage.failed ? `DISABLED · ${damage.failReason}` : damage.level.label;
-    const vals = { engine: damage.engine, tires: damage.tireHealth, suspension: damage.suspHealth, body: damage.bodyHealth };
+    const off = damage.wheelsOff;
+    c.status.textContent = damage.level.label + (off ? ` · ${off} wheel${off > 1 ? 's' : ''} off` : '');
+    const vals = Object.fromEntries(PART_GROUPS.map(([label, names]) => [label, 1 - damage.groupDamage(names)]));
+    vals.wheels = damage.wheelHealth;
     for (const [k, v] of Object.entries(vals)) {
       const r = c.rows[k];
+      if (!r) continue;
       r.root.className = `cond-row ${condClass(v)}`;
       r.bar.style.transform = `scaleX(${Math.max(0, v).toFixed(3)})`;
-      r.val.textContent = Math.round(v * 100);
+      r.val.textContent = k === 'wheels' ? `${4 - off}/4` : Math.round(v * 100);
     }
   }
 
@@ -127,19 +129,6 @@ export class HUD {
     el.classList.remove('hit');
     void el.offsetWidth;
     el.classList.add('hit');
-  }
-
-  showFailure(reason) {
-    this.failureEl.querySelector('.fail-reason').textContent = reason;
-    this.failureEl.classList.add('show');
-  }
-
-  hideFailure() {
-    this.failureEl.classList.remove('show');
-  }
-
-  get failureShown() {
-    return this.failureEl.classList.contains('show');
   }
 
   updateBoost(nitro) {

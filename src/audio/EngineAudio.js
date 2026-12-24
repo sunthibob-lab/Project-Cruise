@@ -304,12 +304,35 @@ export class EngineAudio {
     }
   }
 
-  /** Engine dying: falling note and a final clunk. */
-  engineDie() {
+  /** A wheel tearing off: snapped metal, a clang and the tyre thudding away. */
+  wheelOff(severity = 0.6) {
     if (!this.ctx || this.ctx.state !== 'running') return;
-    this.tone(90, 25, 1.1, 0.25, 'sawtooth');
-    this.noiseBurst(0.5, 0.25, 'lowpass', 300, 0.8, 0.9);
-    this.tone(55, 30, 0.3, 0.4, 'sine', 0.95);
+    const k = Math.max(0.3, Math.min(1, severity));
+    this.noiseBurst(0.09, 0.5 * k, 'highpass', 2600); // snap
+    for (const [m, d] of [[1, 0.6], [2.4, 0.4], [4.1, 0.25]]) this.tone(420 * m, 410 * m, d, 0.09 / m, 'triangle', 0.02); // clang
+    this.tone(85, 40, 0.3, 0.45 * k, 'sine', 0.05);
+    this.tone(70, 38, 0.25, 0.3 * k, 'sine', 0.38); // first bounce
+  }
+
+  /** A loose wheel landing / bouncing (strength 0..1), heard from `distance` metres. */
+  thud(strength = 0.5, distance = 5) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime;
+    if (this.lastThud && t - this.lastThud < 0.06) return;
+    this.lastThud = t;
+    const v = Math.min(1, strength) / (1 + distance / 12);
+    this.tone(95, 45, 0.18, 0.4 * v, 'sine');
+    this.noiseBurst(0.08, 0.15 * v, 'lowpass', 500);
+  }
+
+  /** Metal grinding on the road or a wall (call repeatedly while it lasts): k 0..1. */
+  scrape(k = 0.5) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime;
+    if (this.lastScrape && t - this.lastScrape < 0.09) return;
+    this.lastScrape = t;
+    const q = Math.max(0.1, Math.min(1, k));
+    this.noiseBurst(0.14, 0.12 * q, 'bandpass', 2200 + Math.random() * 1600, 2.5);
   }
 
   /** Short two-tone police siren heard from `distance` metres. */
@@ -414,27 +437,19 @@ export class EngineAudio {
     const p = this.profile;
     const fire = (rpm / 60) * (p.cylinders / 2); // four-stroke: cylinders/2 firings per rev
     for (const o of this.oscs) o.osc.frequency.setTargetAtTime(fire * o.mult, t, 0.015);
-    if (!vehicle.damage || vehicle.damage.engine > 0.95) this.lfo.frequency.setTargetAtTime(Math.max(4, fire / 8), t, 0.05);
+    this.lfo.frequency.setTargetAtTime(Math.max(4, fire / 8), t, 0.05);
     const nitro = vehicle.nitro ? vehicle.nitro.level : 0;
     const load = Math.min(1.3, 0.35 + 0.65 * thr + nitro * 0.3);
     this.engineFilter.frequency.setTargetAtTime((300 + rpm * 0.35 * load + thr * 600) * p.tone * (4 / p.cylinders) ** 0.35, t, 0.03);
-    // Damage: a rough, uneven note; misfires cut it out; a dead engine is silent.
-    const dmg = vehicle.damage;
-    const health = dmg ? dmg.engine : 1;
-    const dead = !vehicle.drivetrain.engineOn;
-    const misfire = dmg && dmg.misfireTime > 0;
-    const wear = 1 - health;
-    this.lfoDepth.gain.setTargetAtTime(p.rumble * 0.08 + wear * 0.11, t, 0.05);
-    if (wear > 0.05) this.lfo.frequency.setTargetAtTime(Math.max(3, fire / (6 + Math.random() * 6)), t, 0.02);
-    this.oscs[2].gain.gain.setTargetAtTime(p.bright + wear * 0.12, t, 0.1); // rattly harmonics
-    const eg = dead ? 0 : (0.1 + 0.16 * load + (rpm / 7000) * 0.06) * p.gain * (misfire ? 0.25 : 1);
-    this.engineGain.gain.setTargetAtTime(eg, t, dead ? 0.25 : misfire ? 0.01 : 0.04);
-    if (misfire && !this.wasMisfire && thr > 0.2) this.noiseBurst(0.06, 0.12, 'lowpass', 900); // backfire pop
-    this.wasMisfire = misfire;
+    // Crashes never touch the engine (damage is bodywork only), so the note is always clean.
+    this.lfoDepth.gain.setTargetAtTime(p.rumble * 0.08, t, 0.05);
+    this.oscs[2].gain.gain.setTargetAtTime(p.bright, t, 0.1);
+    const eg = (0.1 + 0.16 * load + (rpm / 7000) * 0.06) * p.gain;
+    this.engineGain.gain.setTargetAtTime(eg, t, 0.04);
 
     // Turbo: spool follows throttle x rpm with lag; lifting off at high boost gives a blow-off hiss.
     const redline = vehicle.cfg?.redlineRpm || 7000;
-    const spoolTarget = dead ? 0 : thr * Math.min(1, Math.max(0, (rpm - 1500) / (redline * 0.55)));
+    const spoolTarget = thr * Math.min(1, Math.max(0, (rpm - 1500) / (redline * 0.55)));
     const lastSpool = this.spool;
     this.spool += (spoolTarget - this.spool) * (spoolTarget > this.spool ? 0.05 : 0.2);
     if (p.turbo) {
@@ -446,7 +461,7 @@ export class EngineAudio {
     if (p.whine) {
       const kmh = Math.abs(vehicle.speed || 0) * 3.6;
       this.whine.osc.frequency.setTargetAtTime(260 + kmh * 16, t, 0.04);
-      this.whine.g.gain.setTargetAtTime(dead ? 0 : p.whine * (0.006 + 0.016 * thr) * Math.min(1, kmh / 20 + 0.15), t, 0.06);
+      this.whine.g.gain.setTargetAtTime(p.whine * (0.006 + 0.016 * thr) * Math.min(1, kmh / 20 + 0.15), t, 0.06);
     } else this.whine.g.gain.setTargetAtTime(0, t, 0.05);
 
     // Nitro sounds

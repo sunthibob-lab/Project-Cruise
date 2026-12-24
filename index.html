@@ -128,21 +128,25 @@
         <div class="cond-top"><span class="cond-label">CONDITION</span><span class="cond-pct">100%</span></div>
         <div class="cond-status">GOOD</div>
         <div class="cond-rows">
-          <div class="cond-row good" data-k="engine"><span class="cond-name">ENGINE</span><span class="cond-bar"><i></i></span><b>100</b></div>
-          <div class="cond-row good" data-k="tires"><span class="cond-name">TIRES</span><span class="cond-bar"><i></i></span><b>100</b></div>
-          <div class="cond-row good" data-k="suspension"><span class="cond-name">SUSPENSION</span><span class="cond-bar"><i></i></span><b>100</b></div>
-          <div class="cond-row good" data-k="body"><span class="cond-name">BODY</span><span class="cond-bar"><i></i></span><b>100</b></div>
+          <div class="cond-row good" data-k="Front"><span class="cond-name">FRONT</span><span class="cond-bar"><i></i></span><b>100</b></div>
+          <div class="cond-row good" data-k="Sides"><span class="cond-name">SIDES</span><span class="cond-bar"><i></i></span><b>100</b></div>
+          <div class="cond-row good" data-k="Rear"><span class="cond-name">REAR</span><span class="cond-bar"><i></i></span><b>100</b></div>
+          <div class="cond-row good" data-k="Roof"><span class="cond-name">ROOF</span><span class="cond-bar"><i></i></span><b>100</b></div>
+          <div class="cond-row good" data-k="wheels"><span class="cond-name">WHEELS</span><span class="cond-bar"><i></i></span><b>4/4</b></div>
         </div>
       </div>
 
-      <!-- Vehicle disabled -->
-      <div id="failure" role="alertdialog" aria-labelledby="failure-title">
-        <div class="fail-icon">!</div>
-        <div class="fail-title" id="failure-title">VEHICLE DISABLED</div>
-        <div class="fail-reason">Engine failure</div>
-        <div class="fail-text">The car can't drive any more. It will still roll if pushed.</div>
-        <button id="btn-repair-now" class="btn primary">REPAIR VEHICLE</button>
-        <div class="fail-hint">or press <kbd>Enter</kbd></div>
+      <!-- Repair: before / after -->
+      <div id="repair-compare" role="dialog" aria-label="Repair: before and after">
+        <div class="rc-card">
+          <div class="rc-title">REPAIRED</div>
+          <div class="rc-shots">
+            <figure class="rc-before"><img alt="The car before the repair"><figcaption>BEFORE</figcaption></figure>
+            <figure class="rc-after"><img alt="The car after the repair"><figcaption>AFTER</figcaption></figure>
+          </div>
+          <ul class="rc-fixed"></ul>
+          <button class="btn primary rc-close">CONTINUE</button>
+        </div>
       </div>
 
       <!-- Telemetry (F3) -->

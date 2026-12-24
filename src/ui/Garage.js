@@ -1,5 +1,6 @@
+import { snapshot } from './RepairCompare.js';
 import * as THREE from 'three';
-import { conditionOf } from '../vehicle/Damage.js';
+import { conditionOf, repairSummary } from '../vehicle/Damage.js';
 import { CarVisual, WHEEL_STYLES, WHEEL_FINISHES } from '../vehicle/CarVisual.js';
 import { CARS, CAR_BY_ID, restHeight } from '../vehicle/Cars.js';
 import { carRatings } from '../vehicle/ratings.js';
@@ -156,8 +157,12 @@ export class Garage {
       if (b) this.setWheels({ finish: b.dataset.f });
     };
     this.ui.repair.onclick = () => {
+      const state = this.handlers.getDamage?.(this.car.id) || null;
+      const fixed = repairSummary(state);
+      const before = fixed.length && this.renderer ? snapshot(this.renderer, this.scene, this.camera) : null;
       this.handlers.onRepair?.(this.car.id);
       this.renderInfo();
+      if (before) this.handlers.showRepairCompare?.(before, snapshot(this.renderer, this.scene, this.camera), fixed);
     };
     q('#g-prev').onclick = () => this.browse(-1);
     q('#g-next').onclick = () => this.browse(1);
@@ -256,7 +261,7 @@ export class Garage {
     const state = this.handlers.getDamage?.(car.id) || null;
     const cond = conditionOf(state);
     ui.cond.className = `g-cond ${cond.level.key}${cond.overall > 0.999 ? ' intact' : ''}`;
-    ui.condText.innerHTML = `Condition <b>${Math.round(cond.overall * 100)}%</b> · ${cond.failed ? 'Disabled' : cond.level.label}`;
+    ui.condText.innerHTML = `Condition <b>${Math.round(cond.overall * 100)}%</b> · ${cond.level.label}${cond.wheelsOff ? ` · ${cond.wheelsOff} wheel${cond.wheelsOff > 1 ? 's' : ''} off` : ''}`;
     const vis = this.visualFor(car.id);
     vis.damage.apply(state);
     vis.damage.update();
@@ -524,6 +529,7 @@ export class Garage {
 
   // ---------------------------------------------------------------- per frame
   render(renderer, dt) {
+    this.renderer = renderer;
     if (!this.dragging) this.spin += dt * 0.25;
     this.turntable.rotation.y = this.spin;
     if (this.anim) {

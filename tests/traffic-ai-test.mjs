@@ -41,7 +41,7 @@ const lane = (w, pos, laneNo = 0) => ({ start: { axis: 'z', r: 3, dir: -1, lane:
   const c3 = w.roadLines[3];
   const wreck = w.traffic.spawnAt(lane(w, c3 + 100), 'sedan');
   wreck.driver.route.laneChanges.slice().forEach((lc) => wreck.driver.route.cancelLaneChange(lc));
-  wreck.vehicle.damage.engine = 0; wreck.vehicle.damage.checkFailure(); wreck.vehicle.damage.applyToVehicle();
+  wreck.vehicle.damage.failed = true; wreck.vehicle.damage.failReason = 'Wrecked'; // a wrecked traffic car: its AI driver stops it
   const followers = [];
   for (const [off, type] of [[170, 'suv'], [200, 'bus'], [230, 'sports']]) followers.push(w.traffic.spawnAt(lane(w, c3 + off), type));
   const startZ = followers.map((c) => c.vehicle.position.z);

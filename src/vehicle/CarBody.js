@@ -479,6 +479,35 @@ export function buildGreenhouse(shape, spec, fsAll, sOpen) {
   const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
   const normal = new THREE.Vector3(0, 0, -1).applyQuaternion(quat);
   out.windshield = { center: pT.clone().add(pB).multiplyScalar(0.5).addScaledVector(normal, 0.012), quat, w: sm.edge[0] * 2 - 0.12, h: dir.length() * 0.9 };
+  // Rear window and side windows, for their crack overlays too (the same idea: a plane on the glass).
+  const plane = (pA, pB, width, nudge) => {
+    const d = pB.clone().sub(pA);
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize());
+    return { center: pA.clone().add(pB).multiplyScalar(0.5), quat: q, w: width, h: d.length() * 0.88, nudge };
+  };
+  if (spec.rearGlass !== false && spec.rr - spec.c > 0.12) {
+    const fT = nearest(fs, spec.rr - 0.03), fB = nearest(fs, spec.c + 0.06);
+    const pRT = new THREE.Vector3(0, section(fT).pts[nV - 1][1], -fT), pRB = new THREE.Vector3(0, section(fB).pts[nV - 1][1], -fB);
+    const rw = plane(pRB, pRT, section(nearest(fs, (spec.rr + spec.c) / 2)).edge[0] * 2 - 0.16);
+    const n = new THREE.Vector3(0, 0, 1).applyQuaternion(rw.quat);
+    if (n.z < 0) { rw.quat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI)); }
+    rw.center.addScaledVector(new THREE.Vector3(0, 0, 1).applyQuaternion(rw.quat), 0.012);
+    out.rearWindow = rw;
+  }
+  const fS = nearest(fs, (sideEnd + sideStart) / 2), sec = section(fS);
+  const kLo = 1, kHi = vList.indexOf(vS - 0.035);
+  const sideLen = Math.max(0.3, (sideStart - sideEnd) * 0.8);
+  out.sideWindow = (side) => {
+    const pA = new THREE.Vector3(side * sec.pts[kLo][0], sec.pts[kLo][1], -fS), pB = new THREE.Vector3(side * sec.pts[kHi][0], sec.pts[kHi][1], -fS);
+    const up = pB.clone().sub(pA).normalize();
+    const along = new THREE.Vector3(0, 0, 1);
+    const normal = new THREE.Vector3().crossVectors(up, along).normalize();
+    if (normal.x * side < 0) normal.negate();
+    // Plane basis: x = along the car, y = up the glass, z = outward.
+    const m = new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(up, normal).normalize(), up, normal);
+    const quat = new THREE.Quaternion().setFromRotationMatrix(m);
+    return { center: pA.clone().add(pB).multiplyScalar(0.5).addScaledVector(normal, 0.012), quat, w: sideLen, h: pA.distanceTo(pB) * 0.85 };
+  };
   out.section = section;
   out.vS = vS;
   out.roofY = roofY;

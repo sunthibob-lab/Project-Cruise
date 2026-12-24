@@ -351,7 +351,6 @@ export class EventManager {
 
   tick(r, dt) {
     const g = this.g, v = g.vehicle;
-    if (v.damage.failed) return this.fail(r, 'Your car broke down');
     if (r.track) {
       const prev = this.followPlayer(r);
       const f = r.follower;

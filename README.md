@@ -22,7 +22,7 @@ Headless tests run in plain Node and need nothing else:
 ```bash
 npm run test:physics        # vehicle dynamics bench (19 checks)
 npm run test:cars           # all nine garage cars: top speed, 0-100, braking, grip, nitro (42)
-npm run test:damage         # crash & damage physics (47)
+npm run test:damage         # body damage, detachable wheels, no mechanical effects (headless)
 npm run test:traffic        # traffic soak (CARS=30 MINUTES=3 SEED=1; LITE=0 disables simplified physics)
 npm run test:traffic-ai     # wrecks, ramming, pedestrians, parked cars, bus stops, passengers, cost
 npm run test:pursuit        # police pursuit: chase, busted, escape
@@ -50,7 +50,7 @@ Browser tests drive the real game page with Playwright. Start `npm run dev` in o
 npm install --no-save playwright && npx playwright install chromium   # once
 npm run test:smoke            # loads the game, drives, checks for console errors
 npm run test:garage           # garage, car swapping, nitro
-npm run test:damage-browser   # crash into a building: HUD, visuals, failure, repairs
+npm run test:damage-browser   # front / side crashes into a building: HUD, dents, cracks, a wheel coming off, repairs with before / after
 npm run test:traffic-browser  # everything together: traffic, peds, parked cars, buses, pursuit, mode switches
 npm run test:handling-browser # handling test area, skid marks, camera reaction, surfaces
 npm run test:menus            # main menu, settings (saved), presets, key remapping, controller navigation, layouts
@@ -97,7 +97,6 @@ Every keyboard key can be changed in **Settings → Interface → Keyboard keys 
 | Pause menu | Esc / P | Start |
 | Controls overlay | H | |
 | Telemetry | F3 | |
-| Repair a disabled car | Enter (or the REPAIR VEHICLE button) | |
 
 In menus: arrow keys / D-pad / left stick move, Enter / A select, Esc / B back, LB / RB switch tabs, ← → change a setting.
 
@@ -165,12 +164,12 @@ src/
   vehicle/CarVisual.js    builds a car from its design, driven only by the physics state (lights, signals, wheels)
   vehicle/TurnSignals.js  turn signals and hazards with self-cancelling
   vehicle/Nitro.js        nitro tank, regeneration, overheat lockout
-  vehicle/Damage.js       crash detection from real momentum change, location-based damage, effects on driving
-  vehicle/DamageVisual.js dents/crumples, scuffed paint, broken lights, cracked glass, loose & detached parts, bent wheels
+  vehicle/Damage.js       crash detection from real momentum change, per-part body damage, per-wheel damage (looks only)
+  vehicle/DamageVisual.js dents/crumples, scuffs & scratches, broken lights, cracked glass, loose & detached parts, lost wheels
   vehicle/ratings.js      garage ratings, computed from the measured car-stats.json
   fx/ScreenFX.js          speed lines and nitro vignette (2D overlay)
   fx/Particles.js         pooled sparks, dust, glass, paint chunks, engine smoke (2 draw calls)
-  fx/Debris.js            detached parts as Rapier rigid bodies
+  fx/Debris.js            detached parts and lost wheels as Rapier rigid bodies
   world/ProvingGround.js  handling test area, its readout and zones
   world/DrivingCourse.js  driving course in the test area (parking, U-turn street, slalom, junction, fast corner)
   ui/Garage.js            garage screen: turntable preview, stats, paint, wheels, favourites, car swap, buying, upgrades
@@ -479,6 +478,7 @@ First pass through every event, including first-medal bonuses: Starter Coupe $4,
 What it showed:
 - **Event and travel times match the model.** Events took about as long as the model's silver times, and drives between markers averaged 57-62 km/h in traffic (shorter than the 45 s assumed).
 - **The bot plays like a casual player.** It mostly won bronze or 3rd, which is why the medal curve was flattened (above).
+- *(The passes below ran before the damage redesign. Crashes no longer touch the engine and a car never breaks down, so the engine failures and the failed Ironworks Drift would not happen now; only fuel and the time to repair the looks remain.)*
 - **Fuel and damage cost time.** A full tank lasted about 15 minutes of event driving (the Street Racer used 84% in 13 minutes), and crashes in traffic wore the car down to an engine failure once. Both are free to fix, but they take a stop, now counted in the pacing model.
 - **Not measured:** drift and near-miss events (the bot can't do them), and how much skill cash a human earns between events (the bot earned $0-100 per leg).
 - **Bot limits, not game bugs:** a route that starts at a marker off the street grid (the highway link roads) can fail; the script then places the car at the next marker and says so.
@@ -630,35 +630,33 @@ Hold Shift (or the on-screen BOOST button, or X on a gamepad) with the throttle 
 - Up to 3 m/s (about a 10 km/h tap) you only hear it.
 - Above that, damage grows with the velocity change to the power 1.35.
 
-Damage is dealt only when an impact's peak grows, so pushing or scraping along a wall can't keep re-damaging the car. Rapier's contact manifold gives the contact point and normal. That decides where the damage lands and what was hit: wall, pole, vehicle or ground. Each car has a toughness, and the supercar's engine is in the middle, so nose hits spare it.
+Damage is dealt only when an impact's peak grows, so pushing along a wall can't keep re-damaging the car; sliding along a wall or a car (over 3 m/s along it) leaves scratches and sparks instead. Rapier's contact manifold gives every solver contact point and the normal. They decide where the damage lands and what was hit: wall, pole, vehicle or ground.
 
-**What damage does to the driving.**
+**Damage is bodywork only.** Crashes never change the engine, the steering, the brakes, the tyre grip, the top speed or the acceleration, and the car is never disabled: it always drives. (The tests drive a clean car and a car with every panel wrecked through the same 0-80, top-speed, steering and braking runs and compare them.)
 
-| Part | Effect |
-|---|---|
-| Engine | Less torque and top speed, random misfires (the sound stumbles and pops), then failure. |
-| Wheels near the hit | Bent toe, so the car pulls to one side. A bent rim wobbles: a real vertical force once per revolution, so the body shakes and the camera judders. |
-| Suspension | A softer spring, weaker dampers and a sagging corner. |
-| Front suspension | Slower, smaller steering response. |
-| Tires | Less grip. A flat tire (under 20%) has a smaller rolling radius, much less grip and lots of drag. |
-| Body | More aerodynamic drag. |
+**Location-based, per part.** 24 body parts each keep their own damage (0-1): front and rear bumpers, grille, hood, trunk, four fenders, both doors, side skirts, mirrors, side windows, windshield, rear window, roof, and each headlight and taillight. Each wheel has its own damage too. A hit is spread over the parts near the contact patch (the box spanned by the contact points, in body coordinates), weighted by distance and by how squarely each part faces the obstacle. A wide hit (a wall face) spreads the same energy over more parts than a pole does, and heavier cars take less. So:
+- Front hits dent the bumper, grille and hood, crack and then break the headlights, and dent the front fenders. Rear hits do the same at the back. Side hits dent the doors, fenders and skirts, crack the side window and knock the mirror off. Landing on the roof caves it in.
+- Repeated hits in the same place deepen the same dent and push that part further. A small knock gives a small local dent, not a damaged-looking car.
+- Thresholds: lights crack at 30% and break at 60%; glass cracks at 25% and shatters at 70%; a mirror comes off at 30%; a bumper hangs loose at 45% and comes off at 90%; the hood and trunk lid buckle up in the middle from 25%, more as the damage grows. A severe hit also flexes the shell enough to crack the glass at that end or side.
 
-Condition levels: Good ≥ 75%, Moderate ≥ 50%, Severe ≥ 25%, Critical below that. At 0% engine, or under 20% overall, the car is disabled:
-- No drive.
-- The engine winds down.
-- It stays a normal physics body that rolls and can be pushed.
-- A VEHICLE DISABLED banner offers REPAIR VEHICLE.
+The HUD condition panel shows the overall %, Front / Sides / Rear / Roof and the wheels left (4/4). Levels: Good, Dented, Badly damaged, Wrecked. They are labels only: every level drives the same.
 
-**What you see.** Every body mesh is subdivided and dented at the real impact points, with crumple noise. Dents build up in place, and the hood buckles. You also get:
-- Scuffed paint.
-- Dead headlights and taillights per side.
-- A cracked windshield, also visible from the cockpit.
-- Mirrors and bumpers that hang loose, then fly off as rigid-body debris.
-- Cambered, wobbling wheels and squashed flat tires.
+**Detachable wheels.** A side hit near a wheel damages that wheel. A post at the wheel does more to it than a whole-side wall hit, which shares the energy between the front and rear wheels. At 100% the wheel comes off:
+- Its tyre and rim become a separate Rapier rigid body: a 20 kg rounded cylinder of the wheel's size. It keeps the car's velocity at that corner and the wheel's spin, and gets knocked away from the hit.
+- It bounces (with a thud), rolls, slows from rolling resistance, wobbles and falls over. It collides with the world, not with cars, so it can't launch anything. A cap on the bounce speed stops a wheel that lands on its edge from hopping metres into the air.
+- The brake disc and caliper stay on the car and it rides on the hub: that corner's contact radius drops to 72% with full grip, so it sits lower and the hub grinds the road with sparks. It still drives and steers. The tests drive a car with a wheel missing from 0 to 60 km/h within 1.3x of the normal time (4.7 s against 4.4 s, from the drag) and turn it both ways without it rolling over.
 
-Impacts give sparks, dust, glass and paint chunks, a crunch and metal-ring sound scaled to severity, glass tinkle, camera shake in every view, and gamepad rumble. A damaged engine smokes: white steam first, then black. Traffic cars take damage the same way, without the contact query. Wrecked ones are recycled out of sight.
+**What you see.** Every body mesh is subdivided and dented at the real impact points, with crumple noise. You also get:
+- Scuffed paint round the dents, and scratch decals along scrapes.
+- A buckled hood and trunk lid, and a caved-in roof.
+- Cracked (dimmer), then broken (dark) headlights and taillights, per side.
+- A cracked, then shattered windshield, rear window and side windows (overlays, also visible from the cockpit).
+- Mirrors that fold and then come off; bumpers that hang loose and then come off. Detached parts fly off as rigid-body debris that tumbles and settles.
+- Cambered wheels after a hit, and a bare hub where a wheel came off.
 
-**Repairs** are in three places: the failure banner (or Enter), the pause menu (Repair vehicle, which shows the current %), and the garage (each car's condition and a Repair button). Damage is kept per car for the session. Swap cars and come back, and the dents are still there.
+Impacts give camera shake scaled to the impact, a crunch and metal-ring sound, sparks off walls and poles, dust, glass, paint chunks, glass tinkle, a snap and clang when a wheel comes off, scraping sounds and sparks along walls, and gamepad rumble. The deformation is visual only: the car's physics collider is a separate box that keeps its shape. Traffic cars take body damage the same way (no wheel loss). A badly wrecked traffic car is stopped by its AI and towed away out of sight.
+
+**Repairs** are free in three places: a repair shop bay, the pause menu (Repair vehicle, which shows the current %), and the garage (each car's condition and a Repair button). A repair restores every panel, light, window, mirror, bumper and wheel, removes the scratches and dents, and clears the debris and loose wheels. A REPAIRED screen then shows a before and an after snapshot of the car side by side, with the list of what was fixed. Damage is kept per car for the session: swap cars and come back, and the dents are still there.
 
 ## Traffic AI
 

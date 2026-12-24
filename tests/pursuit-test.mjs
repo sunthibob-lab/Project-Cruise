@@ -53,6 +53,9 @@ function pathDriver(s, pts, speed) {
     const t = pts[i];
     const dx = t.x - p.x, dz = t.z - p.z, d = Math.hypot(dx, dz) || 1;
     const v = s.player.body.linvel();
+    // At the end of the route the "driver" stops, as a player would (commanding speed into whatever is
+    // there would make the car read as moving while it is pinned in place).
+    if (i === pts.length - 1 && d < 8) { s.player.body.setLinvel({ x: 0, y: v.y, z: 0 }, true); return; }
     s.player.body.setLinvel({ x: (dx / d) * speed, y: v.y, z: (dz / d) * speed }, true);
     const yaw = Math.atan2(-dx, -dz);
     s.player.body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);

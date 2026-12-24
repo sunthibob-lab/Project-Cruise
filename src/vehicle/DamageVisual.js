@@ -1,18 +1,19 @@
 import * as THREE from 'three';
 import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js';
+import { BREAK } from './Damage.js';
 
 /**
- * Visible damage for a CarVisual, driven entirely by VehicleDamage state (so it
- * looks the same in every camera, in the garage, and after swapping cars).
+ * Visible damage for a CarVisual, driven entirely by VehicleDamage state (so it looks the same in every camera,
+ * in the garage, and after swapping cars). Purely visual: the physics collider is a separate box and never
+ * changes shape.
  *
- * - Dents: every body mesh gets its own copy of its geometry; vertices near a
- *   recorded impact are pushed in along the impact direction, with crumple noise
- *   so panels fold instead of moving as a block. Dents accumulate in place.
- * - Hood buckle, scuffed / scratched paint (vertex colours on painted panels).
- * - Headlights / taillights go dark and cracked, the windshield cracks (overlay
- *   that is also visible from the cockpit), mirrors and bumpers hang loose and
- *   come off (the game turns detached parts into physical debris).
- * - Wheels: bent rims wobble and lean, flat tires squash.
+ * - Dents: every body mesh gets its own copy of its geometry; vertices near a recorded impact are pushed in
+ *   along the impact direction, with crumple noise so panels fold instead of moving as a block. Repeated hits
+ *   deepen the same dent. The hood and trunk buckle, and the roof caves in, with their part's damage.
+ * - Paint: scuffs darken the paint round a dent (vertex colours); scrapes leave scratch decals.
+ * - Lights: cracked (dimmer) and then broken (dark). Glass: windshield, rear and side windows crack, then
+ *   shatter. Mirrors and bumpers hang loose and come off (the game turns them into physical debris).
+ * - Wheels: a damaged wheel leans (camber); a lost wheel leaves the brake disc and caliper on the hub.
  */
 
 const hash = (x, y, z) => {
@@ -32,9 +33,10 @@ function noise3(x, y, z) {
   );
 }
 
-let crackTexture = null;
-function getCrackTexture() {
-  if (crackTexture) return crackTexture;
+const crackTextures = {};
+function getCrackTexture(heavy = false) {
+  const key = heavy ? 'heavy' : 'light';
+  if (crackTextures[key]) return crackTextures[key];
   const c = document.createElement('canvas');
   c.width = c.height = 256;
   const g = c.getContext('2d');
@@ -71,9 +73,46 @@ function getCrackTexture() {
   };
   star(70, 150, 11, 120);
   star(190, 90, 8, 90);
-  crackTexture = new THREE.CanvasTexture(c);
-  crackTexture.colorSpace = THREE.SRGBColorSpace;
-  return crackTexture;
+  if (heavy) {
+    // Shattered: many more stars and a frosted wash.
+    seed = 31;
+    for (let i = 0; i < 7; i++) star(20 + rnd() * 216, 20 + rnd() * 216, 7 + Math.floor(rnd() * 6), 60 + rnd() * 70);
+    g.fillStyle = 'rgba(220,230,240,0.18)';
+    g.fillRect(0, 0, 256, 256);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return (crackTextures[key] = t);
+}
+
+let scratchTexture = null;
+/** Paint scratches: fine bright streaks (bare metal / primer) along u, fading at the ends. */
+function getScratchTexture() {
+  if (scratchTexture) return scratchTexture;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 32;
+  const g = c.getContext('2d');
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 26; i++) {
+    const y = 3 + rnd() * 26, x0 = rnd() * 60, x1 = 180 + rnd() * 76;
+    const grad = g.createLinearGradient(x0, 0, x1, 0);
+    const a = 0.35 + rnd() * 0.6;
+    grad.addColorStop(0, 'rgba(225,228,232,0)');
+    grad.addColorStop(0.2, `rgba(225,228,232,${a})`);
+    grad.addColorStop(0.8, `rgba(190,194,200,${a})`);
+    grad.addColorStop(1, 'rgba(190,194,200,0)');
+    g.strokeStyle = grad;
+    g.lineWidth = 0.6 + rnd() * 1.4;
+    g.beginPath();
+    g.moveTo(x0, y);
+    g.lineTo(x1, y + (rnd() - 0.5) * 4);
+    g.stroke();
+  }
+  scratchTexture = new THREE.CanvasTexture(c);
+  scratchTexture.colorSpace = THREE.SRGBColorSpace;
+  return scratchTexture;
 }
 
 const _m4 = new THREE.Matrix4();
@@ -175,23 +214,35 @@ export class DamageVisual {
     this.tails = lightSet(parts.tails, visual.tailMat, 'taillight');
     this.brokenLight = new THREE.MeshStandardMaterial({ color: 0x2b2d31, roughness: 0.35, metalness: 0.4, flatShading: true });
 
-    // Windshield crack overlay (not part of the cabin glass, so it shows in the cockpit view too).
-    const ws = parts.windshield;
-    this.crack = new THREE.Mesh(
-      new THREE.PlaneGeometry(ws.w, ws.h),
-      new THREE.MeshBasicMaterial({ map: getCrackTexture(), transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }),
-    );
-    this.crack.position.copy(ws.center);
-    this.crack.quaternion.copy(ws.quat);
-    this.crack.visible = false;
-    this.crack.renderOrder = 2;
-    body.add(this.crack);
+    // Crack overlays on the glass (not part of the cabin glass, so they also show from the cockpit).
+    this.cracks = {};
+    const glass = parts.glass || { windshield: parts.windshield };
+    let k = 0;
+    for (const [name, gp] of Object.entries(glass)) {
+      if (!gp) continue;
+      const mat = new THREE.MeshBasicMaterial({ map: getCrackTexture(false), transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(gp.w, gp.h), mat);
+      m.position.copy(gp.center);
+      m.quaternion.copy(gp.quat);
+      m.rotateZ(k++ * 1.3); // each window gets its own crack pattern
+      m.scale.set(1, 1, 1);
+      m.visible = false;
+      m.renderOrder = 2;
+      m.userData.size = [gp.w, gp.h];
+      body.add(m);
+      this.cracks[name] = m;
+    }
+    this.crack = this.cracks.windshield; // (older callers)
 
-    // Engine smoke / steam anchor (for the particle system).
-    const engineFront = cfg.engineLayout !== 'mid';
-    this.engineAnchor = new THREE.Vector3(0, beltY + 0.05, engineFront ? -this.front * 0.7 : this.rear * 0.55);
+    // Scratch decals live here (rebuilt when the scratches change).
+    this.scratchGroup = new THREE.Group();
+    body.add(this.scratchGroup);
+    this.scratchMat = new THREE.MeshBasicMaterial({ map: getScratchTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+    this.scratchKey = '';
+    this.raycaster = new THREE.Raycaster();
 
-    // Wheels: add a non-spinning "hub" group between pivot and spin for camber/wobble/squash.
+    // Wheels: a non-spinning "hub" group between pivot and spin (camber of a damaged wheel). A lost wheel
+    // hides its tyre and rim; the brake disc (in the spin group) and caliper stay on the hub.
     for (const wp of visual.wheelPivots) {
       const hub = new THREE.Group();
       wp.pivot.remove(wp.spin);
@@ -209,7 +260,7 @@ export class DamageVisual {
     const dents = state?.dents || [];
     const P = state?.parts || {};
     const detached = state?.detached || {};
-    this.deform(dents, P.hood || 0);
+    this.deform(dents, P.hood || 0, P.trunk || 0, P.roof || 0);
 
     // Loose / detached parts
     for (const l of this.loose) {
@@ -221,39 +272,91 @@ export class DamageVisual {
       const dmg = P[name] || 0;
       for (const mesh of this.bumpers[name]) {
         if (detached[name]) mesh.visible = false;
-        else if (dmg > 0.5) {
+        else if (dmg > BREAK.bumper.loose) {
           // Hanging off one side: one corner dropped, tilted down.
-          const k = Math.min(1, (dmg - 0.5) / 0.35);
+          const k = Math.min(1, (dmg - BREAK.bumper.loose) / (BREAK.bumper.off - BREAK.bumper.loose));
           mesh.position.y -= 0.07 * k;
           mesh.rotation.z += (mesh.position.x >= 0 ? 0.12 : -0.12) * k + 0.05 * k;
           mesh.rotation.x += (name === 'frontBumper' ? -0.25 : 0.25) * k;
         }
       }
     }
-    for (const name of ['mirrorL', 'mirrorR']) for (const mesh of this.mirrors[name]) mesh.visible = !detached[name];
-
-    // Lights
-    for (const set of [this.heads, this.tails]) {
-      for (const side of ['L', 'R']) {
-        const broken = (P[set.prefix + side] || 0) >= 1;
-        for (const mesh of set.meshes[side]) mesh.material = broken ? this.brokenLight : set.mats[side];
+    for (const name of ['mirrorL', 'mirrorR']) {
+      const dmg = P[name] || 0;
+      for (const mesh of this.mirrors[name]) {
+        mesh.visible = !detached[name];
+        if (!detached[name] && dmg > 0.12) mesh.rotation.y += (name === 'mirrorL' ? 1 : -1) * Math.min(0.6, dmg * 1.6); // folded back
       }
     }
-    const ws = P.windshield || 0;
-    this.crack.visible = ws > 0.08;
-    this.crack.material.opacity = Math.min(0.95, 0.25 + ws * 0.9);
-    this.crack.scale.setScalar(Math.min(1, 0.45 + ws));
+
+    // Lights: cracked (dimmer, see update) or broken (dark).
+    this.lightState = {};
+    for (const set of [this.heads, this.tails]) {
+      for (const side of ['L', 'R']) {
+        const v = P[set.prefix + side] || 0;
+        const st = v >= BREAK.light.broken ? 2 : v >= BREAK.light.crack ? 1 : 0;
+        this.lightState[set.prefix + side] = st;
+        for (const mesh of set.meshes[side]) mesh.material = st === 2 ? this.brokenLight : set.mats[side];
+      }
+    }
+    // Glass
+    for (const [name, m] of Object.entries(this.cracks)) {
+      const v = P[name] || 0;
+      m.visible = v >= BREAK.glass.crack;
+      const heavy = v >= BREAK.glass.shatter;
+      if (m.material.map !== getCrackTexture(heavy)) { m.material.map = getCrackTexture(heavy); m.material.needsUpdate = true; }
+      m.material.opacity = Math.min(0.95, 0.35 + v * 0.7);
+      const sc = Math.min(1, 0.45 + v);
+      m.scale.set(sc, sc, 1);
+    }
+    this.updateScratches(state?.scratches || []);
   }
 
-  get headlightsWorking() {
-    const P = this.state?.parts || {};
-    return (P.headlightL < 1 ? 1 : 0) + (P.headlightR < 1 ? 1 : 0);
+  /** Scratch decals: a strip along each scrape, laid on the body surface where the scrape touched it. */
+  updateScratches(list) {
+    const key = list.map((s) => `${s.p.map((x) => x.toFixed(2)).join(',')}:${s.len.toFixed(2)}`).join('|');
+    if (key === this.scratchKey) return;
+    this.scratchKey = key;
+    for (const c of [...this.scratchGroup.children]) { c.geometry.dispose(); this.scratchGroup.remove(c); }
+    if (!list.length) return;
+    const body = this.visual.body;
+    body.updateMatrixWorld(true);
+    const targets = this.meshes.filter((e) => e.painted).map((e) => e.mesh);
+    const toBody = new THREE.Matrix4().copy(body.matrixWorld).invert();
+    for (const sc of list) {
+      // From outside the car, toward its centre line, through the scrape point.
+      const p = new THREE.Vector3(...sc.p);
+      const out = new THREE.Vector3(p.x, 0, 0).normalize();
+      if (out.lengthSq() < 0.5) out.set(0, 0, Math.sign(p.z) || 1);
+      const origin = p.clone().addScaledVector(out, 0.8).applyMatrix4(body.matrixWorld);
+      const dir = out.clone().negate().transformDirection(body.matrixWorld);
+      this.raycaster.set(origin, dir);
+      this.raycaster.far = 2;
+      const hit = this.raycaster.intersectObjects(targets, false)[0];
+      if (!hit) continue;
+      const hp = hit.point.clone().applyMatrix4(toBody);
+      const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).transformDirection(toBody).normalize();
+      const t = new THREE.Vector3(...sc.t);
+      t.addScaledVector(n, -t.dot(n));
+      if (t.lengthSq() < 1e-4) t.set(0, 0, 1);
+      t.normalize();
+      const bitan = new THREE.Vector3().crossVectors(n, t);
+      const geo = new THREE.PlaneGeometry(sc.len, 0.06 + sc.s * 0.12);
+      const m = new THREE.Mesh(geo, this.scratchMat);
+      m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(t, bitan, n));
+      m.position.copy(hp).addScaledVector(n, 0.004);
+      m.renderOrder = 1;
+      this.scratchGroup.add(m);
+    }
   }
 
-  deform(dents, hood) {
-    const front = this.front, hw = this.halfWidth;
-    const beltY = this.visual.design.cabin[0][1];
-    const aZ = -this.visual.design.cabin[0][0]; // windshield base (body z)
+  deform(dents, hood = 0, trunk = 0, roof = 0) {
+    const front = this.front, rear = this.rear, hw = this.halfWidth;
+    const cab = this.visual.design.cabin;
+    const beltY = cab[0][1];
+    const aZ = -cab[0][0]; // windshield base (body z)
+    const cZ = -cab[cab.length - 1][0]; // rear glass base
+    const roofTop = Math.max(...cab.map((p) => p[1]));
     let moved = 0;
     for (const e of this.meshes) {
       const pos = e.mesh.geometry.attributes.position;
@@ -288,9 +391,21 @@ export class DamageVisual {
           const t = Math.min(1, Math.max(0, (z + front) / (aZ + front)));
           _d.y += (hood - 0.25) * 0.16 * Math.sin(Math.PI * t) * (1 - Math.min(1, Math.abs(x) / hw) * 0.6);
         }
+        // Trunk lid: kinks up in the middle like the hood.
+        if (trunk > 0.25 && y > beltY - 0.12 && z > cZ) {
+          const t = Math.min(1, Math.max(0, (z - cZ) / (rear - cZ)));
+          _d.y += (trunk - 0.25) * 0.12 * Math.sin(Math.PI * t) * (1 - Math.min(1, Math.abs(x) / hw) * 0.6);
+        }
         // Safety cell: pillars, roof and glass deform far less than the crumple zones,
         // which also keeps the cockpit view usable after a big hit.
         if (y > beltY - 0.05 && z > aZ - 0.15 && z < this.rear * 0.55) _d.multiplyScalar(0.3);
+        // Roof caved in (a rollover): the top sags most in the middle, the pillars hold the edges.
+        if (roof > 0.08 && y > beltY + 0.1 && z > aZ && z < cZ) {
+          const h = Math.min(1, (y - beltY - 0.1) / Math.max(0.1, roofTop - beltY - 0.1));
+          const along = Math.sin(Math.PI * Math.min(1, Math.max(0, (z - aZ) / (cZ - aZ))));
+          const across = 1 - Math.min(1, Math.abs(x) / (hw * 0.85)) ** 2;
+          _d.y -= Math.min(0.14, roof * 0.16) * h * along * (0.35 + 0.65 * across) * (0.8 + 0.4 * noise3(x * 6, y * 6, z * 6 + 9));
+        }
         const len = _d.length();
         if (len > 0.45) _d.multiplyScalar(0.45 / len);
         if (len > 1e-5) any = true;
@@ -316,27 +431,22 @@ export class DamageVisual {
     this.movedVertices = moved;
   }
 
-  /** Per frame: lights follow the car's light state unless broken; wheels wobble. */
+  /** Per frame: lights follow the car's light state (dimmer when cracked, dark when broken); wheel looks. */
   update() {
     const v = this.visual;
+    const ls = this.lightState || {};
     for (const side of ['L', 'R']) {
-      this.tails.mats[side].emissiveIntensity = v.tailMat.emissiveIntensity;
-      this.heads.mats[side].emissiveIntensity = v.headMat.emissiveIntensity;
+      this.tails.mats[side].emissiveIntensity = v.tailMat.emissiveIntensity * (ls['taillight' + side] === 1 ? 0.45 : 1);
+      this.heads.mats[side].emissiveIntensity = v.headMat.emissiveIntensity * (ls['headlight' + side] === 1 ? 0.45 : 1);
     }
     const s = this.state;
-    const veh = v.vehicle;
-    const R = v.cfg.wheelRadius;
     v.wheelPivots.forEach((wp, i) => {
-      const bend = s?.bend?.[i] || 0;
-      const toe = s?.toe?.[i] || 0;
-      const w = veh?.wheels?.[i];
-      const spin = w ? w.spin : 0;
+      const dmg = s?.wheels?.[i] || 0;
+      const off = !!s?.wheelOff?.[i];
       const side = i % 2 === 0 ? -1 : 1;
-      // Camber from bent suspension, plus a once-per-revolution wobble from a bent rim.
-      wp.hub.rotation.z = side * (Math.abs(toe) * 1.2 + bend * 0.06) + bend * 0.07 * Math.sin(spin);
-      wp.hub.rotation.y = bend * 0.05 * Math.cos(spin);
-      const flat = w ? w.radius / R : 1 - ((s?.tires?.[i] ?? 1) < 0.2 ? 0.12 : 0);
-      wp.hub.scale.set(1, flat, 1);
+      // A knocked wheel leans in at the top (camber); no effect on how it drives.
+      wp.hub.rotation.z = off ? 0 : side * Math.max(0, dmg - 0.3) * 0.12;
+      for (const m of [wp.tire, wp.rim, wp.dark]) if (m) m.visible = !off;
     });
   }
 

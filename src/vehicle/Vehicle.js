@@ -96,12 +96,9 @@ export class Vehicle {
       damperRebound: cfg.damperRebound[i],
       gripScale: i < 2 ? cfg.frontGripScale : cfg.rearGripScale,
       baseGripScale: i < 2 ? cfg.frontGripScale : cfg.rearGripScale,
-      // Damage-adjusted per-wheel values (see Damage.applyToVehicle).
+      // Crashes never change these: damage is cosmetic (body panels and detachable wheels, see Damage.js).
       radius: cfg.wheelRadius,
       restLength: cfg.suspensionRestLength,
-      rollMult: 1,
-      toe: 0,
-      wobble: 0,
       steer: 0,
       omega: 0,
       spin: 0, // visual rotation angle
@@ -178,11 +175,7 @@ export class Vehicle {
     this.rearSlipAngle = 0;
     this.aeroGrip = 1; // grip gained from downforce at the current speed (1 = none), for the steering limit
 
-    // ---- Damage ----
-    this.steerFactor = 1;
-    this.dragFactor = 1;
-    this.engineFactor = 1;
-    this.topSpeedFactor = 1;
+    // ---- Damage (body and wheels only: it never affects the engine, steering, brakes or grip) ----
     this.damage = new VehicleDamage(this, { lite: liteDamage });
   }
 
@@ -197,8 +190,7 @@ export class Vehicle {
     this.tire = this.tireF;
     for (const w of this.wheels) {
       const base = (w.isFront ? c.frontGripScale * hp.frontGrip : c.rearGripScale * hp.rearGrip);
-      w.gripScale = w.baseGripScale > 0 ? (w.gripScale / w.baseGripScale) * base : base; // keep any damage loss
-      w.baseGripScale = base;
+      w.gripScale = w.baseGripScale = base;
     }
   }
 
@@ -395,7 +387,7 @@ export class Vehicle {
     const rate = returning
       ? c.steerReturnSpeed * (1 + 0.6 * speedT) * (crossing ? 1.35 : 1) * (inp.steerReturn ?? 1) * hp.steerReturn
       : buildRate * (inp.analog ? 2.2 : 1) * (inp.steerRate ?? 1); // steering sensitivity setting
-    this.steerInput = moveToward(this.steerInput, target, rate * dt * this.steerFactor); // bent steering = slower response
+    this.steerInput = moveToward(this.steerInput, target, rate * dt);
 
     // 2. Response curve: gentle near the centre for fine control, full range at the ends.
     const x = this.steerInput, ax = Math.abs(x);
@@ -435,7 +427,7 @@ export class Vehicle {
     // player without the countersteer assist could not catch a slide at speed however quickly they reacted.
     const slideK = clamp((Math.abs(this.rearSlipAngle) - 0.05) / 0.1, 0, 1);
     const counterCap = shaped * this.rearSlipAngle > 0 ? slideK * Math.min(c.maxSteerAngle, Math.abs(this.rearSlipAngle) * 1.15 + c.tire.peakSlipAngle) : 0;
-    const maxSteer = Math.min(lockMax, Math.max(Math.min(gripLimited, this.understeerCap), counterCap)) * (0.75 + 0.25 * this.steerFactor);
+    const maxSteer = Math.min(lockMax, Math.max(Math.min(gripLimited, this.understeerCap), counterCap));
     let angle = -shaped * maxSteer; // +input = right = negative yaw
     // Direct steering-angle command (AI drivers): goes through the same rack-speed
     // limit and Ackermann geometry, just bypasses the keyboard smoothing.
@@ -484,7 +476,7 @@ export class Vehicle {
     this.driftAssist += (driftTarget - this.driftAssist) * Math.min(1, dt * 8);
     angle = clamp(angle, -lockMax, lockMax);
     // Steering rack speed limit (slower at speed: the rack is heavier and the car is heavier).
-    this.steerAngle = moveToward(this.steerAngle, angle, dt * (directSteer ? 7 : 8 - 2.5 * speedT) * this.steerFactor);
+    this.steerAngle = moveToward(this.steerAngle, angle, dt * (directSteer ? 7 : 8 - 2.5 * speedT));
 
     // Ackermann: inner wheel turns more.
     const a = this.steerAngle;
@@ -503,7 +495,6 @@ export class Vehicle {
     }
     this.wheels[2].steer = this.wheels[3].steer = 0;
     // Bent suspension/steering geometry: each wheel points slightly off.
-    for (const w of this.wheels) w.steer += w.toe;
   }
 
   // ------------------------------------------------------------------
@@ -623,8 +614,7 @@ export class Vehicle {
       const ar = (w.isFront ? arF : arR) * (w.isLeft ? 1 : -1);
       let bump = 0;
       if (w.overCompression > 0) bump = w.overCompression * c.bumpStopRate + Math.max(0, compVel) * 3000;
-      const wobble = w.wobble > 0 ? w.wobble * w.nominalLoad * 0.35 * Math.sin(w.spin) * Math.min(1, Math.abs(w.omega) / 8) : 0;
-      w.load = Math.max(0, spring + damper + ar + bump + wobble);
+      w.load = Math.max(0, spring + damper + ar + bump);
       // Suspension force pushes along the contact normal at the contact patch.
       this.applyImpulse(_v2.copy(w.normal).multiplyScalar(w.load * dt), w.contactPoint);
     }
@@ -698,13 +688,13 @@ export class Vehicle {
     const wantBoost = !!this.input.boost && this.throttle > 0.3 && dtr.gear > 0 && this.handbrake < 0.3;
     const boostLevel = this.nitro.update(dt, wantBoost);
     dtr.boost = boostLevel * (this.nitro.cfg.torque - 1);
-    dtr.torqueScale = this.damage.engineTorqueScale(dt);
+    dtr.torqueScale = 1;
     // Fuel (player car only): burn from the throttle and revs; a dry tank leaves only limp power.
     if (this.fuel) dtr.torqueScale *= this.fuel.update(dt, thr, dtr.rpm / c.redlineRpm, boostLevel);
 
     // Electronic speed limiter (each car's top speed). Nitro lifts it a little.
     if (c.topSpeedKmh) {
-      const limit = (c.topSpeedKmh * this.topSpeedFactor * (1 + boostLevel * this.nitro.cfg.topSpeedBonus)) / 3.6;
+      const limit = (c.topSpeedKmh * (1 + boostLevel * this.nitro.cfg.topSpeedBonus)) / 3.6;
       thr *= clamp((limit + 0.3 - this.forwardSpeed) / 1.0, 0, 1);
     }
 
@@ -852,7 +842,7 @@ export class Vehicle {
       let fy = fySum / SUB;
 
       // Rolling resistance.
-      fx -= cfgT.rollingResistance * surf.rolling * (cfgT.surfaceRolling?.[surf.name] ?? 1) * w.rollMult * w.load * clamp(vLong / 0.2, -1, 1);
+      fx -= cfgT.rollingResistance * surf.rolling * (cfgT.surfaceRolling?.[surf.name] ?? 1) * w.load * clamp(vLong / 0.2, -1, 1);
 
       w.fx = fx;
       w.fy = fy;
@@ -879,7 +869,7 @@ export class Vehicle {
     // ---- 5. Aerodynamics ----
     const v2 = this.speed * this.speed;
     if (this.speed > 0.1) {
-      const drag = _v.copy(linvel).multiplyScalar(-c.dragCoefficient * this.dragFactor * this.speed * dt);
+      const drag = _v.copy(linvel).multiplyScalar(-c.dragCoefficient * this.speed * dt);
       body.applyImpulse(drag, true);
       const down = _v.copy(up).multiplyScalar(-c.downforceCoefficient * this.hp.downforce * v2 * dt);
       body.applyImpulse(down, true);
