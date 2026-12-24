@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DamageVisual } from './DamageVisual.js';
+
+/** Panel shut lines (doors, hood, boot): 9 mm, so they still read at chase-camera distance (5 mm vanished). */
+const SHUT_W = 0.009;
 import { DESIGNS } from './CarDesigns.js';
 import { restHeight } from './Cars.js';
 import { circle, rrect, BodyShape, stations, buildBodyShell, buildGreenhouse, buildSubPanel, surfacePatch, ribbon, GeoBuilder, offsetGeo } from './CarBody.js';
 import {
   makeMaterials, wheelGeometry, caliperGeometry, seatGeometry, steeringWheelGeometry, rbox, gaugeTexture, screenTexture,
-  WHEEL_STYLES, WHEEL_FINISHES, initCarEnvironment, mergeParts,
+  WHEEL_STYLES, WHEEL_FINISHES, initCarEnvironment, mergeParts, PAINT,
 } from './CarParts.js';
 
 export { WHEEL_STYLES, WHEEL_FINISHES, initCarEnvironment };
@@ -261,6 +264,7 @@ export class CarVisual {
       },
       /** Thin line along the body side (door shuts) for both sides. pts: [[f, y]] */
       sideLine(pts, w = 0.005, mat = 'trim') {
+        if (mat === 'trim') w = Math.max(w, SHUT_W);
         for (const sd of [1, -1]) {
           const pr = sidePt(sd);
           mesh(ribbon(pts.map(([f, y]) => V(pr(f, y, 0.0025))), w, new THREE.Vector3(sd, 0, 0)), mat);
@@ -268,6 +272,7 @@ export class CarVisual {
       },
       /** Thin line on the top surface (hood / boot shuts). pts: [[x, f]] */
       topLine(pts, w = 0.005, mat = 'trim', mirror = true) {
+        if (mat === 'trim') w = Math.max(w, SHUT_W);
         for (const sx of mirror ? [1, -1] : [1]) mesh(ribbon(pts.map(([x, f]) => V(topPt(sx * x, f, 0.0025))), w, new THREE.Vector3(0, 1, 0)), mat);
       },
       /** Vertical door shut from the sill to the beltline at f. */
@@ -419,9 +424,9 @@ export class CarVisual {
         for (const sx of stalks) {
           const yb = stalkBase ?? shape.topY(f, sx);
           const h = y - yb;
-          const st = rbox(0.03, h, chord * 0.45, 0.008);
+          const st = rbox(0.05, h, chord * 0.55, 0.012); // sturdy enough to read as holding the wing up
           st.translate(sx, yb + h / 2, -f + 0.02);
-          mesh(st, 'trim');
+          mesh(st, mat);
         }
         if (plates) {
           for (const sx of [1, -1]) {
@@ -683,8 +688,8 @@ export class CarVisual {
     this.baseColor ||= this.paint.color.clone();
     const k = Math.min(1, d);
     this.paint.color.copy(this.baseColor).lerp(DIRT_COLOR, k * 0.6);
-    this.paint.roughness = 0.3 + 0.55 * k;
-    this.paint.metalness = 0.45 * (1 - 0.8 * k);
+    this.paint.roughness = PAINT.roughness + 0.5 * k;
+    this.paint.metalness = PAINT.metalness * (1 - 0.8 * k);
     this.paint.clearcoat = 1 - 0.85 * k;
   }
 

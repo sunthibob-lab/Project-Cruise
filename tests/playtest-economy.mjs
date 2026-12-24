@@ -330,7 +330,8 @@ async function startEvent() {
     await page.waitForTimeout(400);
     const ok = await G(() => { const b = document.querySelector('#btn-event-start'); if (!b) return false; b.click(); return true; });
     if (ok && (await waitSimUntil(() => window.__cruise.events.run?.phase === 'running', 8))) return true;
-    log('  start failed:', JSON.stringify(await G(() => { const g = window.__cruise; return { zone: g.interactions.zone?.kind, speed: g.vehicle.forwardSpeed.toFixed(1), paused: g.paused, menu: g.menu.active, dialog: document.querySelector('#dialog .dlg-title')?.textContent, run: !!g.events.run }; })));
+    // zone null = the car is outside the marker; nearCar = metres to the closest traffic car (a push moves it out).
+    log('  start failed:', JSON.stringify(await G(() => { const g = window.__cruise, p = g.vehicle.position; const near = Math.min(999, ...g.traffic.cars.map((c) => Math.hypot(c.vehicle.position.x - p.x, c.vehicle.position.z - p.z))); return { zone: g.interactions.zone?.kind ?? null, p: [Math.round(p.x), Math.round(p.z)], nearCar: +near.toFixed(1), speed: g.vehicle.forwardSpeed.toFixed(1), paused: g.paused, menu: g.menu.active, dialog: document.querySelector('#dialog.show .dlg-title')?.textContent ?? null, run: !!g.events.run }; })));
     await page.keyboard.press('Escape'); await page.waitForTimeout(300);
     if (await G(() => window.__cruise.paused)) { await page.keyboard.press('Escape'); await page.waitForTimeout(300); }
   }

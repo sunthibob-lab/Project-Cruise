@@ -134,7 +134,7 @@ export const DESIGNS = {
       b.patch('rear', rrect(-0.7, -0.27, 0.7, -0.12, 0.02), 'carbon', 0.012, { mirror: false, list: 'details' });
       for (let k = -2; k <= 2; k++) b.box(0.012, 0.11, 0.16, 'carbon', k * 0.22, -0.24, -(b.endF(k * 0.22, -0.22, -1)) - 0.02);
       b.exhaust(0.1, -0.2, 0.05);
-      b.wing({ f: -1.88, y: 0.5, span: 1.72, chord: 0.3, stalks: [0.48, -0.48], mat: 'accent' });
+      b.wing({ f: -1.88, y: 0.45, span: 1.66, chord: 0.28, stalks: [0.46, -0.46], mat: 'accent' });
       b.box(0.22, 0.014, 0.02, 'brake', 0, 0.515, 1.74, { r: 0.005, list: null });
     },
   },

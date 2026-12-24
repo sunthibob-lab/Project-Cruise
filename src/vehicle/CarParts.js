@@ -11,6 +11,12 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 // ---------------------------------------------------------------------------
 //  Reflections
 // ---------------------------------------------------------------------------
+/**
+ * Car paint: a coloured, mostly non-metallic base under a clear gloss coat (the coat carries the reflections).
+ * A metallic base over a bright reflection map washed every colour out toward white.
+ */
+export const PAINT = { roughness: 0.34, metalness: 0.12 };
+
 let carEnv = null;
 /**
  * Build the car reflection map once (a soft sky / horizon / ground gradient with a few
@@ -29,16 +35,17 @@ export function initCarEnvironment(renderer) {
       fragmentShader: `varying vec3 vp;
         void main(){
           float h = normalize(vp).y;
-          vec3 top = vec3(0.36,0.52,0.78), hor = vec3(0.92,0.94,0.96), gnd = vec3(0.22,0.23,0.24);
+          vec3 top = vec3(0.30,0.45,0.72), hor = vec3(0.60,0.63,0.68), gnd = vec3(0.06,0.06,0.07);
           vec3 c = h > 0.0 ? mix(hor, top, pow(h, 0.55)) : mix(hor, gnd, pow(-h, 0.35));
           gl_FragColor = vec4(c, 1.0);
         }`,
     }),
   );
   scene.add(sky);
-  const panel = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  for (const [x, y, z, w, h] of [[0, 30, 0, 40, 14], [32, 12, -10, 4, 18], [-30, 10, 16, 4, 16], [10, 8, 34, 26, 3]]) {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), panel);
+  // Highlight panels: narrow bright strips at the sides give the paint its streaks; the big overhead one is
+  // dim, or every hood and roof mirrors it and bleaches toward white.
+  for (const [x, y, z, w, h, c] of [[0, 30, 0, 40, 14, 0x6e7378], [32, 12, -10, 4, 18, 0xffffff], [-30, 10, 16, 4, 16, 0xffffff], [10, 8, 34, 26, 3, 0xf2f2f2]]) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: c }));
     m.position.set(x, y, z);
     m.lookAt(0, 0, 0);
     scene.add(m);
@@ -166,14 +173,14 @@ export function makeMaterials(color, design) {
   const grilleMap = grilleTexture(design.grillePattern || 'honeycomb');
   if (grilleMap) grilleMap.repeat.set(14, 14);
   return {
-    paint: phys({ color, roughness: 0.3, metalness: 0.45, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.1 }),
+    paint: phys({ color, roughness: PAINT.roughness, metalness: PAINT.metalness, clearcoat: 1, clearcoatRoughness: 0.04, envMapIntensity: 1 }),
     accent: phys({ color: design.accent ?? 0x16181d, roughness: 0.35, metalness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.1 }),
     dark: std({ color: 0x17181b, roughness: 0.85, metalness: 0, envMapIntensity: 0.3 }), // textured black plastic
     trim: std({ color: 0x0b0c0e, roughness: 0.28, metalness: 0.1, envMapIntensity: 0.9 }), // gloss black
     chrome: std({ color: 0xf2f5f8, roughness: 0.08, metalness: 1, envMapIntensity: 1.3 }),
     metal: std({ color: 0x9aa0a8, roughness: 0.35, metalness: 0.85 }),
     carbon: std({ color: 0x1d1f23, roughness: 0.35, metalness: 0.4, envMapIntensity: 0.8 }),
-    glass: phys({ color: 0x0d1621, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.42, envMapIntensity: 1.5, depthWrite: false }),
+    glass: phys({ color: 0x0a121b, roughness: 0.03, metalness: 0, transparent: true, opacity: 0.62, envMapIntensity: 1.7, depthWrite: false }),
     roofglass: phys({ color: 0x05080c, roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.8, envMapIntensity: 1.4 }),
     lampBack: std({ color: 0x262a30, roughness: 0.12, metalness: 0.9, envMapIntensity: 1.2 }),
     lens: phys({ color: 0xffffff, roughness: 0.02, metalness: 0, transparent: true, opacity: 0.18, envMapIntensity: 1.6, depthWrite: false }),

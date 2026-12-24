@@ -511,6 +511,23 @@ A second Street Racer pass with this bot earned $7,733 in 22.2 minutes, counting
 **The repeated Neon Sprint crash was the bot, not the game.** An impact log (`TELEMETRY=1`) and a recorded path (`TRAIL=n`) showed one hit each time: a lamp post at the kerb, 36 m past a junction, at 77-87 km/h. Neon Sprint ends at the finish line with the car at full speed: the Street Racer crossed it at 138 km/h, 10 m before a sharp right turn. The script then planned the next drive without stopping, so the bot tried the turn at that speed and slid into the post. The slower Starter got away with it. Braking in a straight line wasn't enough either, because the car was already drifting toward the kerb. A player brakes in lane, and so does the bot now: it follows the road ahead with a target speed of zero before planning the next drive. Recreated with `LAUNCH="336,92,-90,38"` (and 40 m/s), the car stops in lane with no impact and drives the 970 m to the Ring Road in 42.5 s.
 
 Two more bot fixes from the same logs: a drive now ends as soon as the engine fails, and the bot doesn't drive a broken car. A third Street Racer pass with these fixes (the Neon Sprint crash fix came after it) had one engine failure instead of four, 15 reverses and 3 resets instead of 145 and 45, and earned $8,033 in 19.5 minutes ($411 a minute). That one failure was the Neon Sprint drive again: it won gold there, so it crossed the finish faster still.
+
+**A fourth Street Racer pass with braking in lane** (`TELEMETRY=1`) earned $13,125 in 18.2 minutes, counting one repair stop ($720 a minute, close to the $700-790 gold-pace figure). The Neon Sprint drive that broke the engine in every earlier pass now ends with the car stopped in lane: it took gold there and drove the 884 m to the Ring Road at condition 100. The bot reversed 6 times and pressed R once.
+
+| Event | Result |
+|---|---|
+| Downtown Dash | 2nd |
+| Neon Sprint | gold |
+| Ring Road | gold |
+| Rush Hour Dodger | failed, 4 of 6 near misses |
+| Ironworks Drift | 334 points, no medal |
+| Speed Trap | bronze |
+| Harbor Courier | did not start (see below) |
+| Coast Loop GP | 1st |
+
+Still open from this pass:
+- The engine broke once, on the drive to the Coast Loop GP: a lamp post at about 41 km/h, 31 m from the marker. It was repaired before the race.
+- Three wall scrapes at 18-21 km/h on the drive to Harbor Courier left that leg 279 m short, so the car was placed at the marker. The job then would not start: the car was outside the marker and moving at about 1 m/s. Placed there by hand, with or without damage, the car stays put inside the marker, so something pushed it, probably traffic. The start-failure log now records the car's position and the distance to the nearest traffic car.
 - **Rush Hour Dodger did worse inside a full pass** (0 and 2) than alone (3-4), with telemetry off, so the cause isn't recorded. The car arrived after 10+ minutes of driving and fewer cars may have been around.
 
 **Script fixes:** a car that broke down on the way to an event is now repaired before the event starts; before, the event failed at once (or the script crashed on the delivery). Repair stops were logged as 68 s but never added to the game time, so the earlier per-minute figures were too high; they now count, and the figures above are corrected.
@@ -556,7 +573,7 @@ Every car is an original procedural model (no real-world brands, logos or bought
 - **Interior**: dashboard with lit gauges and a centre screen, door cards, centre console with gear lever, bucket or bench seats with headrests (rear seats where the car has them), pedals, and a steering wheel that turns with the steering. The cockpit camera sits in the driver's seat, under the headliner, with the pillars framing the view.
 - **Lights**: headlamps with reflector housings, projector or LED elements and a clear lens; daytime running lights; tail lamps that brighten when braking; a third brake light; reverse lights in reverse; amber turn signals front, rear and on the mirrors (also hazards). Number plates are blank.
 - **Wheels**: lathe-modelled tyres with sidewalls, shoulders and tread grooves (chunky all-terrain blocks on the SUV), rims with lips and shaped spokes (six-spoke, mesh, five-spoke, split ten-spoke forged, steel off-road), brake discs, calipers, lug nuts. They spin, steer and move with the suspension from the physics; the garage rim and finish options still work.
-- **Paint**: clear-coated metallic paint, glossy black trim, chrome and carbon, all reflecting a small sky-and-studio reflection map built once at start-up (car materials only, the city's shading is unchanged). Dirt still dulls the paint and the damage system still dents, scuffs and detaches panels.
+- **Paint**: a coloured base under a glossy clear coat (mostly non-metallic, so colours stay rich; a fully metallic base over the reflection map washed light colours out toward white), glossy black trim, chrome and carbon, all reflecting a small sky-and-studio reflection map built once at start-up (car materials only, the city's shading is unchanged). Dirt still dulls the paint and the damage system still dents, scuffs and detaches panels.
 
 | Car | Look |
 |---|---|
