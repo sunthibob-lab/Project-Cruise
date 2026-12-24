@@ -49,6 +49,7 @@ check('bumps do not throw the car sideways (< 0.2 m, yaw < 3 deg/s)', ids.every(
 check('handbrake starts a real slide in every car (peak slip >= 20 deg)', ids.every((id) => all[id].drift.powerDrift.peakSlipDeg >= 20), fmt((c) => c.drift.powerDrift.peakSlipDeg));
 check('no drift input spins any car out', ids.every((id) => Object.values(all[id].drift).every((d) => !d.spun)), '');
 check('rear-drive cars can hold a power slide for the whole 6 s (Street and Muscle never regrip)', all.street.drift.powerDrift.recoveredS === null && all.muscle.drift.powerDrift.recoveredS === null, `${all.street.drift.powerDrift.slideS} / ${all.muscle.drift.powerDrift.slideS}`);
+check('AWD drift mode (Supercar, Hypercar) holds a power slide on the throttle alone for >= 3 s of the 6', ['super', 'hyper'].every((id) => all[id].drift.powerDrift.slideS >= 3), `${all.super.drift.powerDrift.slideS} / ${all.hyper.drift.powerDrift.slideS} s`);
 check('counter-steering closes the slide in < 1.8 s; letting go recovers in < 2.5 s', ids.every((id) => all[id].drift.closeUp.recoveredS < 1.8 && all[id].drift.handsOff.recoveredS < 2.5), fmt((c) => c.drift.closeUp.recoveredS));
 check('steering into the slide opens the angle (larger than counter-steering)', ids.every((id) => all[id].drift.openUp.slideS > all[id].drift.closeUp.slideS), '');
 
@@ -56,7 +57,7 @@ check('steering into the slide opens the angle (larger than counter-steering)', 
 check('Supercar brakes and corners hardest, SUV and Muscle least', all.super.brake.distance < all.street.brake.distance && all.super.brake.distance < all.suv.brake.distance && all.super.steer['100'].latG > all.suv.steer['100'].latG && all.super.steer['100'].latG > all.muscle.steer['100'].latG, `${all.super.brake.distance} m, ${all.super.steer['100'].latG} g`);
 check('SUV rolls and dives more than the Supercar (softer suspension)', all.suv.steer['100'].rollDeg > 2 * all.super.steer['100'].rollDeg && all.suv.brake.diveDeg > 2 * all.super.brake.diveDeg, `roll ${all.suv.steer['100'].rollDeg} vs ${all.super.steer['100'].rollDeg}, dive ${all.suv.brake.diveDeg} vs ${all.super.brake.diveDeg}`);
 check('Street Racer turns in faster than Muscle / SUV', all.street.steer['60'].t63s < all.muscle.steer['60'].t63s && all.street.steer['60'].t63s < all.suv.steer['60'].t63s, `${all.street.steer['60'].t63s} vs ${all.muscle.steer['60'].t63s}`);
-check('Muscle is the heaviest in a slide; Supercar is the most stable', all.muscle.drift.powerDrift.slideS > all.super.drift.powerDrift.slideS * 3, `${all.muscle.drift.powerDrift.slideS} vs ${all.super.drift.powerDrift.slideS}`);
+check('Muscle is the heaviest in a slide; the AWD Supercar catches one fastest', all.muscle.drift.powerDrift.slideS > all.super.drift.powerDrift.slideS && all.super.drift.closeUp.recoveredS < all.muscle.drift.closeUp.recoveredS * 0.6, `slide ${all.muscle.drift.powerDrift.slideS} vs ${all.super.drift.powerDrift.slideS} s, counter-steer ${all.muscle.drift.closeUp.recoveredS} vs ${all.super.drift.closeUp.recoveredS} s`);
 const gripRatio = (id) => all[id].surfaces.grass.cornerLatG / all[id].surfaces.asphalt.cornerLatG;
 check('SUV and Pickup (all-terrain tires) lose the least grip on grass', ids.filter((i) => !OFFROAD.includes(i)).every((i) => OFFROAD.every((o) => gripRatio(o) > gripRatio(i))), ids.map((i) => `${i}:${gripRatio(i).toFixed(2)}`).join(' '));
 

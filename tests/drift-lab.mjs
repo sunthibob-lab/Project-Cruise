@@ -45,6 +45,8 @@ if (process.env.EXPLOIT) {
   // with the event's drivetrain factor applied.
   const TECH = {
     'handbrake turns': [55, (c, t) => { const k = t % 4, s = Math.floor(t / 4) % 2 ? 1 : -1; return k < 1.2 ? { throttle: 1 } : k < 1.8 ? { throttle: 0, steer: s, handbrake: 1 } : { throttle: 1, steer: 0 }; }],
+    // Kick it with the handbrake, then hold the slide on the throttle for a corner's length and straighten up.
+    'power slides': [60, (c, t) => { const k = t % 5, s = Math.floor(t / 5) % 2 ? 1 : -1; return k < 1.2 ? { throttle: 1 } : k < 1.7 ? { throttle: 0.4, steer: s, handbrake: 1 } : k < 4 ? { throttle: 1, steer: -s * 0.2 } : { throttle: 0.5, steer: 0 }; }],
     'long handbrake slides': [60, (c, t) => { const k = t % 5, s = Math.floor(t / 5) % 2 ? 1 : -1; return k < 1.5 ? { throttle: 1 } : k < 2.7 ? { throttle: 0.3, steer: s, handbrake: 1 } : { throttle: 1, steer: -s * 0.3 }; }],
   };
   const best = {}, raw = {};

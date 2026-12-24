@@ -643,7 +643,9 @@ export class Vehicle {
     if (this.assists.tcs && Math.abs(this.forwardSpeed) < 70) {
       // During a slide the driver started on purpose the wheels are allowed to spin more (like a car's sport /
       // drift mode), so the throttle keeps a power slide going.
-      const limit = c.tire.peakSlipRatio * 1.6 * hp.tcsLimit * (1 + 1.8 * this.slideIntent);
+      // A slide the driver started allows more wheelspin; more still in an AWD drift mode, which puts all of a big
+      // engine through the rear tyres (with the ordinary allowance the cut let the rear regrip within 0.5 s).
+      const limit = c.tire.peakSlipRatio * 1.6 * hp.tcsLimit * (1 + (c.awdDriftBias ? 2.6 : 1.8) * this.slideIntent);
       if (maxSlip > limit && thr > 0.05) this.tcsFactor = Math.max(0.15, this.tcsFactor - dt * 6);
       else this.tcsFactor = Math.min(1, this.tcsFactor + dt * 2.5);
       thr *= this.tcsFactor;
@@ -718,7 +720,20 @@ export class Vehicle {
     const clutchOverride = this.handbrake > 0.3 ? 0 : 1;
     const axleTorque = this.drivetrain.update(dt, thr, avgOmega, this.forwardSpeed, clutchOverride, maxSlip, this.brake > 0.1);
     const coupledInertia = this.drivetrain.coupledInertia / driven.length;
-    for (const w of driven) w.driveTorque = axleTorque / driven.length;
+    // AWD front/rear split: cfg.awdRearBias (default 50/50) in normal driving. During a slide the driver started
+    // on purpose (handbrake, then throttle) a drift mode (cfg.awdDriftBias) sends more to the rear, so the car can
+    // be held sideways on the power instead of the front axle pulling it straight. Cars without one stay put.
+    if (c.drive === 'AWD') {
+      const base = c.awdRearBias ?? 0.5;
+      // The drift split sends everything to the rear, so the power goes into wheelspin as in a rear-drive car.
+      // It fades back to the normal split between ~85 and ~105 km/h, where the front axle pulls the car straight:
+      // a drift mode is for corners. Without the fade these 600+ hp cars accelerated while sideways (a Hypercar on
+      // Normal circled at 110-190 km/h; street-style slides scored 3-5k drift points in 20 s, twice the Muscle car).
+      const vFade = clamp((29.2 - Math.abs(this.forwardSpeed)) / 5.6, 0, 1);
+      const rear = base + ((c.awdDriftBias ?? base) - base) * this.slideIntent * vFade;
+      this.awdRearShare = rear;
+      for (const w of driven) w.driveTorque = (axleTorque * (w.isFront ? 1 - rear : rear)) / 2;
+    } else for (const w of driven) w.driveTorque = axleTorque / driven.length;
     // Limited slip differential: transfer torque from the faster to the slower wheel. Like a real clutch-type
     // LSD, how much it can lock depends on the torque going through it (plus a small preload): under power it
     // keeps both wheels driving (traction, power slides), but off the throttle and at parking speeds it lets the

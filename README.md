@@ -112,7 +112,7 @@ In menus: arrow keys / D-pad / left stick move, Enter / A select, Esc / B back, 
   - **Downtown Dash** (street race): 2 laps of a 1 km downtown loop against three AI rivals. **Coast Loop GP** (street race): a lap of the 4.3 km Coast Highway against three rivals. Prizes $1,800 / $1,250 / $900 / $250 and $2,000 / $1,400 / $1,000 / $250 by position.
   - **Neon Sprint** (checkpoint race, point to point over the canal) and **Ring Road Time Trial** (a lap of the ring road): gold / silver / bronze times, worked out from each course's ideal time.
   - **Coast Speed Trap**: three speed cameras on the highway; your speeds through them are added up (60 s).
-  - **Ironworks Drift**: 60 s of drift points on the Ironworks streets; a long slide builds a multiplier up to x3, a crash or leaving the district loses the slide in progress. Front-drive cars score x2 and all-wheel-drive cars x1.5 (see Drift fairness below); the event card and the HUD say so.
+  - **Ironworks Drift**: 60 s of drift points on the Ironworks streets; a long slide builds a multiplier up to x3, a crash or leaving the district loses the slide in progress. Front-drive cars score x2, and the Sedan, SUV and Pickup (all-wheel drive with no drift mode) x1.5 (see Drift fairness below); the event card and the HUD say so.
   - **Harbor Courier** (delivery job): a parcel from the harbour to one of nine drop-offs across the city, with GPS and a time limit; pay grows with the distance and the time left, and bumps damage the cargo and cut it.
   - **Rush Hour Dodger** (driving challenge): six near misses with traffic as fast as you can.
   - **Neon tokens**: 40 collectibles spinning above the streets and the highway (gold dots on the minimap), $100 each and $2,500 for the set.
@@ -536,6 +536,20 @@ Drift findings (`npm run test:drift`, headless, open tarmac, using the event's o
 - Circling (`EXPLOIT=1 node tests/drift-lab.mjs`): the rear-drive Street Racer scores 4,400-4,600 points in 20 s by holding a power-drift circle (35 m across), and about 2,800 with donuts on the Normal preset (24 m). That's gold (3,200) in under 15 s. In the real Ironworks streets circling doesn't work: on Easy the stability control keeps the car under the 6 m/s the score needs, and on Normal the circle hits a wall within 2 s. So it isn't changed.
 - Corner drifts by the playtest bot ended in walls. A human playtest is still needed to see what a skilled player scores in the city.
 
+**AWD drift mode (Supercar, Hypercar).** These two couldn't hold a slide on the throttle: their even 50/50 split let the front axle pull the car straight within about half a second (slide 0.36-0.38 s in the handling lab). Now, in a slide the driver started (handbrake, then throttle), all of the drive goes to the rear. Traction control allows a bit more wheelspin (x2.6 against x1.8 for other cars), and the sliding rear stays looser (`slideHeatDrop` 0.15, was 0.08). The drift mode fades back to 50/50 between about 85 and 105 km/h, where the front pulls the car straight. In normal driving the split stays 50/50, so launch, braking, grip and garage stats are unchanged (`npm run test:cars` passes against `car-stats.json`). The settings are `awdDriftBias` in `src/vehicle/Cars.js`; the split is in `src/vehicle/Vehicle.js`.
+
+| Handling lab (base tuning, 6 s) | Before | Now |
+|---|---|---|
+| Supercar, throttle-only power slide | 0.38 s, regrips at 0.57 s | 5.4 s, never regrips |
+| Hypercar, throttle-only power slide | 0.36 s, regrips at 0.53 s | 4.4 s, regrips at 5.6 s |
+| Counter-steer catches the slide | 0.50-0.53 s | 0.77 s |
+| Let go of everything: straight again | 0.54-0.57 s | 0.65-0.68 s |
+| Spins in any drift test | none | none |
+
+Two versions were dropped along the way, both caught by the circling test. A permanent 40/60 rear bias made both cars launch faster (Hypercar 0-100 km/h 3.18 s to 2.72 s), which would change the garage stats. A drift mode with no speed fade let them accelerate while sideways: a Hypercar on Normal circled at 110-190 km/h, and street-style slides scored 3,000-5,000 points in 20 s, twice the Muscle Car.
+
+These two now drift like rear-drive cars, so they lose the x1.5 drift bonus and score x1 (`driftFactor` in `src/game/Economy.js`). On Normal they can still circle for 5,900-8,200 points in 20 s, but their circles are 50-100 m across. The Ironworks Drift zone is a grid of 16 m streets, so no such circle fits (the Street Racer's 35 m one doesn't either).
+
 **Drift fairness.** Front- and all-wheel-drive cars can't hold a slide on the throttle, so they could hardly score. The best street technique (repeated handbrake turns or long handbrake slides, no circling), 20 s, Easy preset:
 
 | Car | Drive | Raw points | x factor | Scored |
@@ -549,6 +563,22 @@ Drift findings (`npm run test:drift`, headless, open tarmac, using the event's o
 | Pickup Truck | AWD | 549 | x1.5 | 824 |
 | Street Racer | RWD | 1,192 | x1 | 1,192 |
 | Muscle Car | RWD | 2,417 | x1 | 2,417 |
+
+With the drift mode and a new street technique in the test, **power slides** (a handbrake kick, then about 2.3 s holding the slide on the throttle, alternating sides), the figures are:
+
+| Car | Drive | Raw points | x factor | Scored | Best technique |
+|---|---|---|---|---|---|
+| Starter Coupe | FWD | 407 | x2 | 814 | long handbrake slides |
+| City Hatch | FWD | 585 | x2 | 1,170 | long handbrake slides |
+| Sport Sedan | AWD | 656 | x1.5 | 984 | long handbrake slides |
+| Supercar | AWD, drift mode | 1,126 | x1 | 1,126 | handbrake turns |
+| Hypercar | AWD, drift mode | 1,071 | x1 | 1,071 | handbrake turns |
+| Off-Road SUV | AWD | 408 | x1.5 | 612 | long handbrake slides |
+| Pickup Truck | AWD | 549 | x1.5 | 824 | long handbrake slides |
+| Street Racer | RWD | 1,440 | x1 | 1,440 | power slides |
+| Muscle Car | RWD | 2,417 | x1 | 2,417 | handbrake turns |
+
+**`npm run test:drift` fails at the moment, and the cause is the old test, not the drift mode.** The new technique shows the Street Racer was always able to score 1,440, not the 1,192 the old techniques found. Its rear-drive physics is untouched. Against 1,440, front-drive cars average 69% (the bar is 70%), all-wheel drive 64%, and the Starter Coupe 57% (the bar is 60%). Against the old 1,192 every bar still passes. Raising the bonuses is a balance decision, so it's left open.
 
 Before the factor, front-drive cars managed 34-49% of the Street Racer's score and all-wheel-drive cars 34-72%; now they average 83% and 84%. The physics is unchanged: the factor (`DRIFT_DRIVE_FACTOR` in `src/game/Economy.js`) only multiplies the points. The medal targets are unchanged, so the rear-drive cars score exactly what they did. The Muscle Car stays the drift car. Over the 60 s event, every car can reach bronze at this pace. `npm run test:drift` fails if either drivetrain averages under 70% of the Street Racer, if the Starter falls under 60%, or if any car can't reach bronze.
 

@@ -228,11 +228,14 @@ const MUSCLE = car(SPORT_COUPE, {
 const SUPER = car(SPORT_COUPE, {
   id: 'super',
   // Handling: very high grip with downforce, sharp but stable at speed; AWD, so slides are caught quickly.
+  // AWD drift mode: 50/50 normally (launch and grip unchanged), all to the rear in a slide the driver started
+  // (handbrake, then throttle), so it can hold a power drift.
+  awdDriftBias: 1,
   steerAuthority: 1.02,
-  driftHoldAngle: 0.2,
+  driftHoldAngle: 0.24, // was 0.2 when it had no drift mode
   driftAssist: 1.1,
   reverseTopKmh: 40,
-  rearTire: { slideHeatDrop: 0.08, shapeC: 1.3, relaxLength: 0.3 },
+  rearTire: { slideHeatDrop: 0.15, shapeC: 1.3, relaxLength: 0.3 }, // was 0.08: a sliding rear now stays loose enough to hold a power drift
   toughness: 0.85,
   engineLayout: 'mid',
   name: 'Supercar',
@@ -480,10 +483,12 @@ const HYPER = car(SPORT_COUPE, {
   id: 'hyper',
   // Handling: electric torque from standstill, huge grip and downforce; very stable at speed.
   steerAuthority: 1.02,
-  driftHoldAngle: 0.2,
+  // AWD drift mode: 50/50 normally, all to the rear in a slide the driver started.
+  awdDriftBias: 1,
+  driftHoldAngle: 0.24, // was 0.2 when it had no drift mode
   driftAssist: 1.15,
   reverseTopKmh: 40,
-  rearTire: { slideHeatDrop: 0.08, shapeC: 1.3, relaxLength: 0.28 },
+  rearTire: { slideHeatDrop: 0.15, shapeC: 1.3, relaxLength: 0.28 }, // was 0.08: a sliding rear now stays loose enough to hold a power drift
   toughness: 0.8,
   engineLayout: 'mid',
   name: 'Hypercar',
