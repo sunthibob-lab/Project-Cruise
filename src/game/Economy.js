@@ -33,7 +33,8 @@ export function upgradeCostFor(price, level) {
  * scripted technique over 20 s on open tarmac, Easy preset): front-drive 400-585 pts, all-wheel drive
  * 650-860, rear-drive 1,200-2,400 without circling. The physics is unchanged; only the score scales.
  */
-export const DRIFT_DRIVE_FACTOR = { FWD: 2, AWD: 1.5, RWD: 1 };
+// Raised from x2 / x1.5 once power slides showed the Street Racer can score 1,440 (not 1,192) in the drift lab.
+export const DRIFT_DRIVE_FACTOR = { FWD: 2.2, AWD: 1.9, RWD: 1 };
 // AWD cars with a drift mode (cfg.awdDriftBias: Supercar, Hypercar) send their power to the rear in a slide and
 // can hold a power drift like a rear-drive car, so they score like one.
 export const driftFactor = (cfg) => (cfg?.drive === 'AWD' && cfg.awdDriftBias ? 1 : DRIFT_DRIVE_FACTOR[cfg?.drive] ?? 1);

@@ -111,7 +111,7 @@ In menus: arrow keys / D-pad / left stick move, Enter / A select, Esc / B back, 
   - **Downtown Dash** (street race): 2 laps of a 1 km downtown loop against three AI rivals. **Coast Loop GP** (street race): a lap of the 4.3 km Coast Highway against three rivals. Prizes $1,800 / $1,250 / $900 / $250 and $2,000 / $1,400 / $1,000 / $250 by position.
   - **Neon Sprint** (checkpoint race, point to point over the canal) and **Ring Road Time Trial** (a lap of the ring road): gold / silver / bronze times, worked out from each course's ideal time.
   - **Coast Speed Trap**: three speed cameras on the highway; your speeds through them are added up (60 s).
-  - **Ironworks Drift**: 60 s of drift points on the Ironworks streets; a long slide builds a multiplier up to x3, a crash or leaving the district loses the slide in progress. Front-drive cars score x2, and the Sedan, SUV and Pickup (all-wheel drive with no drift mode) x1.5 (see Drift fairness below); the event card and the HUD say so.
+  - **Ironworks Drift**: 60 s of drift points on the Ironworks streets; a long slide builds a multiplier up to x3, a crash or leaving the district loses the slide in progress. Front-drive cars score x2.2, and the Sedan, SUV and Pickup (all-wheel drive with no drift mode) x1.9 (see Drift fairness below); the event card and the HUD say so.
   - **Harbor Courier** (delivery job): a parcel from the harbour to one of nine drop-offs across the city, with GPS and a time limit; pay grows with the distance and the time left, and bumps damage the cargo and cut it.
   - **Rush Hour Dodger** (driving challenge): six near misses with traffic as fast as you can.
   - **Neon tokens**: 40 collectibles spinning above the streets and the highway (gold dots on the minimap), $100 each and $2,500 for the set.
@@ -548,9 +548,9 @@ Drift findings (`npm run test:drift`, headless, open tarmac, using the event's o
 
 Two versions were dropped along the way, both caught by the circling test. A permanent 40/60 rear bias made both cars launch faster (Hypercar 0-100 km/h 3.18 s to 2.72 s), which would change the garage stats. A drift mode with no speed fade let them accelerate while sideways: a Hypercar on Normal circled at 110-190 km/h, and street-style slides scored 3,000-5,000 points in 20 s, twice the Muscle Car.
 
-These two now drift like rear-drive cars, so they lose the x1.5 drift bonus and score x1 (`driftFactor` in `src/game/Economy.js`). On Normal they can still circle for 5,900-8,200 points in 20 s, but their circles are 50-100 m across. The Ironworks Drift zone is a grid of 16 m streets, so no such circle fits (the Street Racer's 35 m one doesn't either).
+These two now drift like rear-drive cars, so they get no drift bonus and score x1 (`driftFactor` in `src/game/Economy.js`). On Normal they can still circle for 5,900-8,200 points in 20 s, but their circles are 50-100 m across. The Ironworks Drift zone is a grid of 16 m streets, so no such circle fits (the Street Racer's 35 m one doesn't either).
 
-**Drift fairness.** Front- and all-wheel-drive cars can't hold a slide on the throttle, so they could hardly score. The best street technique (repeated handbrake turns or long handbrake slides, no circling), 20 s, Easy preset:
+**Drift fairness.** Front- and all-wheel-drive cars can't hold a slide on the throttle, so they could hardly score. The first version of the fix (x2 for front drive, x1.5 for all-wheel drive), with the best street technique (repeated handbrake turns or long handbrake slides, no circling), 20 s, Easy preset:
 
 | Car | Drive | Raw points | x factor | Scored |
 |---|---|---|---|---|
@@ -564,23 +564,23 @@ These two now drift like rear-drive cars, so they lose the x1.5 drift bonus and 
 | Street Racer | RWD | 1,192 | x1 | 1,192 |
 | Muscle Car | RWD | 2,417 | x1 | 2,417 |
 
-With the drift mode and a new street technique in the test, **power slides** (a handbrake kick, then about 2.3 s holding the slide on the throttle, alternating sides), the figures are:
+With the drift mode and a new street technique in the test, **power slides** (a handbrake kick, then about 2.3 s holding the slide on the throttle, alternating sides), the Street Racer turned out to score 1,440, not the 1,192 the old techniques found (its rear-drive physics is untouched). Against that, front-drive cars averaged 69% (the bar is 70%), all-wheel drive 64% and the Starter Coupe 57% (the bar is 60%), so **the bonuses were raised from x2 / x1.5 to x2.2 / x1.9**:
 
 | Car | Drive | Raw points | x factor | Scored | Best technique |
 |---|---|---|---|---|---|
-| Starter Coupe | FWD | 407 | x2 | 814 | long handbrake slides |
-| City Hatch | FWD | 585 | x2 | 1,170 | long handbrake slides |
-| Sport Sedan | AWD | 656 | x1.5 | 984 | long handbrake slides |
+| Starter Coupe | FWD | 407 | x2.2 | 895 | long handbrake slides |
+| City Hatch | FWD | 585 | x2.2 | 1,287 | long handbrake slides |
+| Sport Sedan | AWD | 656 | x1.9 | 1,246 | long handbrake slides |
 | Supercar | AWD, drift mode | 1,126 | x1 | 1,126 | handbrake turns |
 | Hypercar | AWD, drift mode | 1,071 | x1 | 1,071 | handbrake turns |
-| Off-Road SUV | AWD | 408 | x1.5 | 612 | long handbrake slides |
-| Pickup Truck | AWD | 549 | x1.5 | 824 | long handbrake slides |
+| Off-Road SUV | AWD | 408 | x1.9 | 775 | long handbrake slides |
+| Pickup Truck | AWD | 549 | x1.9 | 1,043 | long handbrake slides |
 | Street Racer | RWD | 1,440 | x1 | 1,440 | power slides |
 | Muscle Car | RWD | 2,417 | x1 | 2,417 | handbrake turns |
 
-**`npm run test:drift` fails at the moment, and the cause is the old test, not the drift mode.** The new technique shows the Street Racer was always able to score 1,440, not the 1,192 the old techniques found. Its rear-drive physics is untouched. Against 1,440, front-drive cars average 69% (the bar is 70%), all-wheel drive 64%, and the Starter Coupe 57% (the bar is 60%). Against the old 1,192 every bar still passes. Raising the bonuses is a balance decision, so it's left open.
+Front-drive cars now average 76% of the Street Racer, all-wheel drive 73%, and the Starter 62%, and `npm run test:drift` passes. The x2.2 is set by the Starter (it needs at least x2.12 for 60%); the x1.9 leaves a little margin over the x1.76 the all-wheel-drive average needs. One side effect: the Sport Sedan (x1.9) now outscores the Supercar and Hypercar (x1, drift mode) on the Ironworks streets, by about 10-15%. Those two can still circle for far more where there's room.
 
-Before the factor, front-drive cars managed 34-49% of the Street Racer's score and all-wheel-drive cars 34-72%; now they average 83% and 84%. The physics is unchanged: the factor (`DRIFT_DRIVE_FACTOR` in `src/game/Economy.js`) only multiplies the points. The medal targets are unchanged, so the rear-drive cars score exactly what they did. The Muscle Car stays the drift car. Over the 60 s event, every car can reach bronze at this pace. `npm run test:drift` fails if either drivetrain averages under 70% of the Street Racer, if the Starter falls under 60%, or if any car can't reach bronze.
+Before any factor, front-drive cars managed 34-49% of the Street Racer's score and all-wheel-drive cars 34-72%. The physics is unchanged: the factor (`DRIFT_DRIVE_FACTOR` in `src/game/Economy.js`) only multiplies the points. The medal targets are unchanged, so the rear-drive cars score exactly what they did. The Muscle Car stays the drift car. Over the 60 s event, every car can reach bronze at this pace. `npm run test:drift` fails if either drivetrain averages under 70% of the Street Racer, if the Starter falls under 60%, or if any car can't reach bronze.
 
 **Rush Hour Dodger with the near-miss bot** (6 near misses within 90 s; gold under 35 s, silver 55 s, bronze 90 s):
 
