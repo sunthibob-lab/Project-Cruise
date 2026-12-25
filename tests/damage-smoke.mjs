@@ -27,7 +27,7 @@ const state = () => page.evaluate(() => {
     hudStatus: document.querySelector('.cond-status').textContent,
     dented: dv.movedVertices || 0, crack: dv.cracks.windshield.visible, cracks: Object.entries(dv.cracks).filter(([, m]) => m.visible).map(([k]) => k),
     particles: g.particles.glow.n + g.particles.solid.n, debris: g.debris.items.length, looseWheels: g.debris.wheels.length,
-    hidden: dv.loose.filter((l) => !l.mesh.visible).length, paused: g.paused, garageOpen: g.garage.isOpen,
+    hidden: dv.loose.filter((l) => !l.mesh.visible).length + dv.panelsOff.length, panelsOff: dv.panelsOff, hinge: { ...d.hinge }, paused: g.paused, garageOpen: g.garage.isOpen,
     tiresShown: g.carVisual.wheelPivots.map((w) => w.tire.visible), scratches: d.scratches.length,
     compare: document.querySelector('#repair-compare').classList.contains('show'),
   };
@@ -321,9 +321,47 @@ const acc = await page.evaluate(async () => {
   g.setPlayerCar('starter');
   return out;
 }).catch((e) => ({ error: e.message }));
-check('SUV roof rack: bends with the roof, then comes off as debris', acc.suv?.n > 0 && acc.suv.steps.some((x) => x.moved && !x.hidden) && acc.suv.detached && acc.suv.debris >= acc.suv.n, JSON.stringify(acc.suv ?? acc).slice(0, 300));
+check('SUV roof rack: bends with the roof, then comes off as debris', acc.suv?.n > 0 && acc.suv.steps.some((x) => x.moved && !x.hidden) && acc.suv.detached && acc.suv.debris > 0, JSON.stringify(acc.suv ?? acc).slice(0, 300));
 check('Street Racer wing: bends with the trunk, then comes off as debris', acc.street?.n > 0 && acc.street.steps.some((x) => x.moved && !x.hidden) && acc.street.detached && acc.street.debris > 0, JSON.stringify(acc.street ?? acc).slice(0, 300));
 check('repair puts the roof rack and the wing back', acc.suv?.restored && acc.street?.restored);
+
+// ---- Doors: swing loose, come off as one body in a hard side crash, and go back on ----
+await page.evaluate(() => { const g = window.__cruise; g.repairVehicle(undefined, { compare: false }); g.setPlayerCar('starter'); g.vehicle.damage.onImpact((e) => window.__events.push({ kind: e.kind, dv: e.dv, amount: e.amount })); });
+await page.waitForTimeout(400);
+const swing = await page.evaluate(async () => {
+  const g = window.__cruise, v = g.vehicle, d = v.damage, dv = g.carVisual.damage, W = window.__wall;
+  d.hinge.doorL = 0.7;
+  d.revision++;
+  v.reset(v.position.clone().set(W.origin.x, W.origin.y, W.origin.z), W.yaw + Math.PI);
+  const p = dv.panelBy.doorL, seen = [];
+  v.body.setLinvel({ x: -W.dir.x * 12, y: 0, z: -W.dir.z * 12 }, true);
+  const t0 = g.simTime;
+  while (g.simTime < t0 + 2.5) { v.input.brake = 1; await new Promise((r) => setTimeout(r, 40)); seen.push(p.a); }
+  return { min: Math.min(...seen), max: Math.max(...seen), rot: p.group.rotation.y, others: dv.panels.filter((q) => q.loose).map((q) => q.name), finite: seen.every(Number.isFinite) };
+});
+check('a loose door swings on its hinge with the car (and only that door)', swing.finite && swing.max - swing.min > 0.05 && swing.max < 1.25 && swing.others.join() === 'doorL', JSON.stringify(swing));
+await page.evaluate(() => window.__cruise.repairVehicle(undefined, { compare: false }));
+let doorHits = 0;
+do { await crash(85, 1.6, true); doorHits++; s = await state(); } while (!s.panelsOff.includes('doorL') && doorHits < 4);
+await shot('d12-door-off');
+const door = await page.evaluate(async () => {
+  const g = window.__cruise, dv = g.carVisual.damage;
+  const it = [...g.debris.items].find((q) => q.mass === 20);
+  const out = { off: dv.panelsOff, groupHidden: !dv.panelBy.doorL.group.visible, right: dv.panelBy.doorR.group.visible, body: !!it, pieces: it?.mesh.children.length };
+  if (!it) return out;
+  const t0 = g.simTime, p0 = { ...it.body.translation() };
+  while (g.simTime < t0 + 7) await new Promise((r) => setTimeout(r, 100));
+  const v = it.body.linvel(), t = it.body.translation();
+  return { ...out, speed: Math.hypot(v.x, v.y, v.z), y: t.y - g.vehicle.position.y, moved: Math.hypot(t.x - p0.x, t.z - p0.z) };
+});
+check('hard side crashes tear the door off (within 4 hits)', door.off.includes('doorL') && door.groupHidden && door.right, `${doorHits} hits, off: ${door.off}`);
+check('the door is one rigid body with everything mounted on it, and settles on the ground', door.body && door.pieces >= 3 && door.speed < 0.5 && door.y < 0.6, JSON.stringify(door));
+top = await driveOff(8);
+check('the car still drives without its door', top > 20, `${top} km/h`);
+await page.evaluate(() => window.__cruise.repairVehicle(undefined, { compare: false }));
+await page.waitForTimeout(300);
+s = await state();
+check('repair hangs the door back on', s.panelsOff.length === 0 && s.debris === 0 && s.dented === 0, JSON.stringify(s.panelsOff));
 
 // ---- Frame cost with effects ----
 const ms = await page.evaluate(async () => {

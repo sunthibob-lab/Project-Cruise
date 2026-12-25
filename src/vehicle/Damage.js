@@ -15,6 +15,11 @@ import * as THREE from 'three';
  * car (normalised body space) and a face direction; a hit damages the parts near the contact point, most of
  * all those facing the obstacle. Every part has its own 0..1 value, so repeated hits in one place build up
  * there and a small knock elsewhere stays small. Wheels have their own values and come off at 1.
+ *
+ * PANELS. Doors, hood and trunk lid (or liftgate) also carry a strain on their hinges and latches, separate
+ * from how dented they are: a blow on the panel strains it most, and a severe crash anywhere twists the shell
+ * and strains the others a little. Past `loose` the latch gives and the panel swings; at 1 the hinges tear
+ * and it comes off as a physics object. A loose panel can also be torn off by the wind at high speed.
  */
 
 /**
@@ -54,13 +59,25 @@ export const BREAK = {
   glass: { crack: 0.25, shatter: 0.7 }, // windshield, rear and side windows
   mirror: 0.3, // comes off
   bumper: { loose: 0.45, off: 0.9 },
-  panel: { loose: 0.5 }, // hood / trunk lid buckled up
+  hinge: { loose: 0.42, off: 1 }, // doors, hood, trunk: strain where the latch gives, and where the hinges tear
   // Accessories (only on cars that have them): roof rails / racks / scoops / light bars follow the roof's
   // damage, rear wings and spoilers the trunk's. They bend, then come off as debris.
   roofAcc: { bent: 0.3, off: 0.7 },
   wing: { bent: 0.35, off: 0.8 },
   wheel: 1, // comes off
 };
+/** Hinged panels: [name, anchor and reach like PARTS, main direction of the blow that strains it, share of the damage]. */
+export const PANELS = [
+  ['doorL', [-1, 0.2, -0.05], 0.75, [-1, 0, 0], 1.45],
+  ['doorR', [1, 0.2, -0.05], 0.75, [1, 0, 0], 1.45],
+  ['doorRL', [-1, 0.2, 0.25], 0.75, [-1, 0, 0], 1.45],
+  ['doorRR', [1, 0.2, 0.25], 0.75, [1, 0, 0], 1.45],
+  ['hood', [0, 0.6, -0.85], 0.9, [0, 0.3, -0.95], 0.72],
+  ['trunk', [0, 0.6, 0.9], 0.9, [0, 0.3, 0.95], 0.8],
+];
+export const PANEL_NAMES = PANELS.map((p) => p[0]);
+/** Wind speed (m/s) above which a loose panel starts tearing off. */
+export const TEAR_SPEED = 30;
 const GLASS = new Set(['windshield', 'rearWindow', 'windowL', 'windowR']);
 const LIGHTS = new Set(['headlightL', 'headlightR', 'taillightL', 'taillightR']);
 /** HUD groups: label and the parts in them. */
@@ -106,8 +123,10 @@ const LABELS = {
   sideSkirtL: 'left side skirt', sideSkirtR: 'right side skirt', mirrorL: 'left mirror', mirrorR: 'right mirror',
   windowL: 'left window', windowR: 'right window', windshield: 'windshield', roof: 'roof', rearWindow: 'rear window',
   trunk: 'trunk', fenderRL: 'rear-left fender', fenderRR: 'rear-right fender', taillightL: 'left taillight',
-  taillightR: 'right taillight', rearBumper: 'rear bumper',
+  taillightR: 'right taillight', rearBumper: 'rear bumper', doorRL: 'rear-left door', doorRR: 'rear-right door',
 };
+/** Plain name of a part (for messages). */
+export const partLabel = (name) => (name === 'roofAcc' ? 'roof accessories' : name === 'wing' ? 'rear wing' : LABELS[name] || name);
 const WHEEL_NAMES = ['front-left', 'front-right', 'rear-left', 'rear-right'];
 
 /** What a repair of `state` fixes, worst first, in words (for the before / after screen). */
@@ -120,8 +139,13 @@ export function repairSummary(state, has = () => true) {
   else if ((state.parts?.roof || 0) >= BREAK.roofAcc.bent && has('roofAcc')) out.push([1.5, 'Straightened the roof accessories']);
   if (det.wing && has('wing')) out.push([2.4, 'Refitted the rear wing']);
   else if ((state.parts?.trunk || 0) >= BREAK.wing.bent && has('wing')) out.push([1.5, 'Straightened the rear wing']);
+  for (const name of PANEL_NAMES) {
+    if (!has(name)) continue;
+    if (det[name]) out.push([2.8, `Hung a new ${LABELS[name]}`]);
+    else if ((state.hinge?.[name] || 0) >= BREAK.hinge.loose) out.push([2.2, `Rehung the ${LABELS[name]}`]);
+  }
   for (const [name, v] of Object.entries(state.parts || {})) {
-    if (v < 0.05) continue;
+    if (v < 0.05 || (det[name] && PANEL_NAMES.includes(name))) continue;
     const label = LABELS[name] || name;
     if (det[name]) out.push([2.5, `Replaced the ${label}`]);
     else if (LIGHTS.has(name) && v >= BREAK.light.crack) out.push([2, `Replaced the ${label}`]);
@@ -164,8 +188,9 @@ export class VehicleDamage {
     this.parts = Object.fromEntries(PART_NAMES.map((n) => [n, 0]));
     this.wheels = [0, 0, 0, 0]; // 0..1 per wheel (hub, rim and mounting); 1 = comes off
     this.wheelOff = [false, false, false, false];
-    this.detached = { frontBumper: false, rearBumper: false, mirrorL: false, mirrorR: false, roofAcc: false, wing: false };
-    this.dents = []; // { p:[x,y,z] body space, d:[x,y,z] toward the obstacle, depth, seed }
+    this.hinge = Object.fromEntries(PANEL_NAMES.map((n) => [n, 0])); // 0..1 strain on hinges and latches
+    this.detached = Object.fromEntries(['frontBumper', 'rearBumper', 'mirrorL', 'mirrorR', 'roofAcc', 'wing', ...PANEL_NAMES].map((n) => [n, false]));
+    this.dents = []; // { p:[x,y,z] body space, d:[x,y,z] toward the obstacle, e:[x,y,z] half size of the contact patch, depth, seed }
     this.scratches = []; // { p:[x,y,z], t:[x,y,z] (scrape direction), len, s (strength) }
     // Traffic only: a heavily damaged AI car pulls over (the player's car is never disabled).
     this.failed = false;
@@ -244,6 +269,7 @@ export class VehicleDamage {
     r[k + 2] = dz;
     this.ringIdx = (this.ringIdx + 1) % WINDOW;
     const m = this.sum.length();
+    if (!this.lite) this.windLoad(dt, lv);
 
     if (m > IMPACT_THRESHOLD) {
       if (!this.episode) this.episode = { peak: IMPACT_THRESHOLD, quiet: 0, hits: 0 };
@@ -260,6 +286,39 @@ export class VehicleDamage {
       this.episode.quiet += dt;
       if (this.episode.quiet > 0.25 && m < IMPACT_THRESHOLD * 0.6) this.episode = null;
     }
+  }
+
+  /** Does this car have that panel? (rear doors only on the four-door cars) */
+  hasPanel(name) {
+    return !/^doorR[LR]$/.test(name) || this.cfg.doors === 4;
+  }
+
+  /** Air drag at speed works a loose hood, trunk or door until its hinges tear. */
+  windLoad(dt, lv) {
+    const speed = Math.hypot(lv.x, lv.z);
+    if (speed < TEAR_SPEED) return;
+    for (const name of PANEL_NAMES) {
+      const h = this.hinge[name];
+      if (h < BREAK.hinge.loose || this.detached[name]) continue;
+      this.hinge[name] = Math.min(1, h + dt * 0.05 * (speed / TEAR_SPEED) ** 3 * (name === 'hood' ? 1.6 : name === 'trunk' ? 0.6 : 1));
+      if (this.hinge[name] < BREAK.hinge.off) continue;
+      const ev = { amount: 0, dv: 0, kind: 'tear', broken: [], cracked: [], loose: [], detached: [], wheelsOff: [] };
+      this.detachPanel(name, ev);
+      this.revision++;
+      ev.worldPoint = this.v.position.clone();
+      ev.worldNormal = new THREE.Vector3(lv.x, 0, lv.z).normalize();
+      for (const fn of this.listeners) fn(ev);
+    }
+  }
+
+  /** A panel's hinges gave way: whatever is mounted on it goes with it. */
+  detachPanel(name, ev) {
+    this.hinge[name] = 1;
+    this.detached[name] = true;
+    ev.detached.push(name);
+    if (name === 'doorL') this.detached.mirrorL = true;
+    if (name === 'doorR') this.detached.mirrorR = true;
+    if (name === 'trunk') this.detached.wing = true;
   }
 
   /** Ongoing contact while moving along it (scraping a wall or another car): scratches, no dent. */
@@ -413,7 +472,7 @@ export class VehicleDamage {
       } else if (name.endsWith('Bumper')) {
         if (!this.detached[name] && now >= BREAK.bumper.off) { this.detached[name] = true; ev.detached.push(name); }
         else if (crossed(BREAK.bumper.loose)) ev.loose.push(name);
-      } else if ((name === 'hood' || name === 'trunk') && crossed(BREAK.panel.loose)) ev.loose.push(name);
+      }
       // Accessories carried by this part.
       const acc = name === 'roof' ? 'roofAcc' : name === 'trunk' ? 'wing' : null;
       if (acc) {
@@ -422,15 +481,18 @@ export class VehicleDamage {
       }
     }
 
+    if (!this.lite) this.strainPanels(ev, lo, hi, dirL, amount, ground);
+
     // Wheels near the contact. A blow from the side at the wheel hurts it most (it pushes the wheel in
     // against its mounting); a head-on corner hit less; landings a little.
     c.wheelMounts.forEach((m, i) => {
       if (this.wheelOff[i]) return;
       const d = Math.min(...pts.map((q) => Math.hypot(m[0] - q.x, m[2] - q.z)));
-      const prox = ground ? 0.25 : clamp01(1 - d / 1.1);
+      const severe = Math.max(0, amount - 0.6); // a very heavy crash crumples right back to the wheels
+      const prox = ground ? 0.25 : clamp01(1 - d / (1.1 + severe * 0.55));
       if (prox <= 0) return;
       const lateral = Math.abs(dirL.x);
-      const add = (amount * prox * (ground ? 0.5 : 0.45 + 1.1 * lateral) * 1.25) / Math.max(0.6, this.toughness);
+      const add = (amount * prox * (ground ? 0.5 : 0.6 + 0.95 * lateral + severe * 0.6 * (1 - lateral)) * 1.25) / Math.max(0.6, this.toughness);
       this.wheels[i] = Math.min(1, this.wheels[i] + add);
       if (this.wheels[i] >= BREAK.wheel && !this.lite) {
         this.wheelOff[i] = true;
@@ -441,11 +503,14 @@ export class VehicleDamage {
 
     // Dent for the visuals, merged with a nearby one so repeated hits deepen the same spot.
     if (!ground || amount > 0.08) {
-      const depth = Math.min(0.3, amount * 0.7 + 0.02);
+      const depth = Math.min(0.42, amount * 0.62 + 0.02);
+      const half = [0, 1, 2].map((k) => ((hi[k] - lo[k]) / 2) * [hx, hy, hz][k]);
       const near = this.dents.find((dt) => Math.hypot(dt.p[0] - pL.x, dt.p[1] - pL.y, dt.p[2] - pL.z) < 0.45);
-      if (near) near.depth = Math.min(0.4, near.depth + depth * 0.8);
-      else {
-        this.dents.push({ p: [pL.x, pL.y, pL.z], d: [dirL.x, dirL.y, dirL.z], depth, seed: Math.random() });
+      if (near) {
+        near.depth = Math.min(0.55, near.depth + depth * 0.7);
+        near.e = near.e ? near.e.map((v, k) => Math.max(v, half[k])) : half;
+      } else {
+        this.dents.push({ p: [pL.x, pL.y, pL.z], d: [dirL.x, dirL.y, dirL.z], e: half, depth, seed: Math.random() });
         if (this.dents.length > 40) this.dents.shift();
       }
     }
@@ -456,6 +521,28 @@ export class VehicleDamage {
     this.revision++;
     ev.level = this.level;
     return ev;
+  }
+
+  /** Strain on the hinges and latches of the doors, hood and trunk from one impact. */
+  strainPanels(ev, lo, hi, dirL, amount, ground) {
+    const four = this.cfg.doors === 4;
+    for (const [name, a, reach, n, share] of PANELS) {
+      if (this.detached[name] || !this.hasPanel(name)) continue;
+      const az = four && (name === 'doorL' || name === 'doorR') ? a[2] - 0.12 : a[2];
+      const gap = (k, at) => Math.max(lo[k] - at, 0, at - hi[k]);
+      const wide = a[0] === 0 ? 0.35 : 1;
+      const d = Math.hypot(gap(0, a[0]) * wide, gap(1, a[1]) * 0.4, gap(2, az));
+      const near = d < reach ? 1 - d / reach : 0;
+      const facing = Math.max(0, dirL.x * n[0] + dirL.y * n[1] + dirL.z * n[2]);
+      let add = ground ? 0 : amount * share * near * facing;
+      // The whole shell twists in a severe crash, and a roof landing squeezes the door frames.
+      if (!ground) add += Math.max(0, amount - 0.6) * (a[0] === 0 ? 0.25 : 0.5);
+      if (a[0] !== 0 && dirL.y > 0.5) add += amount * 0.4;
+      if (add <= 0.005) continue;
+      const was = this.hinge[name], now = (this.hinge[name] = Math.min(1, was + add));
+      if (now >= BREAK.hinge.off) this.detachPanel(name, ev);
+      else if (was < BREAK.hinge.loose && now >= BREAK.hinge.loose) ev.loose.push(name);
+    }
   }
 
   /** A scrape along a surface: paint scratches in the direction of travel (no dent). Body-space inputs. */
@@ -473,7 +560,7 @@ export class VehicleDamage {
   // ------------------------------------------------------------------ persistence
   serialize() {
     return JSON.parse(JSON.stringify({
-      parts: this.parts, wheels: this.wheels, wheelOff: this.wheelOff, detached: this.detached,
+      parts: this.parts, wheels: this.wheels, wheelOff: this.wheelOff, hinge: this.hinge, detached: this.detached,
       dents: this.dents, scratches: this.scratches, failed: this.failed, failReason: this.failReason,
     }));
   }
@@ -483,6 +570,7 @@ export class VehicleDamage {
     if (!s.wheelOff) { this.reset(); return; } // a save from the old mechanical model: start clean
     Object.assign(this, JSON.parse(JSON.stringify(s)));
     for (const n of PART_NAMES) this.parts[n] ??= 0;
+    this.hinge = { ...Object.fromEntries(PANEL_NAMES.map((n) => [n, 0])), ...s.hinge }; // (older saves have none)
     this.revision++;
     this.syncWheels();
   }

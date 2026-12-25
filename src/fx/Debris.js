@@ -7,8 +7,8 @@ import { GROUP, groups } from '../physics/PhysicsWorld.js';
  * world only (cars drive through them instead of being damaged or launched by
  * them), live for a while, and the oldest are recycled.
  */
-const MAX = 12;
-const LIFE = 25;
+const MAX = 14;
+const LIFE = 40;
 const MAX_WHEELS = 6;
 const WHEEL_LIFE = 45;
 const _q = new THREE.Quaternion();
@@ -90,57 +90,66 @@ export class Debris {
   }
 
   /**
-   * meshes: the car's part meshes (world transforms are read, then the meshes are hidden).
-   * vel: world velocity of the car; push: extra impulse direction (world, unit).
+   * A part that came off as one rigid body: all its meshes together (a door with its glass, handle and mirror).
+   * meshes: the car's meshes, copied where they are now (the caller hides the originals).
+   * vel: world velocity of the car there; push: direction it is knocked (world, unit).
+   * frame: orientation for its collision box (the car's); mass in kg; spin: how wildly it tumbles.
    */
-  spawn(meshes, vel, push, strength = 1) {
+  spawn(meshes, vel, push, strength = 1, { frame = null, mass = 4, spin = 6, lift = 1.5, frozen = null } = {}) {
     const R = this.physics.RAPIER;
     const world = this.physics.world;
-    for (const src of meshes) {
-      if (!src.visible) continue;
+    const list = meshes.filter((m) => m.visible);
+    if (!list.length) return null;
+    const quat = frame ? frame.clone() : list[0].getWorldQuaternion(new THREE.Quaternion());
+    const inv = quat.clone().invert();
+    const toFrame = new THREE.Matrix4().makeRotationFromQuaternion(inv);
+    const box = new THREE.Box3(), group = new THREE.Group();
+    const copies = list.map((src) => {
       src.updateWorldMatrix(true, false);
-      const pos = new THREE.Vector3(), quat = new THREE.Quaternion(), scl = new THREE.Vector3();
-      src.matrixWorld.decompose(pos, quat, scl);
+      const m = new THREE.Matrix4().multiplyMatrices(toFrame, src.matrixWorld);
       const geo = src.geometry.clone();
+      geo.applyMatrix4(m);
       geo.computeBoundingBox();
-      const bb = geo.boundingBox;
-      const center = bb.getCenter(new THREE.Vector3());
-      geo.translate(-center.x, -center.y, -center.z);
-      const half = bb.getSize(new THREE.Vector3()).multiplyScalar(0.5).multiply(scl);
-      const mesh = new THREE.Mesh(geo, src.material);
-      mesh.castShadow = true;
-      this.scene.add(mesh);
-      pos.add(center.multiply(scl).applyQuaternion(quat));
-      src.visible = false;
-
-      const body = world.createRigidBody(
-        R.RigidBodyDesc.dynamic()
-          .setTranslation(pos.x, pos.y, pos.z)
-          .setRotation({ x: quat.x, y: quat.y, z: quat.z, w: quat.w })
-          .setLinearDamping(0.15)
-          .setAngularDamping(0.4)
-          .setCcdEnabled(true),
-      );
-      const hx = Math.max(0.02, half.x), hy = Math.max(0.02, half.y), hz = Math.max(0.02, half.z);
-      world.createCollider(
-        R.ColliderDesc.cuboid(hx, hy, hz)
-          .setDensity(180) // light plastic / sheet metal
-          .setFriction(0.7)
-          .setRestitution(0.25)
-          .setCollisionGroups(groups(GROUP.PROP, GROUP.STATIC)),
-        body,
-      );
-      const s = 2 + strength * 3;
-      body.setLinvel({ x: vel.x * 0.8 + push.x * s + (Math.random() - 0.5), y: vel.y * 0.5 + 1.5 + Math.random() * 2, z: vel.z * 0.8 + push.z * s + (Math.random() - 0.5) }, true);
-      body.setAngvel({ x: (Math.random() - 0.5) * 12, y: (Math.random() - 0.5) * 12, z: (Math.random() - 0.5) * 12 }, true);
-      this.items.push({ mesh, body, age: 0 });
-      if (this.items.length > MAX) this.remove(this.items.shift());
+      box.union(geo.boundingBox);
+      return new THREE.Mesh(geo, frozen?.(src) || src.material);
+    });
+    const c = box.getCenter(new THREE.Vector3()), half = box.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+    for (const m of copies) {
+      m.position.copy(c).negate();
+      m.castShadow = true;
+      group.add(m);
     }
+    this.scene.add(group);
+    const pos = c.applyQuaternion(quat);
+    const body = world.createRigidBody(
+      R.RigidBodyDesc.dynamic()
+        .setTranslation(pos.x, pos.y, pos.z)
+        .setRotation({ x: quat.x, y: quat.y, z: quat.z, w: quat.w })
+        .setLinearDamping(0.15)
+        .setAngularDamping(0.5)
+        .setCcdEnabled(true),
+    );
+    const hx = Math.max(0.03, half.x), hy = Math.max(0.03, half.y), hz = Math.max(0.03, half.z);
+    world.createCollider(
+      R.ColliderDesc.cuboid(hx, hy, hz)
+        .setMass(mass)
+        .setFriction(0.6)
+        .setRestitution(0.2)
+        .setCollisionGroups(groups(GROUP.PROP, GROUP.STATIC)),
+      body,
+    );
+    const s = 1.6 + strength * 2.6;
+    body.setLinvel({ x: vel.x * 0.85 + push.x * s + (Math.random() - 0.5), y: vel.y * 0.5 + lift + Math.random() * lift, z: vel.z * 0.85 + push.z * s + (Math.random() - 0.5) }, true);
+    body.setAngvel({ x: (Math.random() - 0.5) * spin, y: (Math.random() - 0.5) * spin, z: (Math.random() - 0.5) * spin }, true);
+    const it = { mesh: group, body, age: 0, mass, lastVy: 0 };
+    this.items.push(it);
+    if (this.items.length > MAX) this.remove(this.items.shift());
+    return it;
   }
 
   remove(it) {
     this.scene.remove(it.mesh);
-    if (!it.wheel) it.mesh.geometry.dispose(); // a wheel shares the car's geometry
+    if (!it.wheel) for (const m of it.mesh.children) m.geometry.dispose(); // a wheel shares the car's geometry
     this.physics.world.removeRigidBody(it.body);
   }
 
@@ -157,6 +166,9 @@ export class Debris {
       const r = it.body.rotation();
       it.mesh.position.set(t.x, t.y, t.z);
       it.mesh.quaternion.set(r.x, r.y, r.z, r.w);
+      const vy = it.body.linvel().y;
+      if (it.mass > 8 && it.lastVy < -1.5 && vy > it.lastVy + 1.5 && this.onThud) this.onThud(Math.min(1, -it.lastVy / 7), it.mesh.position);
+      it.lastVy = vy;
     }
     for (let i = this.wheels.length - 1; i >= 0; i--) {
       const it = this.wheels[i];

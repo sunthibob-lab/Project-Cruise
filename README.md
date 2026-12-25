@@ -159,13 +159,14 @@ src/
   vehicle/VehicleConfig.js all tuning values for a car
   vehicle/Cars.js         the nine garage cars: physics configs, nitro, sound, paint colours
   vehicle/CarDesigns.js   the nine original body designs: shell curves, cabin, interior, wheels, lights and trim
-  vehicle/CarBody.js      procedural lofted body, greenhouse (glass, pillars, roof), wheel arches, panels on the surface
+  vehicle/CarBody.js      sculpted body skin, cut into panels with shut gaps; greenhouse (glass, pillars, roof), wheel arches, trim on the surface
+  vehicle/CarPanels.js    what is behind the panels: door frames and cards, engine bay and engine, boot, crash beams
   vehicle/CarParts.js     reflection map, materials, detailed wheels, seats, steering wheel, gauge textures
   vehicle/CarVisual.js    builds a car from its design, driven only by the physics state (lights, signals, wheels)
   vehicle/TurnSignals.js  turn signals and hazards with self-cancelling
   vehicle/Nitro.js        nitro tank, regeneration, overheat lockout
   vehicle/Damage.js       crash detection from real momentum change, per-part body damage, per-wheel damage (looks only)
-  vehicle/DamageVisual.js dents/crumples, scuffs & scratches, broken lights, cracked glass, loose & detached parts, lost wheels
+  vehicle/DamageVisual.js dents/crumples, scuffs & scratches, broken lights, glass per window, panels swinging on hinges and coming off, lost wheels
   vehicle/ratings.js      garage ratings, computed from the measured car-stats.json
   fx/ScreenFX.js          speed lines and nitro vignette (2D overlay)
   fx/Particles.js         pooled sparks, dust, glass, paint chunks, engine smoke (2 draw calls)
@@ -598,7 +599,7 @@ The old bot got 0 and broke its engine. No run broke the engine this time (condi
 
 Every car is an original procedural model (no real-world brands, logos or bought assets), generated in the browser from a few curves per design in `src/vehicle/CarDesigns.js`:
 
-- **Body**: a smooth lofted shell (side-view roof and sill lines, a plan view with rounded nose and tail, a rounded cross-section with tumblehome and fender flares) with real wheel-arch openings, dark arch liners and separate bumper covers. Door, hood and boot shut lines, door handles and side skirts sit on the surface.
+- **Body**: a sculpted skin computed from the design's curves: side-view roof and sill lines, plan view, a ten-knot cross-section with a sharp shoulder crease, a shaped nose and tail, wheel-arch blisters, fender crowns, hood ridges and pressed flanks. The doors (four on the sedan, SUV and pickup), hood, trunk lid or liftgate, and bumpers are cut out of that skin as real panels with gaps between them, folded edges and an inner side. Behind them are door frames, an engine bay with an engine, a boot (an open bed on the pickup) and a crash beam with a radiator.
 - **Glass cabin**: windshield, side and rear windows in tinted, reflective glass, with A, B and C pillars and a painted (or black) roof. The windows are see-through, so the interior shows from outside.
 - **Interior**: dashboard with lit gauges and a centre screen, door cards, centre console with gear lever, bucket or bench seats with headrests (rear seats where the car has them), pedals, and a steering wheel that turns with the steering. The cockpit camera sits in the driver's seat, under the headliner, with the pillars framing the view.
 - **Lights**: headlamps with reflector housings, projector or LED elements and a clear lens; daytime running lights; tail lamps that brighten when braking; a third brake light; reverse lights in reverse; amber turn signals front, rear and on the mirrors (also hazards). Number plates are blank.
@@ -607,17 +608,17 @@ Every car is an original procedural model (no real-world brands, logos or bought
 
 | Car | Look |
 |---|---|
-| Starter Coupe | modern everyday sports coupe: smooth fastback, swept LED headlights, honeycomb intakes, twin exhausts, small boot lip |
-| Street Racer | aggressive: wide fender flares, mesh intakes, carbon splitter, canards and side skirts, hood and fender vents, big rear wing, centre exhausts, red-trimmed bucket seats |
-| Muscle Car | wide body and long hood: full-width grille with twin round lamps, chrome bumper bars, hood scoop, twin racing stripes, ducktail, full-width tail lamps, big rear tyres, tan interior |
-| Supercar | low mid-engine wedge: pointed nose, slim LED lamps, big intakes, side air intakes, engine-cover louvres, rear light bar, diffuser, quad central exhaust, active-style wing, forged wheels |
-| Off-Road SUV | boxy and tall: upright grille, square lamps, black cladding and flares, skid plate, tow hooks, side steps, roof rails and bars, tailgate spare wheel, all-terrain tyres, rear bench |
-| City Hatch | friendly modern hatchback: tall roof, short overhangs, slim swept lamps on a gloss-black band, contrast mirror caps, wrap-around tail lamps, roof spoiler over the hatch glass, teal-trimmed seats |
-| Sport Sedan | four-door saloon: upright chrome-framed grille, slim lamps, deep air dam, chrome window line, four doors with chrome handles, light strip between the tail lamps, quad exhausts, lip spoiler, leather bench |
-| Hypercar | very low with a long tail: thin lamp blades, huge side intakes, splitter with fences, hood duct, glass canopy roof with a scoop, central fin, engine-cover louvres, full-width light blade, high exhausts, swan-neck wing |
-| Pickup Truck | tall square nose with a chrome grille block, square lamps, steel-look bumpers with tow hooks, crew cab, black cladding, side steps, covered load bed with rails, cab-back light bar, tall tail lamps, all-terrain tyres |
+| Starter Coupe | crisp two-door: slim swept lamps with three projectors, wide honeycomb mouth, fog lamps in black corners, creased haunches, one lamp blade across the tail, twin exhausts |
+| Street Racer | wide-body tuner: bolt-on black arches, thin lamps, split mesh mouth, splitter on rods, canards, hood pins and vents, big rear wing, diffuser fins, gold mesh wheels |
+| Muscle Car | long hood and fastback: recessed full-width grille with four round lamps, chrome blade bumpers, twin-nostril shaker scoop, stripes, gills, triple vertical tail lamps in chrome frames, ducktail, V8 |
+| Supercar | mid-engine wedge: high fender crowns, blade lamps, low split intakes, scooped flanks with a floating blade, louvred engine lid, hexagon tail lamps in a mesh panel, high centre exhausts |
+| Off-Road SUV | upright box: black slotted face with round ringed lamps, winch bumper with tow hooks, contrast roof, wide arch lips, steps, roof rack with a light bar, liftgate with the spare wheel |
+| City Hatch | short-nosed hot hatch: rounded lamps with a light ring, triple corner lights, floating black roof, black arch lips, C-shaped tail lamps joined by a black band, roof spoiler |
+| Sport Sedan | long four-door: tall chrome-framed grille with vertical bars, twin-element lamps, chrome window line and handles, L-shaped tail lamps, four exhausts |
+| Hypercar | teardrop canopy: stacked light blades, a keel between two big ducts, very high fender crowns, hollowed doors, exposed carbon engine lid with louvres, long fin, swan-neck wing |
+| Pickup Truck | heavy crew cab: slab grille with a thick chrome crossbar, stacked C-shaped lamps, steel bumpers, a real load bed under a ribbed cover, sports bar with lamps, stamped tailgate |
 
-Size and cost: 38k-52k triangles per car (the all-terrain tread blocks are the largest share), about 50 meshes after merging the static parts per material; a car is built when you pick it, not every frame. Only the player's car (and the garage previews) use these models; AI traffic keeps its cheap instanced models. In the headless software-rendered test browser the garage frame cost went from about 14 ms to 16 ms; that is CPU-side software GL, not a real-GPU number. `npm run test:models` (browser) checks every car's budget, lamps, glass, interior, mirrors, brake / reverse / signal lights, spinning and steering wheels, the steering wheel and the cockpit eye position.
+Size and cost: 101k-142k triangles per car, against 38k-52k before the redesign (the wheels are the largest share, the all-terrain tread most of all), in about 120-170 draw calls with shadows. Race rivals use a lighter mesh of the same designs. A car is built when you pick it, not every frame: about 0.2-0.4 s on the headless test machine. Only the player's car, race rivals and garage previews use these models; AI traffic keeps its cheap instanced ones. Real-GPU frame rates were not measured here. `npm run test:models` (browser) checks every car's budget, lamps, glass, interior, mirrors, brake / reverse / signal lights, spinning and steering wheels, the steering wheel and the cockpit eye position.
 
 ### Nitro
 
@@ -638,26 +639,32 @@ Damage is dealt only when an impact's peak grows, so pushing along a wall can't 
 - Front hits dent the bumper, grille and hood, crack and then break the headlights, and dent the front fenders. Rear hits do the same at the back. Side hits dent the doors, fenders and skirts, crack the side window and knock the mirror off. Landing on the roof caves it in.
 - Repeated hits in the same place deepen the same dent and push that part further. A small knock gives a small local dent, not a damaged-looking car.
 - Roof accessories (the SUV's roof rails and crossbars, the Hypercar's roof scoop, the Pickup's cab light bar) follow the roof: they bend and twist from about 18% roof damage and come off as debris at 70%. Rear wings and spoilers (Street Racer, Supercar, Hypercar, Hatch, SUV) do the same with the trunk, coming off at 80%. Repairs put them back.
-- Thresholds: lights crack at 30% and break at 60%; glass cracks at 25% and shatters at 70%; a mirror comes off at 30%; a bumper hangs loose at 45% and comes off at 90%; the hood and trunk lid buckle up in the middle from 25%, more as the damage grows. A severe hit also flexes the shell enough to crack the glass at that end or side.
+- Thresholds: lights crack at 30% and break at 60%; glass cracks at 25% and shatters at 70%; a mirror comes off at 30%; a bumper hangs loose at 45% and comes off at 90%; the hood and trunk lid fold up in the middle from 20%, more as the damage grows. A severe hit also flexes the shell enough to crack the glass at that end or side.
 
 The HUD condition panel shows the overall %, Front / Sides / Rear / Roof and the wheels left (4/4). Levels: Good, Dented, Badly damaged, Wrecked. They are labels only: every level drives the same.
 
-**Detachable wheels.** A side hit near a wheel damages that wheel. A post at the wheel does more to it than a whole-side wall hit, which shares the energy between the front and rear wheels. At 100% the wheel comes off:
+**Doors, hood and trunk come off.** Each has a strain on its hinges and latch, separate from its dents. A blow on the panel strains it most; a severe crash anywhere twists the shell and strains the others a little; a roof landing squeezes the door frames.
+- At 42% the latch gives and the panel swings on its hinges, moved by the car's own acceleration and the wind: doors fly open when you brake or turn, the hood flutters (kept low enough to see over).
+- At 100% the hinges tear and it comes off as one rigid body with everything mounted on it (a door is about 20 kg, with its glass, handle and mirror), tumbles and settles on the road. What was behind it shows: the cabin, the engine, the boot.
+- Measured with the Starter Coupe: a 40 km/h side hit on a wall only dents the door, 60 leaves it swinging, 80 tears it off, and three hits at 40-45 also do it. Head-on, the hood springs open at about 80 km/h and comes off at about 110. Above 108 km/h the wind slowly tears a loose panel off.
+- Race rivals lose their parts the same way.
+
+**Detachable wheels.** A side hit near a wheel damages that wheel. A post at the wheel does more to it than a whole-side wall hit, which shares the energy between the front and rear wheels. Very heavy head-on and rear crashes crumple right back to the wheels at that end. At 100% the wheel comes off:
 - Its tyre and rim become a separate Rapier rigid body: a 20 kg rounded cylinder of the wheel's size. It keeps the car's velocity at that corner and the wheel's spin, and gets knocked away from the hit.
 - It bounces (with a thud), rolls, slows from rolling resistance, wobbles and falls over. It collides with the world, not with cars, so it can't launch anything. A cap on the bounce speed stops a wheel that lands on its edge from hopping metres into the air.
 - The brake disc and caliper stay on the car and it rides on the hub: that corner's contact radius drops to 72% with full grip, so it sits lower and the hub grinds the road with sparks. It still drives and steers. The tests drive a car with a wheel missing from 0 to 60 km/h within 1.3x of the normal time (4.7 s against 4.4 s, from the drag) and turn it both ways without it rolling over.
 
-**What you see.** Every body mesh is subdivided and dented at the real impact points, with crumple noise. You also get:
-- Scuffed paint round the dents, and scratch decals along scrapes.
-- A buckled hood and trunk lid, and a caved-in roof.
+**What you see.** Each impact presses the real panels in to where the obstacle ended up. The contact patch gives the shape: a wall flattens the whole face, a post cuts a V. The metal behind it is squeezed over a crumple length and folds like an accordion, together with the structure under it; the passenger cell gives far less. You also get:
+- Paint scraped toward bare metal where it rubbed, only there, and scratch decals along scrapes (they stay on the door when it swings).
+- A folded hood and trunk lid, and a caved-in roof.
 - Cracked (dimmer), then broken (dark) headlights and taillights, per side.
-- A cracked, then shattered windshield, rear window and side windows (overlays, also visible from the cockpit).
-- Mirrors that fold and then come off; bumpers that hang loose and then come off. Detached parts fly off as rigid-body debris that tumbles and settles.
+- Glass per window: cracks first (also visible from the cockpit); then side and rear glass falls out leaving shards in the frame, while the laminated windshield stays in, crazed.
+- Mirrors that fold and then come off; bumpers that hang loose and then come off. Detached parts fly off as rigid-body debris, one body per part, that tumbles and settles.
 - Cambered wheels after a hit, and a bare hub where a wheel came off.
 
 Impacts give camera shake scaled to the impact, a crunch and metal-ring sound, sparks off walls and poles, dust, glass, paint chunks, glass tinkle, a snap and clang when a wheel comes off, scraping sounds and sparks along walls, and gamepad rumble. The deformation is visual only: the car's physics collider is a separate box that keeps its shape. Traffic cars take body damage the same way (no wheel loss). A badly wrecked traffic car is stopped by its AI and towed away out of sight.
 
-**Repairs** are free in three places: a repair shop bay, the pause menu (Repair vehicle, which shows the current %), and the garage (each car's condition and a Repair button). A repair restores every panel, light, window, mirror, bumper and wheel, removes the scratches and dents, and clears the debris and loose wheels. A REPAIRED screen then shows a before and an after snapshot of the car side by side, with the list of what was fixed. Damage is kept per car for the session: swap cars and come back, and the dents are still there.
+**Repairs** are free in three places: a repair shop bay, the pause menu (Repair vehicle, which shows the current %), and the garage (each car's condition and a Repair button). A repair restores every panel, door, light, window, mirror, bumper and wheel, removes the scratches and dents, and clears the debris and loose wheels. A REPAIRED screen then shows a before and an after snapshot of the car side by side, with the list of what was fixed. Damage is kept per car for the session: swap cars and come back, and the dents are still there.
 
 ## Traffic AI
 

@@ -1,4 +1,4 @@
-import { repairSummary } from '../vehicle/Damage.js';
+import { repairSummary, partLabel, PANEL_NAMES } from '../vehicle/Damage.js';
 import { snapshot, carCamera, RepairCompare } from '../ui/RepairCompare.js';
 import * as THREE from 'three';
 import { PhysicsWorld } from '../physics/PhysicsWorld.js';
@@ -454,6 +454,12 @@ export class Game {
       this.audio.scrape(Math.min(1, ev.scrape / 20));
       return;
     }
+    if (ev.kind === 'tear') {
+      // The wind took a loose panel.
+      this.spawnParts(this.carVisual, v, ev);
+      this.hud.showToast(`The wind tore off the ${partLabel(ev.detached[0])}!`);
+      return;
+    }
     const severity = Math.min(1, Math.max(0, (ev.dv - 1.6) / 16));
     const away = ev.worldNormal.clone().negate(); // from the obstacle back toward the car
     if (ev.first || ev.amount > 0.02) {
@@ -476,27 +482,64 @@ export class Game {
       this.audio.glass(Math.min(1, 0.4 + glass.length * 0.25));
     }
     if (ev.amount > 0) this.hud.flashCondition();
-    // Parts that came off become real debris (rigid bodies that tumble and settle).
-    for (const name of ev.detached) {
-      const meshes = this.carVisual.damage.detachedMeshes(name);
-      const push = name.startsWith('mirror') ? new THREE.Vector3(name === 'mirrorL' ? -1 : 1, 0, 0).applyQuaternion(v.quaternion) : away;
-      this.debris.spawn(meshes, base, push, severity);
+    this.spawnParts(this.carVisual, v, ev);
+    const big = ev.detached.filter((n) => PANEL_NAMES.includes(n) || n === 'roofAcc' || n === 'wing');
+    if (big.length) this.hud.showToast(`Lost ${big.length > 1 ? `${big.length} panels` : `the ${partLabel(big[0])}`}! · repair at a garage`);
+    else {
+      const open = ev.loose.filter((n) => PANEL_NAMES.includes(n));
+      if (open.length) this.hud.showToast(`The ${partLabel(open[0])} came loose`);
     }
     for (const i of ev.wheelsOff) {
-      this.debris.spawnWheel(this.carVisual, i, v, away, severity);
-      this.audio.wheelOff(severity);
-      this.particles.sparks(this.carVisual.wheelWorldPosition(i), away, base, 0.8);
-      this.particles.chunks(this.carVisual.wheelWorldPosition(i), away, base, 0x222222, 10);
       this.hud.showToast(`Lost a wheel! (${['front left', 'front right', 'rear left', 'rear right'][i]}) · still drivable · repair at a garage`);
     }
     // Status changes (cosmetic).
     const key = v.damage.level.key;
     const order = ['good', 'moderate', 'severe', 'critical'];
-    if (order.indexOf(key) > order.indexOf(this.lastLevel) && !ev.wheelsOff.length) {
+    if (order.indexOf(key) > order.indexOf(this.lastLevel) && !ev.wheelsOff.length && !big.length) {
       const msg = { moderate: 'Dented — repair at a garage', severe: 'Badly damaged — repair at a garage', critical: 'Wrecked bodywork — still drivable' }[key];
       if (msg) this.hud.showToast(msg);
     }
     this.lastLevel = key;
+  }
+
+  /**
+   * Parts and wheels that came off in a crash become real debris: rigid bodies that keep the car's speed, tumble
+   * and settle on the road. Used for the player's car and the race rivals.
+   */
+  spawnParts(visual, vehicle, ev) {
+    if (!ev.detached.length && !ev.wheelsOff.length) return;
+    const lv = vehicle.body.linvel(), av = vehicle.body.angvel();
+    const severity = Math.min(1, Math.max(0, (ev.dv - 1.6) / 16));
+    const away = ev.worldNormal.clone().negate();
+    const dv = visual.damage;
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(vehicle.quaternion);
+    // Small pieces first: a mirror knocked off its door flies on its own.
+    const order = [...ev.detached].sort((a, b) => PANEL_NAMES.includes(a) - PANEL_NAMES.includes(b));
+    for (const name of order) {
+      const meshes = dv.detachedMeshes(name);
+      if (!meshes.length) continue;
+      const side = /L$/.test(name) ? -1 : /R$/.test(name) ? 1 : 0;
+      const push = side ? right.clone().multiplyScalar(side * (name.startsWith('mirror') ? 1 : 0.8)).addScaledVector(away, 0.5) : away;
+      const c = meshes[0].getWorldPosition(new THREE.Vector3()).sub(vehicle.position);
+      const vel = new THREE.Vector3(av.x, av.y, av.z).cross(c).add(lv);
+      const door = name.startsWith('door'), lid = name === 'hood' || name === 'trunk';
+      this.debris.spawn(meshes, vel, push, severity, {
+        frame: vehicle.quaternion,
+        mass: door ? 20 : lid ? 14 : name.endsWith('Bumper') ? 9 : name.startsWith('mirror') ? 1.2 : 8,
+        spin: name.startsWith('mirror') ? 12 : ev.kind === 'tear' ? 7 : 5,
+        lift: ev.kind === 'tear' ? 3.5 : lid ? 2 : 1.2,
+        frozen: (m) => dv.deadLight(m), // a lamp on a lost bumper goes dark
+      });
+      dv.hide(name);
+      if (door || lid) this.audio.wheelOff(Math.max(0.3, severity) * 0.7);
+    }
+    for (const i of ev.wheelsOff) {
+      const at = visual.wheelWorldPosition(i);
+      this.debris.spawnWheel(visual, i, vehicle, away, severity);
+      this.audio.wheelOff(severity);
+      this.particles.sparks(at, away, lv, 0.8);
+      this.particles.chunks(at, away, lv, 0x222222, 10);
+    }
   }
 
   driveFromGarage(id, color, mode) {

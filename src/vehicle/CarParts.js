@@ -186,6 +186,11 @@ export function makeMaterials(color, design) {
     lens: phys({ color: 0xffffff, roughness: 0.02, metalness: 0, transparent: true, opacity: 0.18, envMapIntensity: 1.6, depthWrite: false }),
     grille: std({ color: 0xffffff, map: grilleMap, roughness: 0.6, metalness: 0.3 }),
     plate: std({ color: 0xe9e9e4, roughness: 0.6, metalness: 0 }),
+    jamb: phys({ color, roughness: 0.45, metalness: PAINT.metalness, envMapIntensity: 0.6, side: THREE.DoubleSide }), // painted metal inside the openings
+    card: std({ color: it.trim ?? 0x2a2b30, roughness: 0.85, envMap: null }), // inside of the doors
+    well: std({ color: 0x1b1d21, roughness: 0.75, metalness: 0.2, envMapIntensity: 0.4, side: THREE.DoubleSide }), // engine bay, boot
+    engine: std({ color: it.engine ?? 0xa32018, roughness: 0.45, metalness: 0.3 }),
+    under: std({ color: 0x4a4e55, roughness: 0.7, metalness: 0.5, envMapIntensity: 0.5 }), // underside of the lids
     liner: std({ color: it.headliner ?? 0x8a8c90, roughness: 1, envMap: null }),
     cabin: std({ color: it.trim ?? 0x2a2b30, roughness: 0.8, envMap: null }),
     seat: std({ color: it.seat ?? 0x232428, roughness: 0.8, envMap: null }),
@@ -253,7 +258,7 @@ export function wheelGeometry(style, r, w, opts = {}) {
   const prof = opts.profile ?? 0.32;
   const rr = r * (1 - prof); // rim radius
   const hw = w / 2;
-  const seg = 30;
+  const seg = opts.seg ?? 56;
   // ---- Tyre: rounded shoulders, sidewall bulge, two shallow tread grooves ----
   const sh = Math.min(0.035, r * 0.1);
   const tp = [
@@ -284,7 +289,7 @@ export function wheelGeometry(style, r, w, opts = {}) {
   const disc = [];
   // brake disc with hat (inside the rim, spins with the wheel)
   const dr = rr * 0.78;
-  disc.push(lathe([[dr * 0.45, -0.016], [dr, -0.016], [dr, 0.012], [dr * 0.45, 0.012]], 28).translate(face - 0.075, 0, 0));
+  disc.push(lathe([[dr * 0.45, -0.016], [dr, -0.016], [dr, 0.012], [dr * 0.45, 0.012]], 40).translate(face - 0.075, 0, 0));
   dark.push(axleCyl(dr * 0.46, 0.05, 16).translate(face - 0.05, 0, 0));
   const hubR = rr * 0.2;
   const lug = (n, pr) => {

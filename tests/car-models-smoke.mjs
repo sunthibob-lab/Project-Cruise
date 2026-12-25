@@ -55,7 +55,7 @@ for (const id of ids) {
   });
   s.swapMs = buildMs;
   stats[id] = s;
-  check(`${id}: built within the polygon budget (< 60k triangles)`, s.tris > 15000 && s.tris < 60000, `${s.tris} triangles`);
+  check(`${id}: built detailed, within the polygon budget (80k-160k triangles)`, s.tris > 80000 && s.tris < 160000, `${s.tris} triangles`);
   check(`${id}: lamps, mirrors, glass and interior present`, s.heads >= 2 && s.tails >= 2 && s.mirrors >= 6 && s.glass && s.interior >= 8 && s.wheels === 4,
     `heads ${s.heads} tails ${s.tails} mirror parts ${s.mirrors} interior ${s.interior}`);
   check(`${id}: brake lights brighten when braking, reverse lights in reverse`, s.brakeOn && s.brakeOff && s.reverseOn);

@@ -245,7 +245,8 @@ export class EventManager {
       });
       d.track_(veh.position);
       if (T.closed && d.s > T.length / 2) d.lap = -1;
-      const visual = new CarVisual(veh, RIVALS[i % 3].color);
+      const visual = new CarVisual(veh, RIVALS[i % 3].color, null, { detail: 0.6 }); // up to three rivals on screen: a lighter mesh
+      veh.damage.onImpact((ev) => g.spawnParts(visual, veh, ev));
       g.scene.add(visual.group);
       const agent = { vehicle: veh, halfLength: cfg.chassisHalfExtents[2], halfWidth: cfg.chassisHalfExtents[0], isPlayer: false, vel: null, lite: false };
       g.traffic.agents.push(agent);

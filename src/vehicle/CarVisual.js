@@ -6,7 +6,8 @@ import { DamageVisual } from './DamageVisual.js';
 const SHUT_W = 0.009;
 import { DESIGNS } from './CarDesigns.js';
 import { restHeight } from './Cars.js';
-import { circle, rrect, BodyShape, stations, buildBodyShell, buildGreenhouse, buildSubPanel, surfacePatch, ribbon, GeoBuilder, offsetGeo } from './CarBody.js';
+import { circle, rrect, BodyShape, S_BELT, buildShell, buildGreenhouse, buildSubPanel, archLip, ringParams, innerSkin, surfacePatch, ribbon, GeoBuilder, offsetGeo, weld } from './CarBody.js';
+import { doorJamb, doorCard, engine, bay, crashStructure } from './CarPanels.js';
 import {
   makeMaterials, wheelGeometry, caliperGeometry, seatGeometry, steeringWheelGeometry, rbox, gaugeTexture, screenTexture,
   WHEEL_STYLES, WHEEL_FINISHES, initCarEnvironment, mergeParts, PAINT,
@@ -16,6 +17,7 @@ export { WHEEL_STYLES, WHEEL_FINISHES, initCarEnvironment };
 
 const DIRT_COLOR = new THREE.Color(0x6b5a44);
 const lerp = (a, b, t) => a + (b - a) * t;
+const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
 
 /** Side-profile extrusion (still used by the instanced traffic models). */
 export function extrudeProfile(points, width, bevel = 0.04) {
@@ -105,10 +107,16 @@ class ExhaustFlames {
  * body design (CarDesigns.js) and the physics config, then driven purely by the physics
  * state: interpolated body transform, suspension length, wheel spin and steer, brake,
  * reverse gear and turn-signal state. Without a vehicle it shows a static pose.
+ *
+ * The skin is cut into real panels (this.panels): doors, hood, trunk lid or liftgate, and bumper covers. Each is
+ * a group placed at its hinge, with everything mounted on it, so the damage system can swing it open or
+ * knock it off; door frames, the engine bay, the boot and the crash beams are modelled behind them.
+ * detail (0..1) scales the mesh density (race rivals use a lighter version).
  */
 export class CarVisual {
-  constructor(vehicle, color = 0xd8342c, cfgOverride = null) {
+  constructor(vehicle, color = 0xd8342c, cfgOverride = null, { detail = 1 } = {}) {
     this.vehicle = vehicle;
+    this.detail = detail;
     const cfg = (this.cfg = cfgOverride || vehicle.cfg);
     const D = DESIGNS[cfg.design || 'coupe'];
     this.group = new THREE.Group();
@@ -128,10 +136,29 @@ export class CarVisual {
     const shape = (this.shape = new BodyShape(D.body, wheels));
     const arches = wheels.map((w) => ({ f: w.f, y: w.y, R: w.r + (D.archGap ?? 0.05), xIn: w.x - w.w / 2 - 0.07 }));
     const cab = D.cabin;
-    const extra = [cab.a, cab.rf, cab.rr, cab.c, cab.sideGlassEnd ?? cab.c + 0.3, cab.sideGlassStart ?? cab.a - 0.02];
-    for (const fb of cab.bPillars || []) extra.push(fb - (cab.bWidth ?? 0.09) / 2, fb + (cab.bWidth ?? 0.09) / 2);
-    const fs = stations(shape, D.body.stations ?? 76, extra);
-    const sOpen = D.body.sOpen ?? 0.72;
+    const sOpen = S_BELT;
+    // ---- Panel cuts ----
+    const front = shape.front, rear = shape.rear;
+    const PD = D.panels || {};
+    const S_SILL = PD.sill ?? 0.2;
+    const doorSpans = PD.doors || [{ g0: cab.bPillars?.[0] ?? -0.4, g1: cab.a - 0.06 }];
+    const hoodSpan = { g0: cab.a + 0.05, g1: front - 0.3, ...PD.hood };
+    const gateG = PD.gate ? shape.stationAtWidth(PD.gate.w ?? 0.82, -1) : null;
+    const trunkSpan = PD.gate ? { g0: rear, g1: gateG } : { g0: rear + 0.14, g1: cab.c - 0.05, ...PD.trunk };
+    const sBF = shape.sAtHeight(front - 0.02, PD.bumperF ?? 0), sBR = shape.sAtHeight(rear + 0.02, PD.bumperR ?? 0);
+    const gBF = arches[0].f + arches[0].R + 0.05, gBR = arches[1].f - arches[1].R - 0.05;
+    const S_LID = S_BELT + 0.012;
+    const cuts = [{ name: 'under', g0: rear, g1: front, s0: 0, s1: 0.08, flush: true }, { name: 'frontBumper', g0: gBF, g1: front, s0: 0, s1: sBF }, { name: 'rearBumper', g0: rear, g1: gBR, s0: 0, s1: sBR }];
+    if (hoodSpan.g1 > hoodSpan.g0 + 0.2) cuts.push({ name: 'hood', ...hoodSpan, s0: S_LID, s1: 1, hem: 0.028 });
+    if (trunkSpan.g1 > trunkSpan.g0 + 0.1 || PD.gate) cuts.push({ name: 'trunk', ...trunkSpan, s0: PD.gate ? sBR : S_LID, s1: 1, hem: PD.gate ? 0.06 : 0.028 });
+    doorSpans.forEach((d, i) => { for (const sd of [1, -1]) cuts.push({ name: `door${i ? 'R' : ''}${sd < 0 ? 'L' : 'R'}`, ...d, s0: S_SILL, s1: S_BELT, side: sd, hem: 0.075 }); });
+
+    const extra = [cab.a, cab.rf, cab.rr, cab.c, cab.sideGlassEnd ?? cab.c + 0.3, cab.sideGlassStart ?? cab.a - 0.02, cab.a - 0.05, cab.rf + 0.035, cab.rr - 0.035, cab.c + 0.02, cab.c + 0.04, gBF, gBR];
+    for (const c of cuts) if (!c.flush) extra.push(c.g0, c.g1);
+    for (const fb of cab.bPillars || []) extra.push(fb - (cab.bWidth ?? 0.07) / 2, fb + (cab.bWidth ?? 0.07) / 2);
+    const uniq = [...new Set(extra)].sort((x, y) => x - y).filter((g, i, l) => i === 0 || g - l[i - 1] > 1e-9);
+    const fs = shape.stations((D.body.step ?? 0.034) / detail, uniq, 0.06 / detail);
+    const ss = ringParams(detail, [S_SILL, S_BELT, S_LID, sBF, sBR].filter((v, i, l) => l.indexOf(v) === i));
 
     const parts = (this.parts = { details: [], mirrors: [], heads: [], tails: [], roofAcc: [], wing: [], windshield: null });
     this.indicatorMats = { L: indicatorMat(), R: indicatorMat() };
@@ -151,7 +178,6 @@ export class CarVisual {
       const me = new THREE.Mesh(geo, matOf(mat));
       me.position.copy(c);
       me.castShadow = shadow;
-      me.userData.noTessellate = true;
       parent.add(me);
       if (list === 'details') parts.details.push(me);
       else if (list === 'heads') parts.heads.push(me);
@@ -162,66 +188,134 @@ export class CarVisual {
       return me;
     };
 
-    // ---- Shell ----
-    const shell = mesh(buildBodyShell(shape, { fs, sOpen, cabin: [cab.c, cab.a], arches }), 'paint', { shadow: true });
-    shell.receiveShadow = true;
-    const gh = (this.greenhouse = buildGreenhouse(shape, cab, fs, sOpen));
-    this.cabin = gh.glass ? mesh(gh.glass, 'glass') : new THREE.Group();
+    // ---- Shell and panels ----
+    this.panels = {};
+    const addPanel = (name, kind, hinge, opts = {}) => {
+      const group = new THREE.Group();
+      group.position.copy(hinge);
+      this.body.add(group);
+      return (this.panels[name] = { name, kind, group, hinge: hinge.clone(), ...opts });
+    };
+    const toPanel = (me, name) => {
+      const pn = this.panels[name];
+      if (!pn) return me;
+      pn.group.add(me);
+      me.position.sub(pn.hinge);
+      return me;
+    };
+    const vec = (p, sd = 1) => new THREE.Vector3(sd * p[0], p[1], -p[2]);
+    const pieces = buildShell(shape, { gs: fs, ss, cabin: [cab.c, cab.a], arches, panels: cuts });
+    const structure = [];
+    if (pieces.frontBumper) structure.push(...crashStructure(shape, pieces.frontBumper, 1, lerp(shape.bottom(front - 0.1), PD.bumperF ?? 0, 0.62)));
+    if (pieces.rearBumper) structure.push(...crashStructure(shape, pieces.rearBumper, -1, lerp(shape.bottom(rear + 0.1), PD.bumperR ?? 0, 0.62)));
+    const wellX = arches[0].xIn - 0.02;
+    const lidMat = { hood: 'paint', trunk: PD.trunkMat || 'paint' };
+    if (pieces.hood) {
+      const fl = shape.point(hoodSpan.g0, S_BELT)[1] - (PD.bayDepth ?? 0.42);
+      structure.push(...bay(shape, { ...hoodSpan, floorY: fl, xIn: wellX }));
+      const mid = (hoodSpan.g0 + hoodSpan.g1) / 2 - 0.05;
+      if (PD.engine !== 'rear') structure.push(...engine({ f: mid, y: fl, w: wellX * 1.9, d: Math.min(0.85, (hoodSpan.g1 - hoodSpan.g0) * 0.7), h: PD.engineH ?? 0.27, style: PD.engine || 'inline' }));
+      else structure.push({ geo: rbox(wellX * 1.5, 0.1, 0.4, 0.03, 2).translate(0, fl + 0.05, -mid), mat: 'card' });
+    }
+    if (pieces.trunk && !PD.gate) {
+      const fl = shape.point(trunkSpan.g1, S_BELT)[1] - (PD.bootDepth ?? 0.4);
+      structure.push(...bay(shape, { ...trunkSpan, floorY: fl, xIn: Math.min(PD.bedX ?? 9, arches[1].xIn - 0.02), mat: PD.bedMat || 'well', brace: false, lip: PD.bedX ? 0.02 : 0.06 }));
+      if (PD.engine === 'rear') structure.push(...engine({ f: (trunkSpan.g0 + trunkSpan.g1) / 2 + 0.1, y: fl, w: 0.7, d: Math.min(0.8, (trunkSpan.g1 - trunkSpan.g0) * 0.7), h: PD.engineH ?? 0.3, style: 'v8' }));
+    }
+    const gh = (this.greenhouse = buildGreenhouse(shape, cab, fs, sOpen, { doors: doorSpans, gate: !!PD.gate, detail }));
+
+    // Hinges: doors at their front edge, hood at the windshield, trunk lid at the rear glass, liftgate at the roof.
+    const innerX = (f) => gh.section(clampN(f, cab.c + 0.02, cab.a - 0.02)).base[0] - 0.09;
+    doorSpans.forEach((d, i) => {
+      for (const sd of [1, -1]) {
+        const name = `door${i ? 'R' : ''}${sd < 0 ? 'L' : 'R'}`;
+        if (!pieces[name]) continue;
+        const h = shape.point(d.g1, 0.5);
+        addPanel(name, 'door', vec([h[0] - 0.03, h[1], h[2]], sd), { side: sd, length: d.g1 - d.g0, span: d });
+        for (const j of doorJamb(shape, { ...d, s0: S_SILL, s1: S_BELT, floorY: D.interior.floorY, inner: innerX, side: sd })) structure.push(j);
+      }
+    });
+    if (pieces.hood) addPanel('hood', 'hood', vec([0, shape.point(hoodSpan.g0, S_LID)[1], hoodSpan.g0]), { length: hoodSpan.g1 - hoodSpan.g0, span: hoodSpan });
+    if (pieces.trunk) {
+      if (PD.gate) addPanel('trunk', 'gate', new THREE.Vector3(0, gh.roofY(cab.rr), -cab.rr), { length: 1, span: trunkSpan });
+      else addPanel('trunk', PD.trunkKind || 'trunk', vec([0, shape.point(trunkSpan.g1, S_LID)[1], trunkSpan.g1]), { length: trunkSpan.g1 - trunkSpan.g0, span: trunkSpan });
+    }
+    if (pieces.frontBumper) addPanel('frontBumper', 'bumper', new THREE.Vector3(0, lerp(shape.bottom(front - 0.1), PD.bumperF ?? 0, 0.5), -(front - 0.15)), { dir: 1, top: PD.bumperF ?? 0, g: gBF });
+    if (pieces.rearBumper) addPanel('rearBumper', 'bumper', new THREE.Vector3(0, lerp(shape.bottom(rear + 0.1), PD.bumperR ?? 0, 0.5), -(rear + 0.15)), { dir: -1, top: PD.bumperR ?? 0, g: gBR });
+
+    for (const [name, geo] of Object.entries(pieces)) {
+      if (name === 'body') { mesh(geo, 'paint', { shadow: true }).receiveShadow = true; continue; }
+      if (name === 'under') { mesh(geo, 'dark', { shadow: true }); continue; }
+      if (name.endsWith('#edge')) { toPanel(mesh(geo, 'well'), name.slice(0, -5)); continue; } // the body's own edges stay on the body
+      const back = name.startsWith('door') ? doorCard(geo, 0.075) : name === 'hood' || name === 'trunk' ? [{ geo: innerSkin(geo, 0.027), mat: 'under' }] : [];
+      const mat = name === 'frontBumper' ? PD.bumperMat || 'paint' : name === 'rearBumper' ? PD.bumperMatR || PD.bumperMat || 'paint' : lidMat[name] || 'paint';
+      const me = toPanel(mesh(geo, mat, { shadow: true }), name);
+      me.receiveShadow = true;
+      this.panels[name].skin = me;
+      for (const it of back) toPanel(mesh(it.geo, it.mat), name);
+    }
+    for (const it of structure) mesh(it.geo, it.mat);
+
+    // Glass: one mesh per window. Door glass and its seal belong to the door, the tail glass to a liftgate.
+    parts.panes = [];
+    for (const pane of gh.panes) {
+      const me = mesh(pane.geo, 'glass');
+      const door = pane.door >= 0 ? `door${pane.door ? 'R' : ''}${pane.side < 0 ? 'L' : 'R'}` : null;
+      if (door) toPanel(me, door);
+      else if (pane.name === 'rearWindow' && PD.gate) toPanel(me, 'trunk');
+      parts.panes.push({ name: pane.name, mesh: me, side: pane.side, door });
+    }
+    for (const bl of gh.belts) toPanel(mesh(bl.geo, 'trim'), `door${bl.door ? 'R' : ''}${bl.side < 0 ? 'L' : 'R'}`);
+    this.cabin = parts.panes.find((x) => x.name === 'windshield')?.mesh || new THREE.Group();
     if (gh.paint) mesh(gh.paint, 'paint', { shadow: true });
+    if (gh.accent) mesh(gh.accent, 'accent', { shadow: true });
     if (gh.trim) mesh(gh.trim, 'trim', { shadow: true });
+    if (gh.dark) mesh(gh.dark, 'dark', { shadow: true });
+    if (gh.gatePaint) toPanel(mesh(gh.gatePaint, 'paint', { shadow: true }), 'trunk');
+    if (gh.gateTrim) toPanel(mesh(gh.gateTrim, 'trim'), 'trunk');
     if (gh.roofglass) mesh(gh.roofglass, 'roofglass', { shadow: true });
     if (gh.liner) this.liner = mesh(gh.liner, 'liner');
     parts.windshield = gh.windshield;
-    parts.glass = { windshield: gh.windshield, rearWindow: gh.rearWindow || null, windowL: gh.sideWindow(-1), windowR: gh.sideWindow(1) };
+    const shellMeshes = new Set(this.body.children);
 
     // Arch liners (dark wheel wells) and lips.
     for (const a of arches) {
       const xOut = shape.spec.hw + 0.12;
       for (const sx of [-1, 1]) {
         const width = xOut - a.xIn;
-        const liner = new THREE.CylinderGeometry(a.R, a.R, width, 24, 1, true, -0.45, Math.PI + 0.9).rotateZ(Math.PI / 2);
+        const liner = new THREE.CylinderGeometry(a.R, a.R, width, 36, 1, true, -0.45, Math.PI + 0.9).rotateZ(Math.PI / 2);
         liner.translate(sx * (a.xIn + width / 2), a.y, -a.f);
         // the outer edge stops just inside the body side (no black band outside the fender)
         const lp = liner.attributes.position;
+        const under = (attr, i, x) => attr.setY(i, Math.min(attr.getY(i), shape.topY(-attr.getZ(i), Math.min(Math.abs(x), shape.spec.hw * 0.85)) - 0.1)); // never through the fender top
         for (let i = 0; i < lp.count; i++) {
-          if (Math.abs(lp.getX(i)) < a.xIn + width / 2) continue;
+          if (Math.abs(lp.getX(i)) < a.xIn + width / 2) { under(lp, i, a.xIn); continue; }
           const hw = shape.halfWidthAt(-lp.getZ(i), lp.getY(i));
           lp.setX(i, sx * (hw > 0 ? hw - 0.012 : shape.spec.hw - 0.02));
         }
         mesh(liner, 'darkDS');
         const wall = new THREE.CircleGeometry(a.R, 28, -0.45, Math.PI + 0.9).rotateY(Math.PI / 2);
         wall.translate(sx * a.xIn, a.y, -a.f);
+        for (let i = 0, wp = wall.attributes.position; i < wp.count; i++) under(wp, i, a.xIn);
         mesh(wall, 'darkDS');
+        mesh(archLip(shape, a, sx, D.archLip), D.archLip?.mat || 'paint', { shadow: !!D.archLip });
       }
     }
     this.arches = arches;
 
     // ---- Builder API for the designs ----
     const V = (a) => new THREE.Vector3(a[0], a[1], a[2]);
-    const endPt = (dir) => (u, v, off) => {
-      const f = shape.endF(u, v, dir);
-      const s = shape.sAtY(f, v);
-      const n = shape.normal(f, s);
-      const sx = u < 0 ? -1 : 1;
-      return [u + sx * n.x * off, v + n.y * off, -f + n.z * off, sx * n.x, n.y, n.z];
+    const lift = ({ g, s, p }, sx, off) => {
+      const n = shape.normal(g, s);
+      return [sx * (p[0] + n.x * off), p[1] + n.y * off, -p[2] + n.z * off, sx * n.x, n.y, n.z];
     };
-    const sidePt = (side) => (f, y, off) => {
-      const s = shape.sAtY(f, y);
-      const p = shape.point(f, s);
-      const n = shape.normal(f, s);
-      return [side * (p[0] + n.x * off), p[1] + n.y * off, -f + n.z * off, side * n.x, n.y, n.z];
-    };
-    const topPt = (x, f, off) => {
-      const s = shape.sAtX(f, x);
-      const p = shape.point(f, s);
-      const n = shape.normal(f, s);
-      const sx = x < 0 ? -1 : 1;
-      return [sx * (p[0] + n.x * off), p[1] + n.y * off, -f + n.z * off, sx * n.x, n.y, n.z];
-    };
+    const endPt = (dir) => (u, v, off) => lift(shape.onEnd(u, v, dir), u < 0 ? -1 : 1, off);
+    const sidePt = (side) => (f, y, off) => lift(shape.onSide(f, y), side, off);
+    const topPt = (x, f, off) => lift(shape.onTop(x, f), x < 0 ? -1 : 1, off);
     // Greenhouse crown height at (f, |x|) (roof stripes, racks).
     const roofY = (f, x) => {
       const sec = gh.section(f);
-      const crown = sec.pts.slice(Math.round(sec.pts.length / 2) - 1);
+      const crown = sec.pts.slice(sec.pts.findIndex((q, i) => i > 0 && sec.pts[i][1] >= sec.edge[1] - 1e-6) - 1);
       x = Math.abs(x);
       for (let k = 0; k < crown.length - 1; k++) {
         const [x0, y0] = crown[k], [x1, y1] = crown[k + 1];
@@ -233,14 +327,16 @@ export class CarVisual {
     const projectors = { front: endPt(1), rear: endPt(-1), side: sidePt(1), sideL: sidePt(-1), top: topPt, roof: roofPt };
     const mirrorOutline = (o) => o.map(([u, v]) => [-u, v]);
     const self = this;
+    // Patches remember which face they sit on (so they can be mounted on the right panel).
+    const tagged = (where, panel) => { const l = []; l.push = (me) => { me.userData.where = where; if (panel) me.userData.panel = panel; return Array.prototype.push.call(l, me); }; return l; };
     const b = (self.builder = {
-      shape, gh, m, wheels, arches, cfg, fs, sOpen,
+      shape, gh, m, wheels, arches, cfg, fs, sOpen, hoodSpan, trunkSpan, doorSpans,
       V, endF: (x, y, dir) => shape.endF(x, y, dir),
       side: sidePt, top: topPt, roofY, front: endPt(1), rear: endPt(-1),
       mesh,
       /** Panel on the body: where = front | rear | side | top | roof. mirror: also the other side. */
-      patch(where, outline, mat, off, { mirror = true, list = null, seg = 0.035, holes = [], sides = null } = {}) {
-        const out = [];
+      patch(where, outline, mat, off, { mirror = true, list = null, seg = 0.03, holes = [], sides = null, panel = null } = {}) {
+        const out = tagged(where, panel);
         if (where === 'side') {
           for (const sd of sides || [1, -1]) {
             const pr = sidePt(sd);
@@ -253,17 +349,10 @@ export class CarVisual {
         if (mirror) out.push(mesh(surfacePatch(mirrorOutline(outline), (u, v) => pr(u, v, off), { seg, holes: holes.map(mirrorOutline) }), mat, { list }));
         return out;
       },
-      /** Bumper cover over the nose or tail, up to height `top`. */
-      bumper(end, top, mat = 'paint', { off = 0.007, bottom = -10 } = {}) {
-        const fa = end === 'front' ? arches[0] : arches[1];
-        const f0 = end === 'front' ? fa.f + fa.R + 0.03 : shape.rear + 1e-4;
-        const f1 = end === 'front' ? shape.front - 1e-4 : fa.f - fa.R - 0.03;
-        return mesh(buildSubPanel(shape, { f0, f1, y0: bottom, y1: top, side: 0, nF: 18, nS: 10, offset: off, arches }), mat, { list: 'details', shadow: true });
-      },
       /** Side sill / cladding panel between the wheel arches. */
       skirt(y0, y1, mat = 'dark', off = 0.008, f0 = null, f1 = null) {
         const a = f0 ?? arches[1].f + arches[1].R + 0.02, c = f1 ?? arches[0].f - arches[0].R - 0.02;
-        for (const sd of [1, -1]) mesh(buildSubPanel(shape, { f0: a, f1: c, y0, y1, side: sd, nF: 16, nS: 4, offset: off }), mat);
+        for (const sd of [1, -1]) mesh(buildSubPanel(shape, { f0: a, f1: c, y0, y1, side: sd, nF: 28, nS: 6, offset: off }), mat, { shadow: true });
       },
       /** Thin line along the body side (door shuts) for both sides. pts: [[f, y]] */
       sideLine(pts, w = 0.005, mat = 'trim') {
@@ -338,22 +427,53 @@ export class CarVisual {
         if (indicator) b.indicator('rear', indicator, 0.011);
         b.patch('rear', outline, 'lens', 0.014);
       },
-      plate(end, y, w = 0.52, h = 0.115) {
-        b.patch(end, rrect(-w / 2 - 0.012, y - h / 2 - 0.012, w / 2 + 0.012, y + h / 2 + 0.012, 0.015), 'trim', 0.009, { mirror: false, list: 'details' });
-        b.patch(end, rrect(-w / 2, y - h / 2, w / 2, y + h / 2, 0.01), 'plate', 0.013, { mirror: false, list: 'details' });
+      /** Number plate; stand = how far it stands off the body (on a bumper bar), x = offset to one side. */
+      plate(end, y, w = 0.52, h = 0.115, stand = 0, x = 0) {
+        const dir = end === 'front' ? 1 : -1;
+        if (stand || x) {
+          const z = -(shape.endF(x, y, dir) + dir * (stand + 0.012));
+          b.box(w + 0.024, h + 0.024, 0.012, 'trim', x, y, z, { r: 0.005 });
+          b.box(w, h, 0.008, 'plate', x, y, z - dir * 0.007, { r: 0.003 });
+          return;
+        }
+        b.patch(end, rrect(-w / 2 - 0.012, y - h / 2 - 0.012, w / 2 + 0.012, y + h / 2 + 0.012, 0.015), 'trim', 0.014, { mirror: false });
+        b.patch(end, rrect(-w / 2, y - h / 2, w / 2, y + h / 2, 0.01), 'plate', 0.018, { mirror: false });
+      },
+      /** A small original emblem (a chrome ring with a road-line bar), not any maker's badge. */
+      badge(end, x, y, k = 1, stand = 0.008) {
+        const q = projectors[end](x, y, stand);
+        const n = new THREE.Vector3(q[3], q[4], q[5]).normalize();
+        const turn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+        for (const [g, mat] of [[new THREE.TorusGeometry(0.03 * k, 0.005 * k, 8, 28), 'chrome'], [new THREE.CylinderGeometry(0.028 * k, 0.028 * k, 0.006, 24).rotateX(Math.PI / 2), 'trim'], [rbox(0.009 * k, 0.045 * k, 0.012, 0.003), 'chrome']]) {
+          g.applyQuaternion(turn).translate(q[0], q[1], q[2]);
+          mesh(g, mat);
+        }
+      },
+      /** Bright or black strip along the foot of the side glass. */
+      windowLine(mat = 'trim') {
+        const f0 = (cab.sideGlassEnd ?? cab.c + 0.3) - 0.06, f1 = cab.a - 0.04;
+        const segs = [f0, ...doorSpans.flatMap((d) => [d.g0, d.g1]).filter((f) => f > f0 && f < f1).sort((p, q) => p - q), f1];
+        for (let i = 0; i < segs.length - 1; i++) {
+          if (segs[i + 1] - segs[i] < 0.03) continue;
+          for (const sd of [1, -1]) {
+            const pts = [];
+            for (let k = 0; k <= 12; k++) { const p = gh.section(lerp(segs[i] + 0.003, segs[i + 1] - 0.003, k / 12)).base; pts.push(new THREE.Vector3(sd * (p[0] + 0.004), p[1] + 0.006, -p[2])); }
+            mesh(ribbon(pts, 0.014, new THREE.Vector3(sd, 0.5, 0)), mat);
+          }
+        }
       },
       exhaust(x, y, r, { len = 0.16, oval = 1 } = {}) {
         for (const sx of x === 0 ? [1] : [1, -1]) {
           const f = shape.endF(sx * x, y, -1);
           const tube = new THREE.CylinderGeometry(r, r * 0.95, len, 22, 1, true).rotateX(Math.PI / 2).scale(oval, 1, 1);
           tube.translate(sx * x, y, -f + 0.02);
-          mesh(tube, 'chrome', { list: 'details' });
+          mesh(tube, 'chrome').userData.fixed = true;
           const lip = new THREE.TorusGeometry(r, 0.006, 6, 22).scale(oval, 1, 1);
           lip.translate(sx * x, y, -f + 0.02 + len / 2);
-          mesh(lip, 'chrome', { list: 'details' });
+          mesh(lip, 'chrome').userData.fixed = true;
           const inner = new THREE.CircleGeometry(r * 0.92, 18).scale(oval, 1, 1);
           inner.translate(sx * x, y, -f + 0.02 + len / 2 - 0.05);
-          mesh(inner, 'trim', { list: 'details' });
+          mesh(inner, 'trim').userData.fixed = true;
           self.exhausts.push([sx * x, y, -f + 0.02 + len / 2]);
         }
         self.exhaustRadius = r;
@@ -362,7 +482,7 @@ export class CarVisual {
       box(w, h, d, mat, x, y, z, { r = 0.012, rot = [0, 0, 0], list = 'details', mirror = false, shadow = false } = {}) {
         const out = [];
         for (const sx of mirror ? [1, -1] : [1]) {
-          const g = rbox(w, h, d, r, 1);
+          const g = rbox(w, h, d, r, 2);
           g.rotateX(rot[0]);
           g.rotateY(rot[1] * sx);
           g.rotateZ(rot[2] * sx);
@@ -374,12 +494,13 @@ export class CarVisual {
       /** Flat plate that follows the plan outline of the nose (dir 1) or tail (dir -1) at height y: splitters, diffusers. */
       splitter(y, { depth = 0.25, protrude = 0.04, thick = 0.022, dir = 1, mat = 'carbon', inset = 0.03 } = {}) {
         const fa = dir > 0 ? arches[0] : arches[1];
-        const xm = Math.max(0.2, shape.halfWidthAt(fa.f + dir * (fa.R + 0.06), Math.max(y, shape.bottom(fa.f + dir * (fa.R + 0.06)) + 0.01)) - inset);
-        const n = 16;
+        const fe = fa.f + dir * (fa.R + 0.1);
+        const xm = Math.max(0.2, shape.onSide(fe, Math.max(y, shape.bottom(fe) + 0.06)).p[0] - inset);
+        const n = 28;
         const front = [], back = [];
         for (let k = 0; k <= n; k++) {
           const x = lerp(-xm, xm, k / n);
-          const f = shape.endF(x, y + 0.02, dir);
+          const f = shape.endF(x, Math.max(y + 0.02, shape.bottom(dir > 0 ? front - 0.1 : rear + 0.1) + 0.04), dir);
           front.push([x, f + dir * protrude]);
           back.push([x, f - dir * depth]);
         }
@@ -393,22 +514,20 @@ export class CarVisual {
       /** Round bar wrapped around the nose or tail at height y (bumper bars, bull bars). */
       bar(dir, y, r = 0.035, mat = 'chrome', { out = 0.04, xMax = null } = {}) {
         const fa = dir > 0 ? arches[0] : arches[1];
-        const xm = xMax ?? shape.halfWidthAt(fa.f + dir * (fa.R + 0.05), y) - 0.02;
+        const xm = xMax ?? shape.spec.hw * 0.95;
         const pts = [];
-        for (let k = 0; k <= 16; k++) {
-          const x = lerp(-xm, xm, k / 16);
-          const f = shape.endF(x, y, dir);
-          const s0 = shape.sAtY(f, y);
-          const nn = shape.normal(f, s0);
-          pts.push(new THREE.Vector3(x + Math.sign(x) * nn.x * out, y, -f + nn.z * out));
+        for (let k = 0; k <= 24; k++) {
+          const x = lerp(-xm, xm, k / 24);
+          const q = endPt(dir)(x, y, out);
+          pts.push(new THREE.Vector3(q[0], y, q[2]));
         }
-        const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, r, 8, false);
+        const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 64, r, 12, false);
         return mesh(g, mat, { list: 'details', shadow: true });
       },
       /** Rear wing: airfoil across the car on stalks. */
       wing({ f, y, span, chord, thick = 0.045, aoa = 0.08, stalks = [], stalkBase = null, mat = 'accent', plates = true }) {
         const s = new THREE.Shape();
-        const n = 14;
+        const n = 18;
         for (let k = 0; k <= n; k++) {
           const t = k / n, xx = chord * (1 - t);
           s.lineTo(xx - chord / 2, thick * 0.5 * (1 - Math.pow(2 * t - 1, 2)) + 0.002);
@@ -445,7 +564,6 @@ export class CarVisual {
         for (const [k, mat] of [['tire', self.tireMat], ['rim', self.rimMat], ['dark', m.trim], ['disc', m.metal]]) grp.add(new THREE.Mesh(g[k], mat));
         grp.rotation.y = -Math.PI / 2;
         grp.position.set(0, y, -f + w / 2);
-        grp.traverse((o) => (o.userData.noTessellate = true));
         self.body.add(grp);
       },
       roofPatch(outline, mat, off = 0.004, mirror = false) {
@@ -461,11 +579,39 @@ export class CarVisual {
     // Design-specific exterior (lights, bumpers, grille, trim, aero...).
     D.build(b);
     this.flames = new ExhaustFlames(this.body, this.exhausts, this.exhaustRadius);
+    // Mount each exterior piece on the panel under it.
+    const flameGroups = new Set(this.flames.items.map((it) => it.g));
+    const panelNames = Object.keys(this.panels);
+    const sillY = (f) => shape.point(f, S_SILL)[1];
+    for (const me of [...this.body.children]) {
+      if (shellMeshes.has(me) || flameGroups.has(me) || me.userData.fixed) continue;
+      const w = me.userData.where, q = me.position, f = -q.z, ax = Math.abs(q.x);
+      let name = me.userData.panel || null;
+      if (name === null && me.userData.arch) continue;
+      const nearEnd = (dir) => (dir > 0 ? f > gBF : f < gBR);
+      if (name === null) {
+        for (const dir of [1, -1]) {
+          const top = dir > 0 ? PD.bumperF ?? 0 : PD.bumperR ?? 0;
+          if (nearEnd(dir) && q.y < top + 0.005 && w !== 'side' && w !== 'top') name = dir > 0 ? 'frontBumper' : 'rearBumper';
+        }
+      }
+      if (name === null && PD.gate && (w === 'rear' || !w) && f < rear + 0.3 && ax < shape.spec.hw * (PD.gate.w ?? 0.82) && q.y > (PD.bumperR ?? 0) && q.y < gh.roofY(cab.rr) + 0.12) name = 'trunk';
+      if (name === null && (w === 'side' || !w) && ax > shape.spec.hw * 0.72 && f > cab.c && f < cab.a) {
+        const i = doorSpans.findIndex((d) => f > d.g0 && f < d.g1);
+        if (i >= 0 && q.y > sillY(f) && q.y < shape.point(f, S_BELT)[1] + 0.25) name = `door${i ? 'R' : ''}${q.x < 0 ? 'L' : 'R'}`;
+      }
+      if (name === null && (w === 'top' || !w) && w !== 'rear' && q.y > shape.point(clampN(f, rear + 0.05, front - 0.05), S_BELT)[1] - 0.06) {
+        if (this.panels.hood && f > hoodSpan.g0 - 0.02 && f < hoodSpan.g1 + 0.05) name = 'hood';
+        else if (this.panels.trunk && !PD.gate && f < trunkSpan.g1 + 0.02 && f > rear - 0.4) name = 'trunk';
+      }
+      if (name && panelNames.includes(name)) toPanel(me, name);
+    }
 
     // ---- Interior (visible through the glass and from the cockpit camera) ----
     this.interior = new THREE.Group();
     this.body.add(this.interior);
-    this.buildInterior(D.interior, gh, shape);
+    this.doorSpans = doorSpans;
+    this.buildInterior(D.interior, gh, shape, toPanel);
 
     // Camera anchors (body space).
     const it = D.interior;
@@ -479,7 +625,7 @@ export class CarVisual {
     this.design = {
       ...D,
       lower: [[shape.front, 0], [shape.rear, 0]],
-      lowerWidth: (shape.spec.hw + (D.body.flare?.amount ?? 0)) * 2,
+      lowerWidth: (shape.spec.hw + (D.body.arch?.front ?? 0)) * 2,
       cabin: [[cab.a, beltA], [cab.rf, roofTop], [cab.rr, roofTop], [cab.c, shape.point(cab.c, sOpen)[1]]],
     };
 
@@ -516,11 +662,13 @@ export class CarVisual {
     this.wheelStyle = wd.style;
     // Fewer draw calls: merge the static shell pieces and the interior per material (lights, mirrors,
     // bumpers and other parts the damage system moves stay separate meshes).
-    const keep = new Set([...parts.details, ...parts.heads, ...parts.tails, ...parts.mirrors.map((p) => p.mesh), ...parts.roofAcc, ...parts.wing, ...this.indicators]);
+    const keep = new Set([...parts.heads, ...parts.tails, ...parts.mirrors.map((p) => p.mesh), ...parts.roofAcc, ...parts.wing, ...parts.panes.map((x) => x.mesh), ...this.indicators]);
+    for (const pn of Object.values(this.panels)) mergeByMaterial(pn.group, (o) => !keep.has(o));
     mergeByMaterial(this.body, (o) => !keep.has(o) && o.parent === this.body);
+    for (const o of keep) { const old = o.geometry; o.geometry = weld(old); old.dispose(); }
     mergeByMaterial(this.interior, (o) => o.parent === this.interior && o !== this.steeringWheel && !o.material.map);
     this.staticPose();
-    this._q = new THREE.Quaternion();
+    
     this.blinkT = 0;
     this.damage = new DamageVisual(this, parts);
     const dmg = vehicle?.damage;
@@ -528,7 +676,7 @@ export class CarVisual {
   }
 
   /** Cabin: dashboard with gauges, centre console, seats, steering wheel, door cards, floor, rear seats. */
-  buildInterior(it, gh, shape) {
+  buildInterior(it, gh, shape, toPanel) {
     const m = this.materials;
     const grp = this.interior;
     const add = (geo, mat, cast = false) => {
@@ -542,8 +690,9 @@ export class CarVisual {
     const floorY = it.floorY;
     // Door cards: a strip from the window sill down to the floor, following the body opening.
     const B = new GeoBuilder();
-    const rows = [];
+    const rows = [], rowF = [];
     for (const f of [fC + 0.01, ...fs, fA - 0.01]) {
+      rowF.push(f);
       const [xo, yo] = gh.section(f).base;
       const prof = [[xo + 0.006, yo + 0.004], [xo - 0.04, yo - 0.004], [xo - 0.05, yo - 0.09], [xo - 0.075, yo - 0.13], [xo - 0.085, floorY]];
       rows.push(prof.map(([x, y]) => [x, y, -f]));
@@ -551,6 +700,8 @@ export class CarVisual {
     for (const sd of [1, -1]) {
       const idx = rows.map((row) => row.map(([x, y, z]) => B.v(sd * x, y, z)));
       for (let i = 0; i < idx.length - 1; i++) {
+        const fc = (rowF[i] + rowF[i + 1]) / 2;
+        if (this.doorSpans.some((d) => fc > d.g0 && fc < d.g1)) continue; // the door has its own card
         for (let k = 0; k < idx[i].length - 1; k++) {
           const a = idx[i][k], b = idx[i + 1][k], c = idx[i + 1][k + 1], d = idx[i][k + 1];
           if (sd > 0) B.quad(a, b, c, d);
@@ -635,7 +786,12 @@ export class CarVisual {
       }
     }
     // Armrests on the door cards.
-    for (const sx of [-1, 1]) add(rbox(0.06, 0.05, 0.4, 0.02).translate(sx * (halfIn(it.seatF) - 0.01), it.cushionY + 0.22, -(it.seatF + 0.15)), m.seat);
+    for (const sx of [-1, 1]) {
+      const y = it.cushionY + 0.2, f = it.seatF + 0.15;
+      const me = add(rbox(0.07, 0.05, 0.4, 0.02).translate(0, 0, 0), m.seat);
+      me.position.set(sx * (shape.onSide(f, y).p[0] - 0.1), y, -f);
+      toPanel(me, sx < 0 ? 'doorL' : 'doorR');
+    }
     // Steering column and wheel.
     const sw = steeringWheelGeometry(it.wheelR ?? 0.18, it.wheelStyle || 'round');
     this.steeringWheel = new THREE.Group();
@@ -652,11 +808,11 @@ export class CarVisual {
     add(col, m.cabin);
     // Pedals.
     for (const k of [-1, 0, 1]) add(rbox(0.05, 0.08, 0.015, 0.005).translate(dx + k * 0.1, floorY + 0.12, -(dashF - 0.18)), m.metal);
-    grp.traverse((o) => (o.userData.noTessellate = true));
   }
 
   setColor(hex) {
     this.paint.color.setHex(hex);
+    this.materials.jamb.color.setHex(hex);
     this.baseColor = this.paint.color.clone();
     if (this.dirt) this.setDirt(this.dirt);
   }
@@ -752,7 +908,7 @@ export class CarVisual {
     this.updateIndicators(dt);
     this.flames.update(v.nitro.level);
     if (v.damage) this.damage.apply(v.damage, v.damage.revision);
-    this.damage.update();
+    this.damage.update(dt);
   }
 
   /** Triangles in the car (body, details, interior and wheels). */
@@ -783,7 +939,6 @@ function mergeByMaterial(parent, pick) {
     groups.get(o.material).push(o);
   }
   for (const [mat, list] of groups) {
-    if (list.length < 2) continue;
     const geos = list.map((o) => {
       o.updateMatrix();
       let g = o.geometry.clone().applyMatrix4(o.matrix);
@@ -793,13 +948,14 @@ function mergeByMaterial(parent, pick) {
       if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
       return g;
     });
-    const merged = mergeGeometries(geos);
+    const joined = mergeGeometries(geos);
     for (const g of geos) g.dispose();
-    if (!merged) continue;
+    if (!joined) continue;
+    const merged = weld(joined);
+    joined.dispose();
     const me = new THREE.Mesh(merged, mat);
     me.castShadow = list.some((o) => o.castShadow);
     me.receiveShadow = list.some((o) => o.receiveShadow);
-    me.userData.noTessellate = true;
     for (const o of list) {
       parent.remove(o);
       o.geometry.dispose();

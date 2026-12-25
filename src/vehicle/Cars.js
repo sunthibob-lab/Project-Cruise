@@ -358,6 +358,7 @@ const SUV = car(SPORT_COUPE, {
   sound: { cylinders: 6, tone: 0.8, gain: 1.05, sub: 0.55, bright: 0.03 },
   colors: [0x5d7a3a, 0xc9a66b, 0x2b4c7e, 0xb8401f, 0xf0f0f0, 0x2c2f33],
   design: 'suv',
+  doors: 4,
 });
 
 // ---------------------------------------------------------------------------
@@ -474,6 +475,7 @@ const SEDAN = car(SPORT_COUPE, {
   colors: [0x1e2a44, 0x8c9096, 0xf2f2ef, 0x7a1222, 0x0f0f11, 0x3d6b8f],
   maxSteerAngle: 0.76,
   design: 'sedan',
+  doors: 4,
 });
 
 // ---------------------------------------------------------------------------
@@ -613,6 +615,7 @@ const PICKUP = car(SPORT_COUPE, {
   sound: { cylinders: 8, tone: 0.68, gain: 1.15, sub: 0.75, bright: 0.03, rumble: 0.5 },
   colors: [0xa31f24, 0x23262b, 0xe9e7e1, 0x3c5a7d, 0x8a7a5a, 0x4f6b3a],
   design: 'pickup',
+  doors: 4,
 });
 
 export const CARS = [STARTER, HATCH, SEDAN, STREET, MUSCLE, SUPER, HYPER, SUV, PICKUP];

@@ -5,7 +5,7 @@ import { PhysicsWorld, SURFACES } from '../src/physics/PhysicsWorld.js';
 import { Vehicle } from '../src/vehicle/Vehicle.js';
 import { SEDAN } from '../src/vehicle/VehicleConfig.js';
 import { CARS, CAR_BY_ID, restHeight } from '../src/vehicle/Cars.js';
-import { PART_GROUPS, HUB_RADIUS } from '../src/vehicle/Damage.js';
+import { PART_GROUPS, HUB_RADIUS, repairSummary } from '../src/vehicle/Damage.js';
 import { Debris } from '../src/fx/Debris.js';
 
 let failures = 0;
@@ -249,6 +249,63 @@ async function sideHit(kmh, { cfg = CAR_BY_ID.starter, wheelZ = null, pole = fal
     hits++;
   }
   check('repeated 45 km/h side hits at a wheel eventually detach it (not the first)', r.car.damage.wheelOff[0] && hits >= 2 && hits <= 8, `after ${hits} hits`);
+}
+
+// --------------------------------------------------------------------- 4b. doors, hood and trunk on their hinges
+{
+  const tap = await sideHit(30), mid = await sideHit(55), hard = await sideHit(85);
+  const h = (r) => r.car.damage.hinge, det = (r) => r.car.damage.detached;
+  check('30 km/h side hit: the door is dented but stays shut', h(tap).doorL > 0.02 && h(tap).doorL < 0.42 && !det(tap).doorL, `strain ${f2(h(tap).doorL)}`);
+  check('55 km/h side hit: the door comes loose, still on', h(mid).doorL >= 0.42 && !det(mid).doorL && mid.events.some((e) => e.loose.includes('doorL')), `strain ${f2(h(mid).doorL)}`);
+  check('85 km/h side hit: the door is torn off, the other side stays on', det(hard).doorL && det(hard).mirrorL && !det(hard).doorR && hard.events.some((e) => e.detached.includes('doorL')));
+  const four = await sideHit(90, { cfg: CAR_BY_ID.sedan }), two = await sideHit(90);
+  check('four-door car: front and rear doors on that side both strained', h(four).doorL > 0.5 && h(four).doorRL > 0.5 && h(four).doorRR < 0.4, `front ${f2(h(four).doorL)} rear ${f2(h(four).doorRL)}`);
+  check('two-door car: no rear-door damage or debris', h(two).doorRL === 0 && !det(two).doorRL);
+
+  const f60 = await wallHit('starter', 60), f80 = await wallHit('starter', 80), f120 = await wallHit('starter', 120, { z: -40 });
+  check('head-on: hood strained at 60, sprung at 80, torn off at 120 km/h', h(f60).hood > 0.1 && h(f60).hood < h(f80).hood && h(f80).hood >= 0.42 && !det(f80).hood && det(f120).hood, [f60, f80, f120].map((r) => f2(h(r).hood)).join(' -> '));
+  check('head-on: trunk and doors still on', !det(f120).trunk && !det(f120).doorL && !det(f120).doorR);
+
+  // Repeated medium hits tear the door off in the end.
+  const physics = await makeWorld({ wall: false });
+  physics.addStaticBox(-22, 3, 0, 1, 3, 30, SURFACES.concrete);
+  const r = rig(physics, CAR_BY_ID.starter, new THREE.Vector3(-19.4, 0, 0));
+  const step = stepper(physics, [r.car]);
+  let hits = 0;
+  while (!r.car.damage.detached.doorL && hits < 8) {
+    r.car.reset(new THREE.Vector3(-19.4, restHeight(r.car.cfg) + 0.05, 0), 0);
+    step(60);
+    r.car.body.setLinvel({ x: -40 / 3.6, y: 0, z: 0 }, true);
+    step(240);
+    hits++;
+  }
+  check('repeated 40 km/h side hits work the door off (not the first)', r.car.damage.detached.doorL && hits >= 2, `after ${hits} hits`);
+
+  // Wind: a sprung hood tears off at speed, never in town, and an undamaged one never.
+  const wind = async (kmh, strain) => {
+    const w = await makeWorld({ wall: false, long: true });
+    const q = rig(w, CAR_BY_ID.starter);
+    const st = stepper(w, [q.car]);
+    st(120);
+    q.car.damage.hinge.hood = strain;
+    launch(q.car, kmh);
+    st(120 * 8, () => { const lv = q.car.body.linvel(), k = kmh / 3.6 / Math.max(1, Math.hypot(lv.x, lv.z)); q.car.body.setLinvel({ x: lv.x * k, y: lv.y, z: lv.z * k }, true); });
+    return { off: q.car.damage.detached.hood, ev: q.events.filter((e) => e.kind === 'tear').length };
+  };
+  const fast = await wind(170, 0.6), town = await wind(80, 0.6), sound = await wind(170, 0);
+  check('wind tears a sprung hood off at 170 km/h, not at 80, never a sound one', fast.off && fast.ev === 1 && !town.off && !sound.off, JSON.stringify({ fast, town, sound }));
+
+  const d = hard.car.damage, words = repairSummary(d, (n) => d.hasPanel(n));
+  check('repair lists the new door', words.some((x) => /driver door/.test(x) && /new/.test(x)) && !words.some((x) => /rear-left door/.test(x)), words.slice(0, 4).join(' | '));
+  const save = d.serialize();
+  const back = rig(await makeWorld({ wall: false }), hard.car.cfg).car.damage;
+  back.load(save);
+  check('a missing door survives save and load', back.detached.doorL && back.hinge.doorL === 1);
+  delete save.hinge;
+  back.load(save);
+  check('a save from before panels loads with sound hinges', Object.values(back.hinge).every((x) => x === 0));
+  d.reset();
+  check('repair: doors back on, hinges like new', !d.detached.doorL && Object.values(d.hinge).every((x) => x === 0));
 }
 
 // --------------------------------------------------------------------- 5. no mechanical damage: drives exactly like new
