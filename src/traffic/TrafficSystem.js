@@ -5,6 +5,7 @@ import { Route, laneCoord } from './Route.js';
 import { TrafficDriver } from './TrafficDriver.js';
 import { HighwayRoute, highwayGeo } from './HighwayRoute.js';
 import { TYPES, MAX_SHARE, PERSONALITIES } from './TrafficTypes.js';
+import { PoliceForce } from './PoliceForce.js';
 
 const AXIS_Y = new THREE.Vector3(0, 1, 0);
 // Cars farther than this from the player are simulated without a physics body.
@@ -51,8 +52,7 @@ export class TrafficSystem {
     this.onHorn = null;
     this.onPolice = null; // (reason, distance) => void
     this.onPursuit = null; // ('start' | 'end', data) => void
-    this.pursuit = { active: false, t: 0, escape: 0, busted: 0, cars: new Set(), nearest: Infinity, outcome: null, recruitTimer: 0, reason: '' };
-    this.pursuitTarget = { x: 0, z: 0 };
+    this.extras = 0; // police sent in for a chase, on top of the density target
     this.onBusStop = null; // (car, 'arrive' | 'depart', stop) => void
     this.playerAgent = { vehicle: player, halfLength: player.cfg.chassisHalfExtents[2], halfWidth: 0.92, isPlayer: true };
     this.agents = [this.playerAgent];
@@ -68,6 +68,8 @@ export class TrafficSystem {
     this.towNear = 70; // ... or one that is in sight but more than 35 m away
     this.highway = null; // HighwayGeo once enableHighway() is called (the game does; most tests don't)
     this.playerHwyDist = Infinity;
+    this.police = new PoliceForce(this);
+    this.pursuit = this.police.state;
   }
 
   /** Let traffic use the Coast Highway too (needs the highway deck in the physics world). */
@@ -130,7 +132,7 @@ export class TrafficSystem {
 
   setDensity(n) {
     this.target = n;
-    while (this.cars.length > n) this.removeCar(this.cars[this.cars.length - 1]);
+    while (this.cars.length - this.extras > n || (n === 0 && this.cars.length)) this.removeCar(this.cars[this.cars.length - 1]);
     // Spawn the rest gradually in update() (avoids a frame hitch).
   }
 
@@ -173,10 +175,9 @@ export class TrafficSystem {
     }
   }
 
-  /** Random lane position away from the player and other cars. */
-  findSpawn(minPlayerDist, maxPlayerDist = Infinity, strict = false) {
+  /** Random lane position away from the player (or another point `pp`) and other cars. */
+  findSpawn(minPlayerDist, maxPlayerDist = Infinity, strict = false, pp = this.player.position) {
     const { roadLines: L, grid } = this.net;
-    const pp = this.player.position;
     for (let attempt = 0; attempt < 40; attempt++) {
       const axis = this.rand() < 0.5 ? 'x' : 'z';
       const r = Math.floor(this.rand() * (grid + 1));
@@ -236,7 +237,7 @@ export class TrafficSystem {
   }
 
   /** Spawn on an explicit lane position: { start: { axis, r, dir, lane, pos }, x, z, yaw }. */
-  spawnAt(spawn, type = 'sedan', persona = null) {
+  spawnAt(spawn, type = 'sedan', persona = null, extra = false) {
     const t = TYPES[type];
     const cfg = t.cfg;
     const y = restHeight(cfg) + 0.08;
@@ -260,7 +261,9 @@ export class TrafficSystem {
       wreckTime: 0,
       restY: y,
       hwy: !!spawn.hwy,
+      extra, // sent in for a chase: not part of the normal traffic
     };
+    if (extra) this.extras++;
     const agent = {
       vehicle,
       halfLength: cfg.chassisHalfExtents[2],
@@ -289,9 +292,10 @@ export class TrafficSystem {
   respawn(car, reason, nearOnly = false) {
     const spawn = this.findSpawnAny(90, 220, nearOnly, car.style);
     if (!spawn) return;
+    if (car.pursuit) this.police.drop(car);
+    else if (car.chase) this.police.toTraffic(car);
+    if (car.extra) { this.removeCar(car); return; }
     car.hwy = !!spawn.hwy;
-    this.pursuit.cars.delete(car);
-    car.pursuit = false;
     this.stats.recycled[reason] = (this.stats.recycled[reason] || 0) + 1;
     if (car.driver.lite) this.exitLite(car);
     car.vehicle.damage.reset();
@@ -304,9 +308,9 @@ export class TrafficSystem {
   }
 
   /** Highway cars join already moving (a car parked in a highway lane would be a hazard). */
-  rollingStart(car) {
+  rollingStart(car, speed = null) {
     const v = car.vehicle, d = car.driver;
-    const sp = Math.min(d.cruise, d.route.pts[0].v) * 0.85;
+    const sp = speed ?? Math.min(d.cruise, d.route.pts[0].v) * 0.85;
     const f = new THREE.Vector3(0, 0, -1).applyQuaternion(v.quaternion);
     v.body.setLinvel({ x: f.x * sp, y: 0, z: f.z * sp }, true);
     for (const w of v.wheels) w.omega = sp / v.cfg.wheelRadius;
@@ -316,13 +320,14 @@ export class TrafficSystem {
   /** Fill up to the target density at once: half near the player, half anywhere. */
   fill() {
     let guard = 0;
-    while (this.cars.length < this.target && guard++ < this.target * 2) {
-      this.spawnCar(25, this.cars.length < this.target / 2 ? 150 : Infinity);
+    while (this.cars.length - this.extras < this.target && guard++ < this.target * 2) {
+      this.spawnCar(25, this.cars.length - this.extras < this.target / 2 ? 150 : Infinity);
     }
   }
 
   removeCar(car) {
     this.pursuit.cars.delete(car);
+    if (car.extra) this.extras--;
     this.cars.splice(this.cars.indexOf(car), 1);
     this.agents.splice(this.agents.indexOf(car.agent), 1);
     this.colliderToCar.delete(car.vehicle.collider.handle);
@@ -406,14 +411,14 @@ export class TrafficSystem {
   // ---- Per frame: AI decisions, spawning and recycling ----
   update(dt) {
     this.time += dt;
-    if (this.cars.length < this.target) this.spawnCar(this.stats.spawned < this.target ? 30 : 110, 220);
+    if (this.cars.length - this.extras < this.target) this.spawnCar(this.stats.spawned < this.target ? 30 : 110, 220);
 
     const ctx = this.ctx;
     const pp = this.player.position;
     if (this.highway) this.playerHwyDist = this.highway.project(pp.x, pp.z).dist;
     let lite = 0;
     let recycled = false;
-    for (const car of this.cars) {
+    for (const car of [...this.cars]) {
       const d = car.driver;
       const p = car.vehicle.position;
       const distToPlayer = Math.hypot(p.x - pp.x, p.z - pp.z);
@@ -424,7 +429,8 @@ export class TrafficSystem {
         else if (d.lite && distToPlayer < LITE_EXIT) this.exitLite(car);
       }
 
-      d.update(dt, ctx);
+      if (car.chase) car.chase.update(dt, ctx, this.police.trail, this.player);
+      else d.update(dt, ctx);
       if (d.busEvent) {
         this.stats.busStops = (this.stats.busStops || 0) + (d.busEvent.type === 'arrive' ? 1 : 0);
         this.onBusStop?.(car, d.busEvent.type, d.busEvent.stop, distToPlayer);
@@ -438,20 +444,16 @@ export class TrafficSystem {
       car.hazard = d.hazard;
       car.braking = d.lite ? d.liteBrake : false;
 
-      // A cruiser that rolled over or is hopelessly stuck gives up the chase (and can then be recycled).
-      if (car.pursuit && (d.flippedTime > 3 || d.stuckTime > 20)) {
-        this.pursuit.cars.delete(car); car.pursuit = false; car.alert = 0; car.siren = false; d.setPursuit(false);
-      }
       // Recycle wrecked / lost / stuck cars, but only out of the player's sight.
-      const far = distToPlayer > 70;
+      const far = distToPlayer > 70 && !car.pursuit; // units on a chase are looked after by the police force
       const failed = car.vehicle.damage.failed;
       car.wreckTime = failed ? car.wreckTime + dt : 0;
       if (d.flippedTime > 4 && far) this.respawn(car, 'flipped');
       else if (d.offRouteTime > 3 && far) this.respawn(car, 'offRoute');
       else if (d.stuckTime > 40 && far) this.respawn(car, 'stuck');
-      else if (d.stuckTime > 90 && distToPlayer > 40) this.respawn(car, 'stuck'); // jam breaker
+      else if (d.stuckTime > 90 && distToPlayer > 40 && !car.pursuit) this.respawn(car, 'stuck'); // jam breaker
       else if (failed && car.wreckTime > this.towFar && far) this.respawn(car, 'wrecked'); // tow truck
-      else if (failed && car.wreckTime > this.towNear && distToPlayer > 35) this.respawn(car, 'wrecked');
+      else if (failed && car.wreckTime > this.towNear && distToPlayer > 35 && !car.pursuit) this.respawn(car, 'wrecked');
       // The city is big: cars left far behind are moved to roads around the player (one per frame, and only
       // when such a road is free), so the streets near the player stay busy at any density.
       else if (this.recycleDistant && distToPlayer > RECYCLE_DIST && !car.pursuit && !recycled) {
@@ -477,24 +479,20 @@ export class TrafficSystem {
     this.stats.lite = lite;
     this.stats.full = this.cars.length - lite;
     this.checkViolations(dt);
-    this.updatePursuit(dt);
+    this.police.update(dt);
   }
 
-  /**
-   * Highway cruisers stay on the loop, so they only chase a player who is on the highway;
-   * town cruisers follow the street grid.
-   */
+  /** Highway cruisers stay on the loop, so they only chase a player who is on the highway. */
   canChase(car) {
-    if (!car.hwy) return true;
-    return this.playerHwyDist < ON_HWY + 30;
+    return this.police.canChase(car);
   }
 
   canGoLite(car) {
     const d = car.driver, dmg = car.vehicle.damage;
-    return !dmg.failed && dmg.overall > 0.9 && d.shock <= 0 && !d.passing && !d.hazard && car.alert <= 0 && d.lateralError < 2.5;
+    return !car.pursuit && !car.chase && !dmg.failed && dmg.overall > 0.9 && d.shock <= 0 && !d.passing && !d.hazard && car.alert <= 0 && d.lateralError < 2.5;
   }
 
-  /** Watch the player for red-light running and speeding; the nearest police car reacts. */
+  /** Watch the player for red-light running and speeding; a police car that sees it reacts. */
   checkViolations(dt) {
     this.violationCooldown -= dt;
     const pv = this.player;
@@ -518,15 +516,12 @@ export class TrafficSystem {
     this.playerBox.inside = inBox;
     const limit = this.playerHwyDist < ON_HWY ? SPEEDING_HWY : SPEEDING;
     this.speedingTime = sp > limit ? this.speedingTime + dt : 0;
-    if (this.speedingTime > 2) {
-      this.speedingTime = 0;
-      this.reportViolation('speeding');
-    }
+    if (this.speedingTime > 1 && this.police.watching) this.reportViolation('speeding');
   }
 
   /**
-   * Something the player did that people around saw: nearby drivers honk, and it is reported to the
-   * police (a cruiser within range starts a pursuit, as for any other violation).
+   * Something the player did that people around saw: nearby drivers honk, and somebody calls the police
+   * (so they come even when no cruiser saw it).
    */
   witness(reason, pos = this.player.position) {
     let honked = false;
@@ -550,7 +545,13 @@ export class TrafficSystem {
     }
     if (!hit) return null;
     if (hit.style === 'police' && dv > 3) {
-      if (this.pursuit.active) return 'rammed';
+      if (this.pursuit.active) {
+        // Only your ramming counts, not theirs: who was closing in on whom?
+        const a = this.player.body.linvel(), b = hit.vehicle.body.linvel(), q = hit.vehicle.position;
+        const dx = q.x - pp.x, dz = q.z - pp.z;
+        if (a.x * dx + a.z * dz > -(b.x * dx + b.z * dz)) this.police.provoke(0.5);
+        return 'rammed';
+      }
       this.reportViolation('rammed a police car');
       return 'rammed a police car';
     }
@@ -561,99 +562,35 @@ export class TrafficSystem {
     return null;
   }
 
+  /**
+   * Speeding and red lights need a police car that sees it (its view cone, see PoliceVision). The rest is
+   * reported by whoever was there. No police while the traffic is switched off.
+   */
   reportViolation(reason) {
-    if (this.suspendLaw || this.violationCooldown > 0 || this.pursuit.active) return; // not during events
+    if (this.suspendLaw) return; // not during events
+    const called = reason !== 'speeding' && reason !== 'red light';
+    if (this.pursuit.active) { if (called) this.police.provoke(0.5); return; }
+    if (this.violationCooldown > 0) return;
+    const car = this.police.witnessCar();
+    if (!car && (!called || (this.target <= 0 && !this.cars.some((c) => c.style === 'police')))) return;
     this.violationCooldown = 15;
     this.stats.violations++;
-    const pp = this.player.position;
-    let best = null, bd = 260;
-    for (const car of this.cars) {
-      if (car.style !== 'police' || car.vehicle.damage.failed || !this.canChase(car)) continue;
-      const d = Math.hypot(car.vehicle.position.x - pp.x, car.vehicle.position.z - pp.z);
-      if (d < bd) { bd = d; best = car; }
-    }
-    if (!best) return;
-    this.startPursuit(reason, best, bd);
+    const p = car?.vehicle.position, pp = this.player.position;
+    this.startPursuit(reason, car, p ? Math.hypot(p.x - pp.x, p.z - pp.z) : 150);
   }
 
-  // ---- Police pursuit ----
+  // ---- Police pursuit (see PoliceForce) ----
   startPursuit(reason, car, dist) {
-    const P = this.pursuit;
-    P.active = true; P.t = 0; P.escape = 0; P.busted = 0; P.outcome = null; P.recruitTimer = 3; P.reason = reason;
-    P.cars.clear();
-    this.pursuitTarget.x = this.player.position.x;
-    this.pursuitTarget.z = this.player.position.z;
-    this.joinPursuit(car);
+    this.police.start(reason, car);
     this.stats.pursuits = (this.stats.pursuits || 0) + 1;
     this.onPolice?.(reason, dist, car);
     this.onPursuit?.('start', { reason, dist });
   }
 
-  joinPursuit(car) {
-    const P = this.pursuit;
-    P.cars.add(car);
-    car.pursuit = true;
-    car.alert = 1e9; // keeps it out of the simplified mode and its siren on
-    car.siren = true;
-    if (car.driver.lite) this.exitLite(car);
-    car.driver.setPursuit(true, this.pursuitTarget, 28);
-  }
-
   endPursuit(outcome) {
-    const P = this.pursuit;
-    P.active = false;
-    P.outcome = outcome;
-    for (const car of P.cars) {
-      car.pursuit = false;
-      car.alert = 0;
-      car.siren = false;
-      car.driver.setPursuit(false);
-    }
-    P.cars.clear();
+    this.police.end(outcome);
     this.violationCooldown = 25; // no instant re-trigger
     this.stats[outcome] = (this.stats[outcome] || 0) + 1;
     this.onPursuit?.('end', { outcome });
-  }
-
-  updatePursuit(dt) {
-    const P = this.pursuit;
-    if (!P.active) return;
-    P.t += dt;
-    const pp = this.player.position;
-    this.pursuitTarget.x = pp.x;
-    this.pursuitTarget.z = pp.z;
-    // Reinforcements: police that are near the chase join it.
-    P.recruitTimer -= dt;
-    if (P.recruitTimer <= 0) {
-      P.recruitTimer = 2;
-      for (const car of this.cars) {
-        if (P.cars.size >= 4) break;
-        if (car.style !== 'police' || P.cars.has(car) || car.vehicle.damage.failed || !this.canChase(car)) continue;
-        if (Math.hypot(car.vehicle.position.x - pp.x, car.vehicle.position.z - pp.z) < 140) this.joinPursuit(car);
-      }
-    }
-    let nearest = Infinity;
-    for (const car of [...P.cars]) {
-      const v = car.vehicle;
-      if (v.damage.failed || !this.canChase(car)) { // a wrecked cruiser drops out (or one that cannot follow)
-        P.cars.delete(car); car.pursuit = false; car.alert = 0; car.siren = false; car.driver.setPursuit(false);
-        continue;
-      }
-      const d = Math.hypot(v.position.x - pp.x, v.position.z - pp.z);
-      nearest = Math.min(nearest, d);
-      car.driver.setChaseSpeed(d > 70 ? 36 : 28); // rubber band: catch up when left behind
-    }
-    P.nearest = nearest;
-    const stopped = this.player.speed < 3.5;
-    // Busted: stay near a cruiser without moving for ~3 s.
-    P.busted = nearest < 11 && stopped ? Math.min(1, P.busted + dt / 3) : Math.max(0, P.busted - dt / 2);
-    // Escaped: out of reach for a while (faster when far away).
-    if (nearest > 160 || P.cars.size === 0) P.escape += dt / 10;
-    else if (nearest > 90) P.escape += dt / 14;
-    else P.escape = Math.max(0, P.escape - dt / 3);
-    P.escape = Math.min(1, P.escape);
-    if (P.busted >= 1) this.endPursuit('busted');
-    else if (P.escape >= 1) this.endPursuit('escaped');
-    else if (P.t > 150 && nearest > 50) this.endPursuit('escaped');
   }
 }

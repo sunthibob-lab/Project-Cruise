@@ -4,7 +4,7 @@ import { drawPlaceIcon, drawPlayerArrow, drawPin, drawRoute } from './MapRender.
 /**
  * Minimap in the bottom-left corner of the HUD (a rounded rectangle). Heading-up: the map turns with
  * the car, which sits a little below the centre pointing up, so more of the road ahead is in view. It zooms out with speed, shows service places, the GPS route and destination
- * (pinned to the rim when off the map), and police cars during a pursuit.
+ * (pinned to the rim when off the map), and police cars with the area each of them can see.
  * Redrawn at most ~30 times a second.
  */
 export class Minimap {
@@ -54,7 +54,7 @@ export class Minimap {
     return t < 1 ? [cx + dx * t, cy + dy * t, true] : [x, y, false];
   }
 
-  /** player: { x, z, yaw, speed }  nav: { points, dest }  police: [{x, z}]  dots: collectibles [{x, z}] */
+  /** player: { x, z, yaw, speed }  nav: { points, dest }  police: [{ x, z, fx, fz, range, half, fan, chase, sees }]  dots: collectibles [{x, z}] */
   draw(dt, player, nav, police, dots) {
     this.timer -= dt;
     if (this.timer > 0) return;
@@ -116,11 +116,32 @@ export class Minimap {
     // Police.
     if (police?.length) {
       const on = (performance.now() / 250) % 2 < 1;
+      // What each of them can see: a cone ahead of the car, cut off by buildings (red when you are in it).
+      for (const c of police) {
+        const [x, y] = toMini(c.x, c.z), r = c.range * k;
+        if (x < -r || x > w + r || y < -r || y > h + r) continue;
+        const [tx, ty] = toMini(c.x + c.fx, c.z + c.fz);
+        const a = Math.atan2(ty - y, tx - x);
+        g.beginPath();
+        g.moveTo(x, y);
+        const n = c.fan.length;
+        for (let i = 0; i < n; i++) {
+          const b = a + c.half * ((2 * i) / (n - 1) - 1);
+          g.lineTo(x + Math.cos(b) * c.fan[i] * k, y + Math.sin(b) * c.fan[i] * k);
+        }
+        g.closePath();
+        const rgb = c.sees ? '255,70,70' : '110,170,255';
+        const fade = g.createRadialGradient(x, y, 0, x, y, r);
+        fade.addColorStop(0, `rgba(${rgb},0.6)`);
+        fade.addColorStop(1, `rgba(${rgb},0.12)`);
+        g.fillStyle = fade;
+        g.fill();
+      }
       for (const c of police) {
         const [x, y] = toMini(c.x, c.z);
         g.beginPath();
         g.arc(x, y, 4, 0, Math.PI * 2);
-        g.fillStyle = on ? '#ff3b3b' : '#3b7bff';
+        g.fillStyle = !c.chase ? '#7fb0ff' : on ? '#ff3b3b' : '#3b7bff';
         g.fill();
       }
     }

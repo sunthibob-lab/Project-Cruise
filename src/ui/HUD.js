@@ -60,6 +60,8 @@ export class HUD {
     this.pursuitBannerTimer = 0;
     this.pursuitUi = {
       units: this.pursuitEl.querySelector('.p-units'),
+      stars: [...this.pursuitEl.querySelectorAll('.p-stars i')],
+      sight: this.pursuitEl.querySelector('.p-sight'),
       esc: this.pursuitEl.querySelector('.p-bar.esc i'),
       bust: this.pursuitEl.querySelector('.p-bar.bust i'),
       on: false,
@@ -284,7 +286,7 @@ export class HUD {
     this.telText = this.telemetry.querySelector('.ttext');
   }
 
-  /** Police pursuit panel: { active, escape (0-1), busted (0-1), cars: Set } */
+  /** Police pursuit panel: { active, escape (0-1), busted (0-1), cars: Set, stars (1-5), seen } */
   setPursuit(p) {
     const u = this.pursuitUi;
     if (p.active !== u.on) {
@@ -295,6 +297,12 @@ export class HUD {
     if (!p.active) return;
     u.esc.style.transform = `scaleX(${p.escape.toFixed(3)})`;
     u.bust.style.transform = `scaleX(${p.busted.toFixed(3)})`;
+    if (u.starsOn !== p.stars) { u.starsOn = p.stars; u.stars.forEach((el, i) => el.classList.toggle('on', i < p.stars)); }
+    if (u.seen !== p.seen) {
+      u.seen = p.seen;
+      this.pursuitEl.classList.toggle('hidden-from', !p.seen);
+      u.sight.textContent = p.seen ? 'THEY SEE YOU' : 'OUT OF SIGHT · STAY HIDDEN';
+    }
     const n = p.cars.size;
     const t = `${n} UNIT${n === 1 ? '' : 'S'}`;
     if (u.units.textContent !== t) u.units.textContent = t;

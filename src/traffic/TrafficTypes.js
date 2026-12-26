@@ -90,16 +90,24 @@ export const SPORTS_T = derive(SEDAN, {
   dragCoefficient: 0.36,
 });
 
+// Pursuit-tuned: strong engine, all-wheel drive, sticky tyres and big brakes. In normal traffic it drives like
+// everyone else; in a chase the driver uses all of it.
 export const POLICE_T = heavy(SEDAN, 1700, 0.35, {
   name: 'Police car',
   chassisHalfExtents: [0.94, 0.38, 2.22],
   chassisOffset: [0, 0.18, 0],
+  centerOfMass: [0, -0.16, 0.02],
   wheelMounts: [[-0.82, -0.05, -1.36], [0.82, -0.05, -1.36], [-0.82, -0.05, 1.34], [0.82, -0.05, 1.34]],
   wheelBase: 2.7,
-  drive: 'RWD',
-  torqueCurve: scaleCurve(SEDAN.torqueCurve, 1.5),
-  autoUpshiftRpm: 5800,
-  tire: { mu: 1.02 },
+  drive: 'AWD',
+  torqueCurve: scaleCurve(SEDAN.torqueCurve, 2.7),
+  autoUpshiftRpm: 6300,
+  brakeTorqueFront: 4300,
+  brakeTorqueRear: 2700,
+  antiRollFront: 16000,
+  antiRollRear: 8000,
+  steerSpeed: 5,
+  tire: { mu: 1.2 },
 });
 
 export const BUS_T = heavy(SEDAN, 8500, 0.5, {
@@ -152,13 +160,13 @@ export const TYPES = {
   sports: { cfg: SPORTS_T, weight: 0.09, cruise: [13.5, 16.5], accel: 3.0, brake: 3.4, paints: [0xd8342c, 0xffd23d, 0x2f8dff, 0xff7a1a, 0xf2f2ea, 0x22262b, 0x7ddc5a], mix: { cautious: 0.05, normal: 0.35, aggressive: 0.6 } },
   van: { cfg: VAN_T, weight: 0.14, cruise: [10.5, 12.5], accel: 1.6, brake: 2.4, paints: [0xf2f2ea, 0xe9ecef, 0xd9b44a, 0x2f5d9e, 0xb7322c, 0x8a9199], mix: { cautious: 0.4, normal: 0.5, aggressive: 0.1 } },
   bus: { cfg: BUS_T, weight: 0.08, cruise: [9.5, 10.5], accel: 0.9, brake: 2.0, paints: [0xe8a21a, 0x2f8dff, 0x3f9f5a, 0xc0392b], mix: { cautious: 0.6, normal: 0.4, aggressive: 0 } },
-  police: { cfg: POLICE_T, weight: 0.07, cruise: [12.5, 14.5], accel: 2.4, brake: 3.0, paints: [0x1c2230], mix: { cautious: 0, normal: 1, aggressive: 0 } },
+  police: { cfg: POLICE_T, weight: 0.11, cruise: [12.5, 14.5], accel: 2.4, brake: 3.0, paints: [0x1c2230], mix: { cautious: 0, normal: 1, aggressive: 0 } },
 };
 // Measured full-throttle acceleration (m/s^2, 0-13 m/s): the AI maps desired acceleration to throttle with it.
-const FULL_ACCEL = { sedan: 3.3, suv: 3.5, pickup: 3.5, sports: 5.4, van: 3.25, bus: 2.9, police: 3.9 };
+const FULL_ACCEL = { sedan: 3.3, suv: 3.5, pickup: 3.5, sports: 5.4, van: 3.25, bus: 2.9, police: 6.9 };
 for (const [k, a] of Object.entries(FULL_ACCEL)) TYPES[k].fullAccel = a;
 /** Most of a rare type allowed at once (scaled for small densities). */
-export const MAX_SHARE = { bus: 0.1, police: 0.08, sports: 0.16 };
+export const MAX_SHARE = { bus: 0.1, police: 0.14, sports: 0.16 };
 
 /** Driver personalities: scale the IDM parameters and behaviours. */
 export const PERSONALITIES = {

@@ -44,6 +44,7 @@
     "test:events": "node tests/events-smoke.mjs",
     "test:race": "node tests/race-test.mjs",
     "test:highway": "node tests/highway-traffic-test.mjs",
+    "test:police-browser": "node tests/police-smoke.mjs",
     "test:city-life": "node tests/city-life-smoke.mjs",
     "test:economy": "node tests/economy-test.mjs",
     "test:drift": "node tests/drift-lab.mjs",

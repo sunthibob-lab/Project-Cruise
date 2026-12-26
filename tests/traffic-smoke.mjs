@@ -136,9 +136,7 @@ await page.evaluate(() => {
   const g = window.__cruise, t = g.traffic, L = g.city.roadLines;
   g.cameraRig.setMode('chase');
   const v = g.vehicle;
-  v.body.setTranslation({ x: L[3] + 6, y: 1.2, z: L[3] + 30 }, true);
-  v.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
-  v.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+  v.reset(v.position.clone().set(L[3] + 6, 0.8, L[3] + 30), 0); // (also moves the position the police look at)
   // make sure a cruiser is around: one 60 m behind the player in the same lane, coming up behind it
   // (a cruiser that starts out heading away, near the escape distance, makes the outcome a coin toss)
   const cop = t.spawnAt({ start: { axis: 'z', r: 3, dir: -1, lane: 1, pos: L[3] + 90 }, x: L[3] + 6, z: L[3] + 90, yaw: 0 }, 'police', 'normal');

@@ -227,7 +227,11 @@ kbd {
 #pursuit.show { display: block; animation: pursuitEdge 0.5s steps(2, end) infinite; }
 @keyframes pursuitEdge { 0% { border-color: #ff3b3b; box-shadow: 0 0 22px #ff3b3b66; } 50% { border-color: #3b7bff; box-shadow: 0 0 22px #3b7bff66; } }
 #pursuit .p-top { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; }
-#pursuit .p-title { letter-spacing: 3px; font-weight: 900; font-size: 14px; flex: 1; }
+#pursuit .p-stars { display: flex; gap: 4px; flex: 1; }
+#pursuit .p-stars i { width: 17px; height: 17px; background: #ffffff26; clip-path: polygon(50% 0, 62% 35%, 98% 35%, 69% 57%, 80% 92%, 50% 71%, 20% 92%, 31% 57%, 2% 35%, 38% 35%); }
+#pursuit .p-stars i.on { background: #ffd23d; }
+#pursuit .p-sight { font-size: 12px; font-weight: 800; letter-spacing: 2px; color: #ff6b6b; text-align: center; margin: 2px 0 4px; }
+#pursuit.hidden-from .p-sight { color: #3ddc84; }
 #pursuit .p-units { font-size: 11px; letter-spacing: 1.5px; color: #ffffffa6; font-weight: 700; }
 #pursuit .p-lights { display: flex; gap: 3px; }
 #pursuit .p-lights i { width: 10px; height: 10px; border-radius: 50%; background: #ff3b3b; animation: pl 0.5s steps(2, end) infinite; }

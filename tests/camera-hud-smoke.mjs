@@ -160,7 +160,13 @@ check('when the combo times out the cash is banked and the money display shows i
 await G(() => {
   const g = window.__cruise, L = g.city.roadLines, r = L.length >> 1, x = L[r];
   g.vehicle.reset({ x: x + 0.45, y: 0.9, z: 60 }, 0); // northbound, hugging the centre line
-  window.__nm = g.traffic.spawnAt({ start: { axis: 'z', r, dir: 1, lane: 0, pos: -30 }, x: x - 2, z: -30, yaw: Math.PI }, 'sedan', 'normal'); // southbound lane
+  // Southbound, in the inner lane. Drivers choose their own way at random: take one that keeps straight on in this lane.
+  for (let i = 0; i < 60; i++) {
+    const c = (window.__nm = g.traffic.spawnAt({ start: { axis: 'z', r, dir: 1, lane: 0, pos: -30 }, x: x - 2, z: -30, yaw: Math.PI }, 'sedan', 'normal'));
+    c.driver.route.ensure(110);
+    if (c.driver.route.pts.every((p) => p.s > 100 || Math.abs(p.x - (x - 2)) < 0.3)) break;
+    g.traffic.removeCar(c);
+  }
   g.cameraRig.initialized = false;
 });
 await page.keyboard.down('KeyW');

@@ -8,8 +8,11 @@
  * intersection (straight, right turn, or a left turn where it is the only
  * way to go, i.e. at the corners of the map).
  */
+import { planFrom, headingOf } from './RoadPlan.js';
+
 export const LANE_OFFSETS = [2, 6];
 const STOP_BACK = 12; // stop line distance from intersection center (road half width + crosswalk)
+const FAST_BACK = 16; // where a police car starts its arc through a junction: inner lane to inner lane, as wide as fits
 const POINT_SPACING = 4;
 
 /** Cross-axis coordinate of a lane centerline. */
@@ -32,7 +35,8 @@ export class Route {
     this.nextStopId = 1;
     this.laneChanges = []; // pending lane changes the driver may still cancel
     this.signalZones = []; // route ranges where the turn signal is on: { from, to, side }
-    this.target = null; // { x, z } while chasing: junction choices head for it
+    this.target = null; // { x, z } while chasing: junction choices take the shortest way to it
+    this.turnV = null; // { right, left } corner speeds (police); null: normal driving
     this.bus = null; // { halfLength } for buses: the route then includes stops at the bus stops of its road
     const p = P(start.axis, start.pos, laneCoord(start.axis, net.roadLines[start.r], start.dir, start.lane));
     this.push(p.x, p.z, cruise, null);
@@ -143,6 +147,40 @@ export class Route {
     return true;
   }
 
+  /**
+   * Turn round in the road: a half circle from just past `sNow` + `lead` into the outer lane the other way.
+   * Only on a straight stretch, clear of the junctions. The rest of the route is planned from there.
+   */
+  uTurn(sNow, lead) {
+    const { roadLines: L } = this.net;
+    let i = 0;
+    while (i < this.pts.length - 1 && this.pts[i].s < sNow + lead) i++;
+    const p = this.pts[i];
+    if (!p.seg) return false;
+    for (let j = 0; j <= i; j++) if (this.pts[j].s > sNow && !this.pts[j].seg) return false; // a junction on the way
+    const { axis, r, dir } = p.seg;
+    const cross = axis === 'z' ? p.x : p.z, along = axis === 'z' ? p.z : p.x;
+    for (const c of L) if (Math.abs(along - c) < STOP_BACK + 6) return false;
+    const end = laneCoord(axis, L[r], -dir, 1);
+    const mid = (cross + end) / 2, R = Math.abs(end - cross) / 2;
+    const side = Math.sign(cross - end);
+    this.pts.length = i + 1;
+    p.v = Math.min(p.v, 5.2);
+    p.stop = null;
+    this.laneChanges.length = 0;
+    this.signalZones.length = 0;
+    const from = this.endS;
+    for (let k = 1; k <= 9; k++) {
+      const a = (k / 9) * Math.PI;
+      const q = P(axis, along + dir * R * Math.sin(a) * 1.15, mid + side * R * Math.cos(a));
+      this.push(q.x, q.z, 5.2, null);
+    }
+    this.signalZones.push({ from, to: this.endS, side: 'left' });
+    this.state = { axis, r, dir: -dir, lane: 1, pos: along };
+    this.appendLeg();
+    return true;
+  }
+
   /** Put a bus-stop marker into the straight run just laid out (the front of the bus halts at it). */
   insertBusStop(bs, axis, dir) {
     const target = bs.along + dir * (this.bus.halfLength + 2.2);
@@ -200,22 +238,15 @@ export class Route {
     else if (rightOK) move = 'right';
     else if (leftOK) move = 'left';
     else throw new Error('dead end');
-    // Chasing: pick the way out of this junction that brings us closest to the target.
+    // Chasing: leave this junction on the shortest way to the target.
     if (this.target && forceLane === null) {
-      const cand = [];
-      const at = (a, c) => (axis === 'z' ? { x: c, z: a } : { x: a, z: c });
-      if (straightOK) cand.push(['straight', at(ck + dir * 60, cr - dir * 0)]);
-      const turnPoint = (nd) => (newAxis === 'x' ? { x: ck + nd * 0, z: 0 } : { x: 0, z: 0 });
-      const tp = (nd) => (newAxis === 'x' ? { x: cr + nd * 60, z: ck } : { x: ck, z: cr + nd * 60 });
-      if (rightOK) cand.push(['right', tp(rightDir)]);
-      if (leftOK) cand.push(['left', tp(leftDir)]);
-      let best = null, bd = Infinity;
-      for (const [m, pt] of cand) {
-        // slightly prefer straight on (ties, small gains) and discourage left turns off a stop line
-        const d = Math.hypot(pt.x - this.target.x, pt.z - this.target.z) + (m === 'straight' ? -8 : m === 'left' ? 4 : 0);
-        if (d < bd) { bd = d; best = m; }
+      const h0 = headingOf(axis, dir);
+      const way = planFrom(L, axis === 'z' ? r : k, axis === 'z' ? k : r, h0, this.target);
+      if (way) {
+        const d = (way.h - h0 + 4) % 4;
+        const want = d === 0 ? 'straight' : d === 1 ? 'right' : 'left';
+        if ((want === 'straight' && straightOK) || (want === 'right' && rightOK) || (want === 'left' && leftOK)) move = want;
       }
-      if (best) move = best;
     }
     // A re-plan after a cancelled lane change keeps the current lane, so an
     // optional turn that would need the other lane becomes "straight".
@@ -224,7 +255,10 @@ export class Route {
 
     // Lane discipline: right turns from the outer lane, left turns (only at
     // map corners) from the inner lane. Straight on: occasional lane change.
-    const runLen = (stopAlong - st.pos) * dir;
+    const fast = this.turnV && move !== 'straight' && forceLane === null;
+    const back = fast ? FAST_BACK : STOP_BACK;
+    const runEnd = ck - dir * back;
+    const runLen = Math.max(0.2, (runEnd - st.pos) * dir);
     // Buses: a bus stop on this stretch (outer lane, same direction) that is far enough from both ends.
     let busStop = null;
     if (this.bus && forceLane === null && move !== 'left' && this.net.busStops && !(noLaneChange && lane !== 1)) {
@@ -235,10 +269,11 @@ export class Route {
     }
     let endLane = lane;
     if (forceLane !== null) endLane = forceLane;
+    else if (fast) endLane = 0;
     else if (move === 'right') endLane = 1;
     else if (move === 'left') endLane = 0;
     else if (busStop) endLane = 1;
-    else if (!noLaneChange && runLen > 45 && rand() < (lane === 0 ? 0.3 : 0.2)) endLane = 1 - lane;
+    else if (!noLaneChange && !this.turnV && runLen > 45 && rand() < (lane === 0 ? 0.3 : 0.2)) endLane = 1 - lane;
 
     // Straight run to the stop line (with the lane change in its middle part).
     const startCross = laneCoord(axis, cr, dir, lane);
@@ -308,17 +343,20 @@ export class Route {
     last.stop = stop;
     // Quadratic Bezier from the entry point to the exit point, control point at
     // the crossing of the two lane centerlines.
-    const p0 = P(axis, stopAlong, endCross);
+    const p0 = P(axis, runEnd, endCross);
     const c = P(axis, newCross, endCross);
-    const p2 = P(newAxis, cr + newDir * STOP_BACK, newCross);
-    const turnV = this.target ? (move === 'right' ? 7.5 : 8.5) : (move === 'right' ? 5.5 : 7);
+    const p2 = P(newAxis, cr + newDir * back, newCross);
+    const turnV = this.turnV ? this.turnV[move] : move === 'right' ? 5.5 : 7;
     const steps = 9;
     const turnStart = this.endS;
     for (let i = 1; i <= steps; i++) {
-      const t = i / steps, a = (1 - t) * (1 - t), b = 2 * (1 - t) * t, d = t * t;
+      const t = i / steps;
+      let a = (1 - t) * (1 - t), d = t * t;
+      if (fast) { a = 1 - Math.sin(t * Math.PI / 2); d = 1 - Math.cos(t * Math.PI / 2); } // a true arc
+      const b = 1 - a - d;
       this.push(a * p0.x + b * c.x + d * p2.x, a * p0.z + b * c.z + d * p2.z, i < steps ? turnV : this.cruise, null);
     }
     this.signalZones.push({ from: turnStart - Math.min(runLen, 30), to: this.endS, side: move });
-    this.state = { axis: newAxis, r: k, dir: newDir, lane: exitLane, pos: cr + newDir * STOP_BACK };
+    this.state = { axis: newAxis, r: k, dir: newDir, lane: exitLane, pos: cr + newDir * back };
   }
 }

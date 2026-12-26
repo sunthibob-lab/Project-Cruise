@@ -62,7 +62,6 @@ export class TrafficDriver {
     this.busEvent = null; // { type: 'arrive' | 'depart', stop } for the traffic manager
     this.dwelling = false;
     this.pursuit = false; // police chasing the player
-    this.replanTimer = 0;
     this.yellowDecision = new Map();
     this.stuckTime = 0;
     this.offRouteTime = 0;
@@ -84,35 +83,20 @@ export class TrafficDriver {
     this.evade = 0; // seconds left of an evasive lane change
   }
 
-  /**
-   * Switch to / from pursuit driving: faster, harder braking and acceleration, tighter following,
-   * junctions chosen towards the target (a { x, z } object that is updated by the caller), and red
-   * lights treated as give-way when the cross traffic is clear.
-   */
-  setPursuit(on, target = null, topSpeed = 30) {
-    if (on === this.pursuit) return;
-    const old = this.route.cruise;
+  /** Police: on a chase (ChaseDriver then drives; this driver only keeps the route), or back to normal. */
+  setPursuit(on) {
     this.pursuit = on;
-    this.replanTimer = 0;
-    if (on) {
-      this.base = { A: this.A, B: this.B, T: this.T, S0: this.S0, cruise: this.cruise };
-      this.A *= 1.35; this.B *= 1.2; this.T *= 0.75; this.S0 = 2.0;
-      this.cruise = this.route.cruise = Math.max(old, topSpeed);
-      this.route.target = target;
-    } else if (this.base) {
-      Object.assign(this, { A: this.base.A, B: this.base.B, T: this.base.T, S0: this.base.S0 });
-      this.cruise = this.route.cruise = this.base.cruise;
-      this.route.target = null;
-    }
-    // Already planned points keep their old speed limit: lift / lower them to the new cruise speed.
-    for (const p of this.route.pts) if (p.v >= Math.min(old, this.cruise) - 0.01 && p.v <= Math.max(old, this.cruise) + 0.01) p.v = this.cruise;
   }
 
-  /** Catch-up: pursuers far behind the player drive faster (arcade rubber band). */
-  setChaseSpeed(v) {
-    if (!this.pursuit) return;
-    for (const p of this.route.pts) if (p.v >= this.cruise - 0.01) p.v = v;
-    this.cruise = this.route.cruise = v;
+  /** Continue on another route from here. */
+  setRoute(route) {
+    this.route = route;
+    this.idx = 0;
+    this.s = 0;
+    this.lateralError = 0;
+    this.clearedStops.clear();
+    this.yellowDecision.clear();
+    this.passing = null;
   }
 
   /** Project a point onto the route near the current index. Returns { s, i, dist, lateral }. */
@@ -184,11 +168,6 @@ export class TrafficDriver {
     this.idx -= removed;
     const look = this.route.look || 70;
     this.route.ensure(this.s + look + 50);
-    if (this.pursuit) {
-      this.replanTimer -= dt;
-      if (this.replanTimer <= 0 && this.route.replan(this.s)) this.replanTimer = 2.5;
-      else if (this.replanTimer <= 0) this.replanTimer = 0.5;
-    }
     const laneChangeWait = this.checkLaneChanges(ctx);
 
     // ---- Steering: pure pursuit from the rear axle ----
@@ -216,19 +195,6 @@ export class TrafficDriver {
       if (d > look) break;
       const vj = Math.sqrt(pts[j].v * pts[j].v + 2 * B * Math.max(0, d - 3));
       if (vj < vDesired) vDesired = vj;
-    }
-
-    // Chasing a player who has stopped: roll up beside them and halt (that is how they get busted).
-    this.arrest = false;
-    if (this.pursuit && ctx.player) {
-      const pl = ctx.player.vehicle;
-      if (pl.speed < 3.5) {
-        const pdx = pl.position.x - pos.x, pdz = pl.position.z - pos.z, pd = Math.hypot(pdx, pdz);
-        if (pd < 50) {
-          vDesired = Math.min(vDesired, Math.max(1.5, (pd - 6) * 0.45));
-          if (pd < 8.5 && this.leaderGap > pd) this.arrest = true;
-        }
-      }
     }
 
     // Pulling around a blockage: crawl until we are clear of it sideways.
@@ -330,7 +296,7 @@ export class TrafficDriver {
     if (gap < Infinity) {
       const dv = speed - vLead;
       // Keep extra room behind the player (unpredictable, and leaves space to pull around them).
-      const s0 = this.waitingFor === 'player' ? (this.pursuit ? 4 : 5) : this.waitingFor === 'ped' ? 4.5 : this.S0;
+      const s0 = this.waitingFor === 'player' ? 5 : this.waitingFor === 'ped' ? 4.5 : this.S0;
       const sStar = s0 + Math.max(0, speed * this.T + (speed * dv) / (2 * Math.sqrt(A * B)));
       acc -= A * Math.pow(sStar / Math.max(gap, 0.1), 2);
     }
@@ -343,7 +309,7 @@ export class TrafficDriver {
     acc = clamp(acc, -9, A);
     if (acc < -4.5 && (this.waitingFor === 'player' || this.threat)) this.hardBrake = 1;
 
-    const holding = (speed < 0.4 && acc < 0.6) || (this.arrest && speed < 2.5);
+    const holding = speed < 0.4 && acc < 0.6;
 
     // Pass a stationary obstacle (parked player, wreck) via the adjacent lane.
     const lead = this.leader;
@@ -452,21 +418,6 @@ export class TrafficDriver {
     const f = _fwd.set(0, 0, -1).applyQuaternion(_q);
     if (dx * f.x + dz * f.z < -2.5) return null; // it is behind us
     return { t, decel: clamp((speed / Math.max(t, 0.45)) * 0.75, 3.5, 8.5) };
-  }
-
-  /** Is the junction free of moving cross traffic (used by chasing police to run a red)? */
-  crossClear(stop, ctx) {
-    const c = stop.center;
-    if (!c) return false;
-    for (const ag of ctx.agents) {
-      if (ag.vehicle === this.vehicle) continue;
-      const p = ag.vehicle.position;
-      if (Math.hypot(p.x - c.x, p.z - c.z) > 30) continue;
-      if (ag.isPed) { if (Math.hypot(p.x - c.x, p.z - c.z) < 12) return false; continue; }
-      const ov = ag.vel || ag.vehicle.body.linvel();
-      if (Math.hypot(ov.x, ov.z) > 2.5 || Math.hypot(p.x - c.x, p.z - c.z) < 9) return false;
-    }
-    return true;
   }
 
   /** Is oncoming traffic too close for us to turn left across it? */
@@ -653,10 +604,6 @@ export class TrafficDriver {
   mustStop(stop, dStop, speed, leaderGap, ctx) {
     if (stop.type === 'signal') {
       const sig = ctx.signals.signal(stop.axis);
-      if (this.pursuit && sig !== 'green') {
-        // Chasing police run the light only when nobody is crossing.
-        return !this.crossClear(stop, ctx) && dStop > -0.2;
-      }
       if (sig === 'red') return dStop > -0.2;
       if (sig === 'yellow') {
         if (!this.yellowDecision.has(stop.id)) {

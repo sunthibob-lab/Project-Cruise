@@ -302,6 +302,7 @@ export class Game {
     };
     this.traffic.onPursuit = (event, data) => {
       if (event === 'end') this.hud.showPursuitResult(data.outcome);
+      if (event === 'stars') this.hud.showToast(`Wanted level ${data.stars} · more units on the way`);
     };
 
     window.addEventListener('resize', () => this.resize());
@@ -843,8 +844,7 @@ export class Game {
       if (!this.paused) this.nav.update(frameDt, this.vehicle, this.inTestArea);
       if (this.settings.get('minimap') && !this.inTestArea && !this.menu.active) {
         const pose = this.playerPose();
-        const pur = this.traffic.pursuit;
-        const police = pur.active ? [...pur.cars].map((c) => c.vehicle.position) : null;
+        const police = this.traffic.police.blips();
         const route = this.events.minimapRoute() || (this.nav.dest ? { points: this.nav.route?.points, dest: this.nav.dest } : null);
         this.minimap.draw(frameDt, pose, route, police, this.events.tokenDots());
       }
@@ -966,7 +966,7 @@ export class Game {
   objective() {
     if (!this.started || this.inTestArea) return null;
     if (this.events.active) return this.events.objective();
-    if (this.traffic.pursuit.active) return { title: 'Police pursuit', text: 'Lose the police', sub: 'Get out of sight, or stop to give up' };
+    if (this.traffic.pursuit.active) return { title: 'Police pursuit', text: 'Lose the police', sub: 'Get out of their view cones and stay hidden, or stop to give up' };
     const mapKey = keyName(this.input.bindings.map?.[0]);
     if (this.nav.dest) return { title: 'GPS route', text: `Drive to ${this.nav.dest.name}`, sub: 'Follow the line on the minimap', key: mapKey, keyLabel: 'MAP' };
     return { title: 'Free roam', text: 'Find an event marker', sub: 'Races, challenges and jobs are on the map · slides and near misses pay too', key: mapKey, keyLabel: 'MAP' };
