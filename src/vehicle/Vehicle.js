@@ -137,6 +137,8 @@ export class Vehicle {
     this.steerInput = 0;
     this.steerAngle = 0;
     this.driftAssist = 0; // 0..1 how much the counter-steer assist is currently engaged
+    this.wild = 0; // 0..1 a slide begun too fast for the driver aids to hold, see processControls
+    this.tighten = 0; // 0..1 the driver asks for a tighter line in a drift
     this.slideIntent = 0; // 0..1 the driver is drifting on purpose (handbrake), see processControls
     this.escActive = false;
     this.escBrake = [0, 0, 0, 0]; // per-wheel brake torque from the stability control (Nm)
@@ -196,6 +198,7 @@ export class Vehicle {
 
   /** Teleport and zero all motion. */
   reset(position, yaw) {
+    this.wild = this.tighten = this.slideIntent = 0;
     this.understeerCap = this.cfg.maxSteerAngle;
     const q = new THREE.Quaternion().setFromAxisAngle(AXIS_Y, yaw);
     this.body.setTranslation(position, true);
@@ -365,6 +368,12 @@ export class Vehicle {
     if (this.handbrake > 0.3) this.slideIntent = 1;
     else if (this.slideIntent > 0 && Math.abs(this.rearSlipAngle) > 0.08 && this.throttle > 0.25 && fs > 3) this.slideIntent = Math.max(this.slideIntent, 0.6); // only a slide the handbrake began
     else this.slideIntent = Math.max(0, this.slideIntent - dt * 1.2);
+    // Too fast for a drift (hp.driftSafe..driftWild): the aids lose hold of the slide, so it spins unless the driver
+    // catches it. It stays that way while the car is still sideways, and ends once it is gripping or nearly stopped.
+    const over = this.hp.driftSafe < Infinity ? clamp((this.speed - this.hp.driftSafe) / (this.hp.driftWild - this.hp.driftSafe), 0, 1) : 0;
+    const side = Math.abs(this.rearSlipAngle);
+    if (this.slideIntent > 0.3 || side > 0.4) this.wild = Math.max(this.wild, over * clamp((side - 0.12) / 0.15, 0, 1));
+    if (side < 0.12 || this.speed < 7) this.wild = Math.max(0, this.wild - dt * 2.5);
 
     // ---- Steering ----
     // 1. The driver's wheel (steerInput, -1..1) chases the key / stick. A key press reaches full lock in
@@ -444,7 +453,7 @@ export class Vehicle {
       const slip = this.rearSlipAngle;
       // Only once the rear is past its grip peak (ordinary cornering sits at 2-5 deg and must be left alone,
       // otherwise the assist hunts against the driver).
-      const k = clamp((Math.abs(slip) - 0.1) / 0.08, 0, 1);
+      const k = clamp((Math.abs(slip) - 0.1) / 0.08, 0, 1) * (1 - this.wild);
       driftTarget = k;
       if (k > 0) {
         const dir = Math.sign(slip);
@@ -458,7 +467,9 @@ export class Vehicle {
         ) * clamp((speed - 5) / 6, 0, 1);
         const hold = (c.driftHoldAngle ?? 0.26) * powerOn * clamp(Math.abs(slip) / 0.14, 0, 1);
         const intent = shaped * dir; // + = counter-steering
-        const beta = hold * clamp(1 - 0.8 * intent, 0.25, 1.4);
+        // (Once the handbrake is released: while it is on, more angle would only make the car snap back after.)
+        const say = this.handbrake > 0.2 ? 1 : hp.driftSteer;
+        const beta = hold * clamp(1 - 0.8 * say * intent, 0.25, 1 + 0.4 * say);
         // PD control on the slip error: the rate term stops the car rotating past the target angle.
         const slipRate = (slip - (this._prevRearSlip ?? slip)) / dt;
         const err = slip - dir * beta;
@@ -466,10 +477,14 @@ export class Vehicle {
         const assist = clamp(-(err * (c.driftAssist ?? 0.9) * hp.driftAssist * (over ? 1.7 : 1) + slipRate * (c.driftDamping ?? 0.16)), -c.maxSteerAngle, c.maxSteerAngle);
         // The driver's own input still acts directly, but fades out as the slide gets big enough to become a
         // spin, so steering "into" a slide can open the angle yet never throw the car round.
-        const free = -shaped * c.maxSteerAngle * 0.18 * clamp(1 - (Math.abs(slip) - 0.35) / 0.25, 0, 1);
+        const free = -shaped * c.maxSteerAngle * 0.18 * say * clamp(1 - (Math.abs(slip) - 0.35) / 0.25, 0, 1);
         angle = THREE.MathUtils.lerp(angle, assist + free, k);
       }
     }
+    // Asking for a tighter line in a drift: the handbrake, or steering into the slide. The tyres then bite harder
+    // (hp.driftGrip). With the wheel centred or counter-steering they don't, so the slide holds and closes as before.
+    const into = this.handbrake > 0.3 ? 1 : clamp(-shaped * Math.sign(this.rearSlipAngle) * 1.6, 0, 1);
+    this.tighten = moveToward(this.tighten, this.slideIntent * into, dt * (into > this.tighten ? 6 : 20));
     // How fast the rear slide angle is growing (+) or shrinking (-), used by the stability control.
     this.rearSlipGrowth = dt > 0 ? (Math.abs(this.rearSlipAngle) - Math.abs(this._prevRearSlip ?? this.rearSlipAngle)) / dt : 0;
     this._prevRearSlip = this.rearSlipAngle;
@@ -619,6 +634,11 @@ export class Vehicle {
       this.applyImpulse(_v2.copy(w.normal).multiplyScalar(w.load * dt), w.contactPoint);
     }
 
+    // How far the weight has moved onto one side (0 even, 1 = the inside wheels are in the air).
+    const wl = this.wheels, loadL = wl[0].load + wl[2].load, loadR = wl[1].load + wl[3].load;
+    const lean = loadL + loadR > 100 ? Math.abs(loadL - loadR) / (loadL + loadR) : 0;
+    const rollEase = 1 - 0.65 * clamp((lean - 0.8) / 0.2, 0, 1);
+
     // ---- 3. Drivetrain ----
     const driven = this.wheels.filter((w) => w.driven);
     let avgOmega = 0, maxSlip = 0;
@@ -652,7 +672,7 @@ export class Vehicle {
       // Full cut while the slide is still opening up; once it is already coming back, keep some power so a
       // big slide settles into a held drift instead of snapping straight.
       const growing = clamp(0.35 + (this.rearSlipGrowth ?? 0) / 0.6, 0.35, 1);
-      thr *= 1 - over * growing;
+      thr *= 1 - over * growing * (1 - this.wild);
     }
 
     // Stability brake (part of the stability / traction assist): compares the car's yaw rate with the one the
@@ -792,7 +812,20 @@ export class Vehicle {
       // up again, which makes a slide settle into a controllable drift rather than flick back instantly.
       const heatDrop = 1 - (cfgT.slideHeatDrop ?? 0.1) * w.heat;
       const muBase = tire.frictionCoefficient(w.load, w.nominalLoad, surfGrip) * w.gripScale * heatDrop;
-      const muLat = muBase * this.hp.latGrip;
+      // Dragged sideways at speed, a tyre folds onto its sidewall and digs in: far more sideways force, at the
+      // ground, which is what trips a real car over in a high-speed spin.
+      const dig = hp.trip > 0 ? hp.trip * clamp((Math.abs(vLat) - 21) / 13, 0, 1) * clamp((Math.abs(vLat) / (Math.abs(vLong) + 1) - 0.8) / 0.8, 0, 1) : 0;
+      let muLat = muBase * hp.latGrip * (1 + hp.driftGrip * (c.driftBite ?? 1) * (w.isFront ? 1 : hp.driftRear) * this.tighten * (1 - this.wild) + dig);
+      // Roll control: in a drift at a sane speed the grip stays below what would tip this car over (its half track
+      // against the height of its centre of mass). It lasts until a moment after the slide, when the tyres grip again
+      // and a tall car would roll; with the inside wheels lifting it eases off further (rollEase).
+      // Past the limit speed (wild) there is no such help.
+      const held = Math.max(this.slideIntent, Math.min(1, (this.driftHold || 0) * 2)) * (1 - this.wild);
+      if (held > 0 && hp.rollSafe) {
+        const hc = (com.x - w.contactPoint.x) * up.x + (com.y - w.contactPoint.y) * up.y + (com.z - w.contactPoint.z) * up.z;
+        const cap = (hp.rollSafe * rollEase * c.trackWidth * 0.5) / Math.max(0.2, hc * (1 - c.tireForceLift));
+        if (muLat > cap) muLat += (cap - muLat) * held;
+      }
       const muLong = muBase * cfgT.muLongScale;
       const fzLat = muLat * w.load;
       const fzLong = muLong * w.load;

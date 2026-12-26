@@ -15,7 +15,10 @@
  * Choosing a preset in Settings also sets the assist toggles (ABS, traction / stability, countersteer) to the
  * preset's defaults. The player can still change those toggles afterwards.
  *
- * AI traffic always uses NORMAL.
+ * Drifting: up to driftSafe a slide is tight and the aids hold it; towards driftWild they fade out, so the car spins
+ * unless the driver catches it, and tyres dragged sideways fast enough dig in and can roll it (trip).
+ *
+ * AI cars (traffic, police, racers) use `base`: the cars' own tuning with none of this.
  */
 export const HANDLING = {
   easy: {
@@ -44,6 +47,13 @@ export const HANDLING = {
     driftAssist: 1.2, // counter-steer assist strength
     tcsLimit: 0.85, // wheelspin allowed before traction control cuts in
     offroadAid: 0.35, // fraction of the grass / dirt grip deficit given back
+    driftGrip: 0.3, // extra sideways grip of the front tyres while the driver tightens a drift (handbrake, or steering into it)
+    driftRear: 0.1, // share of that at the rear: more would end a power slide too soon
+    driftSteer: 1.6, // how much the steering changes the angle of a slide
+    driftSafe: 28, // m/s: up to here the aids hold a drift; ...
+    driftWild: 37, // ... from here on they can't: the driver has to catch it, or it spins
+    trip: 0.9, // how hard a tyre dragged sideways at speed digs in (can roll the car)
+    rollSafe: 0.86, // below driftSafe, a slide never uses more than this share of the grip that would tip the car over
   },
   normal: {
     label: 'Normal',
@@ -71,6 +81,13 @@ export const HANDLING = {
     driftAssist: 1,
     tcsLimit: 1,
     offroadAid: 0,
+    driftGrip: 0.3,
+    driftRear: 0.1,
+    driftSteer: 1.6,
+    driftSafe: 26,
+    driftWild: 34,
+    trip: 1.8,
+    rollSafe: 0.86,
   },
   simulation: {
     label: 'Simulation',
@@ -97,6 +114,13 @@ export const HANDLING = {
     driftAssist: 0.7,
     tcsLimit: 1.3,
     offroadAid: 0,
+    driftGrip: 0.15,
+    driftRear: 0.1,
+    driftSteer: 1.2,
+    driftSafe: 22,
+    driftWild: 30,
+    trip: 2.4,
+    rollSafe: 0,
   },
 };
 
@@ -107,6 +131,7 @@ export const HANDLING = {
 HANDLING.base = {
   ...HANDLING.normal,
   label: 'Base', latGrip: 1, authority: 1, downforce: 1, gripMargin: 0.97, hiSpeedAllowance: 1, steerRateHigh: 1, steerReturn: 1,
+  driftGrip: 0, driftRear: 0, driftSteer: 1, driftSafe: Infinity, driftWild: Infinity, trip: 0, rollSafe: 0,
 };
 export const HANDLING_IDS = ['easy', 'normal', 'simulation'];
 export const DEFAULT_HANDLING = 'easy';

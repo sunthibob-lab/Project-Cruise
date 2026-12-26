@@ -277,7 +277,7 @@ export const scenarios = {
 };
 
 /** Runs every scenario for every car. `handling` picks the handling preset (src/vehicle/Handling.js). */
-export async function runLab({ handling = process.env.HANDLING || 'normal' } = {}) {
+export async function runLab({ handling = process.env.HANDLING || 'base' } = {}) {
   const results = {};
   for (const cfg of CARS) {
     if (only && cfg.id !== only) continue;
@@ -286,7 +286,7 @@ export async function runLab({ handling = process.env.HANDLING || 'normal' } = {
       if (!want(name)) continue;
       const physics = await makeWorld();
       const rig = new Rig(physics, cfg);
-      if (handling !== 'normal') {
+      if (handling !== 'base') {
         // the preset and the assist toggles it selects in Settings (Simulation: no traction / countersteer assist)
         rig.car.setHandling(handling);
         const a = HANDLING[handling].assists;

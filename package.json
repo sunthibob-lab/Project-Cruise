@@ -35,6 +35,7 @@
     "test:course-browser": "node tests/course-smoke.mjs",
     "test:garage-extras": "node tests/garage-extras-smoke.mjs",
     "test:presets": "node tests/preset-test.mjs",
+    "test:drift-limit-browser": "node tests/drift-limit-smoke.mjs",
     "test:presets-browser": "node tests/presets-smoke.mjs",
     "test:collision": "node tests/collision-test.mjs",
     "test:models": "node tests/car-models-smoke.mjs",
@@ -47,6 +48,7 @@
     "test:police-browser": "node tests/police-smoke.mjs",
     "test:city-life": "node tests/city-life-smoke.mjs",
     "test:economy": "node tests/economy-test.mjs",
+    "test:drift-limit": "node tests/drift-limit-test.mjs",
     "test:drift": "node tests/drift-lab.mjs",
     "test:career": "node tests/career-test.mjs",
     "test:career-browser": "node tests/career-smoke.mjs"

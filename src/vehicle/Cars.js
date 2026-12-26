@@ -109,6 +109,7 @@ const STREET = car(SPORT_COUPE, {
   // Handling: quick turn-in (short tire relaxation, fast rack), neutral balance, keeps a slide going on power.
   steerAuthority: 1.0,
   driftHoldAngle: 0.3,
+  driftBite: 0.6, // share of the preset's drift grip (driftGrip): with more, this car grips up and ends the slide too soon
   reverseTopKmh: 40,
   rearTire: { slideHeatDrop: 0.4, shapeC: 1.4, relaxLength: 0.32 }, // a rear that has been sliding stays loose: power slides hold
   toughness: 0.9,
@@ -233,6 +234,7 @@ const SUPER = car(SPORT_COUPE, {
   awdDriftBias: 1,
   steerAuthority: 1.02,
   driftHoldAngle: 0.24, // was 0.2 when it had no drift mode
+  driftBite: 0.5, // share of the preset's drift grip (driftGrip): with more, this car grips up and ends the slide too soon
   driftAssist: 1.1,
   reverseTopKmh: 40,
   rearTire: { slideHeatDrop: 0.15, shapeC: 1.3, relaxLength: 0.3 }, // was 0.08: a sliding rear now stays loose enough to hold a power drift
@@ -488,6 +490,7 @@ const HYPER = car(SPORT_COUPE, {
   // AWD drift mode: 50/50 normally, all to the rear in a slide the driver started.
   awdDriftBias: 1,
   driftHoldAngle: 0.24, // was 0.2 when it had no drift mode
+  driftBite: 0.5, // share of the preset's drift grip (driftGrip): with more, this car grips up and ends the slide too soon
   driftAssist: 1.15,
   reverseTopKmh: 40,
   rearTire: { slideHeatDrop: 0.15, shapeC: 1.3, relaxLength: 0.28 }, // was 0.08: a sliding rear now stays loose enough to hold a power drift

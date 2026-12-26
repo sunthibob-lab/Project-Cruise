@@ -39,6 +39,7 @@ npm run test:skills         # skill combos (slide, air, top speed, near-miss geo
 npm run test:highway        # Coast Highway traffic: lanes, 90 s circulation, passing, wrong-way player, spawning, police scope, reactions, beach walkers
 npm run test:economy        # prizes per minute, first-medal bonuses, prices, top-speed farm limit, pacing model (minutes to each car)
 npm run test:drift          # drift points per car and drivetrain (headless), fairness of the drivetrain factor
+npm run test:drift-limit    # drifts are tight at sane speeds; far too fast they spin or roll the car; normal driving and AI cars unaffected
 npm run test:career         # career: prices, buying, upgrade costs, saving, upgrade physics (real drag run), measured upgraded stats, driver level
 npm run test:race           # activity logic: racing lines, checkpoints, every course on the road, saved progress, AI racers lapping the city
 npm run bench:cars          # like test:cars, and rewrites src/vehicle/car-stats.json
@@ -65,6 +66,7 @@ npm run test:services         # refuel, repair, car wash and dirt, parking (surv
 npm run test:world-browser    # district label, canal (fall in, towed out; railings), Coast Highway, beach sand, Ferris wheel, draw calls
 npm run test:garage-extras    # wheels, rim finishes, favourites + filter, specs, drag to rotate, controller
 npm run test:course-browser   # test-area zone picker (mouse / keys / controller), keyboard U-turn, steering settings
+npm run test:drift-limit-browser # real page, real keys: 75 km/h drift holds, 150 km/h spins / rolls, R recovers
 npm run test:presets-browser  # handling preset in Settings; every car x preset on the keys (lane change, turn, uneven road); unsticking
 npm run shots:damage          # close-up damage screenshots -> tests/tmp/
 ```
@@ -257,6 +259,41 @@ Each car is a different physics configuration, not just a different power figure
 | Turn-in (yaw 63%, 60 km/h) | 0.25 s | 0.22 s | 0.28 s | 0.22 s | 0.28 s |
 | Lateral grip, held key at 100 km/h | 1.07 g | 1.20 g | 0.97 g | 1.30 g | 0.97 g |
 | Power slide (handbrake, then throttle) | regrips in 0.8 s | slides the whole 6 s test (peak 51 deg) | slides the whole 6 s test (peak 35 deg) | regrips in 0.6 s | regrips in 1.2 s |
+
+#### Tight drifts, and a speed limit for them
+
+Drifts on every preset are tighter, and drifting too fast ends in a spin or a roll. It all works through tyre forces and steering in `src/vehicle/Vehicle.js` (settings per preset in `src/vehicle/Handling.js`); nothing moves or rotates the car directly. AI traffic, police and racers don't use any of it.
+
+- **Tighter line** (`driftGrip`, `driftRear`, `driftSteer`): while the handbrake is held, or the driver steers into the slide, the front tyres bite harder and the steering changes the drift angle more. With the wheel centred the slide holds as before. `driftBite` in `Cars.js` lowers the extra bite for the Street Racer, Supercar and Hypercar, which otherwise gripped up and ended the slide.
+- **Roll control** (`rollSafe`): below the limit speed, a slide never uses more grip than 86% of what would tip that car over. This also stopped the Pickup from rolling in a 70 km/h handbrake turn on Easy, and the SUV at 90, which they did before.
+- **Limit speed** (`driftSafe` to `driftWild`: Easy 101-133 km/h, Normal 94-122, Simulation 79-108): the faster a slide begins inside this range, the less the countersteer assist, throttle cut and roll control help. Unless the driver catches it, the car spins.
+- **Digging in** (`trip`): a tyre dragged sideways faster than about 75 km/h digs in and pushes back much harder at ground level, which can roll the car.
+
+Handbrake turn with full steering held (`npm run test:drift-limit` checks the pattern). Radius in metres on open tarmac, before -> now:
+
+| | Easy 70 km/h | Easy 90 km/h | Normal 70 km/h | Normal 90 km/h |
+|---|---|---|---|---|
+| Starter Coupe | 22 -> 19 | 41 -> 32 | 33 -> 28 | 58 -> 43 |
+| City Hatch | 25 -> 22 | 49 -> 39 | 35 -> 30 | 67 -> 56 |
+| Sport Sedan | 25 -> 21 | 41 -> 36 | 37 -> 29 | 51 -> 40 |
+| Street Racer | 15 -> 11 | 25 -> 15 | 24 -> 20 | 43 -> 39 |
+| Muscle Car | 18 -> 13 | 30 -> 25 | 31 -> 26 | 55 -> 47 |
+| Supercar | 19 -> 14 | 30 -> 23 | 24 -> 17 | 38 -> 29 |
+| Hypercar | 22 -> 15 | 28 -> 26 | 24 -> 17 | 39 -> 29 |
+| Off-Road SUV | 23 -> 20 | rolled -> 35 | 30 -> 19 | 47 -> 35 |
+| Pickup Truck | rolled -> 18 | rolled -> 33 | 29 -> 23 | 47 -> 40 |
+
+The same handbrake turn at higher speeds:
+
+| | Before | Now |
+|---|---|---|
+| Easy, 110 km/h | holds (SUV and Pickup rolled) | every car holds |
+| Easy, 120 / 130 km/h | holds (SUV and Pickup rolled) | five cars / every car spins; a longer slide can roll the SUV and Pickup |
+| Easy, 150 km/h | holds (SUV and Pickup rolled) | Starter, Hatch, Sedan, Muscle, SUV and Pickup roll; Street and Supercar spin; the Hypercar can hold a short one |
+| Normal, 110 km/h | every car holds | most cars spin |
+| Normal, 150 km/h | every car holds | Starter, Hatch, Sedan, SUV and Pickup roll; Street and Muscle spin; Supercar and Hypercar can hold a short one |
+
+A quick counter-steer still saves 7 of the 9 cars at 125 km/h on both presets. On Simulation the aids are off, so these inputs already spun most cars from 70 km/h; new there is that the Hatch, SUV and Pickup roll at 150 km/h. Full steering without the handbrake is as safe as before at 150 km/h. A rolled car is never disabled: R puts it back on its wheels.
 
 #### Handling test area
 
@@ -585,6 +622,8 @@ With the drift mode and a new street technique in the test, **power slides** (a 
 | Muscle Car | RWD | 2,417 | x1 | 2,417 | handbrake turns |
 
 Front-drive cars now average 76% of the Street Racer, all-wheel drive 73%, and the Starter 62%, and `npm run test:drift` passes. The x2.2 is set by the Starter (it needs at least x2.12 for 60%); the x1.9 leaves a little margin over the x1.76 the all-wheel-drive average needs. One side effect: the Sport Sedan (x1.9) now outscores the Supercar and Hypercar (x1, drift mode) on the Ironworks streets, by about 10-15%. Those two can still circle for far more where there's room.
+
+After the tighter-drift update the raw points moved, and the factors and medal targets were left alone: Starter 417, Hatch 606, Sedan 895, Supercar 813, Hypercar 2,440, SUV 451, Pickup 619, Street Racer 1,276, Muscle Car 2,619. Front-drive cars now average 88% of the Street Racer and all-wheel drive 109%. The Hypercar's 2,440 is its luckiest entry speed; averaged over nearby speeds it scores about 1,580 (974 before).
 
 Before any factor, front-drive cars managed 34-49% of the Street Racer's score and all-wheel-drive cars 34-72%. The physics is unchanged: the factor (`DRIFT_DRIVE_FACTOR` in `src/game/Economy.js`) only multiplies the points. The medal targets are unchanged, so the rear-drive cars score exactly what they did. The Muscle Car stays the drift car. Over the 60 s event, every car can reach bronze at this pace. `npm run test:drift` fails if either drivetrain averages under 70% of the Street Racer, if the Starter falls under 60%, or if any car can't reach bronze.
 

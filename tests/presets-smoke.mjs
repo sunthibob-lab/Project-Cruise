@@ -76,7 +76,8 @@ await page.keyboard.press('KeyT');
 await page.waitForTimeout(1200);
 const hold = async (key, ms) => { await page.keyboard.down(key); await page.waitForTimeout(ms); await page.keyboard.up(key); };
 const results = {};
-const cars = await page.evaluate(() => window.__cruise.garageCars?.map((c) => c.id) ?? ['starter', 'street', 'muscle', 'super', 'suv']);
+const cars = await page.evaluate(() => window.__cruise.garageCars?.map((c) => c.id) ?? ['starter', 'street', 'muscle', 'super', 'suv'])
+  .then((ids) => (process.env.CARS ? ids.filter((id) => process.env.CARS.split(',').includes(id)) : ids)); // CARS=a,b: run a part (parts can run side by side)
 for (const id of cars) for (const preset of ['easy', 'normal', 'simulation']) {
   await page.evaluate(([id, preset]) => {
     const g = window.__cruise;
