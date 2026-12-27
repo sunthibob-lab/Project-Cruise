@@ -11,6 +11,9 @@ import * as THREE from 'three';
  * The change is summed over a short window; an impact episode starts above a threshold and damage is dealt
  * only when the episode's peak grows, so one continuous contact can't keep re-damaging the car.
  *
+ * SHOCK. The rest of the car feels a crash too: part of the blow travels through the shell to every part, less
+ * the further away it is. A bump stays where it landed; a hard crash marks the whole car.
+ *
  * LOCATION. Rapier's contact manifold gives the contact point and normal. Each body part has an anchor on the
  * car (normalised body space) and a face direction; a hit damages the parts near the contact point, most of
  * all those facing the obstacle. Every part has its own 0..1 value, so repeated hits in one place build up
@@ -20,6 +23,9 @@ import * as THREE from 'three';
  * from how dented they are: a blow on the panel strains it most, and a severe crash anywhere twists the shell
  * and strains the others a little. Past `loose` the latch gives and the panel swings; at 1 the hinges tear
  * and it comes off as a physics object. A loose panel can also be torn off by the wind at high speed.
+ *
+ * Ordinary traffic and police cars show no damage; theirs only tells the AI when a car is wrecked. They keep the
+ * tougher `HARDY` tuning (no shock), so how much a police car can take doesn't depend on how the cars look.
  */
 
 /**
@@ -51,7 +57,18 @@ export const PARTS = [
   ['taillightL', [-0.72, 0.3, 1], [-0.3, 0, 1], 0.42, 1.4],
   ['taillightR', [0.72, 0.3, 1], [0.3, 0, 1], 0.42, 1.4],
   ['rearBumper', [0, -0.4, 1], [0, 0, 1], 0.75, 1],
+  ['windowRL', [-0.95, 1.25, 0.45], [-1, 0.2, 0], 0.5, 1.1],
+  ['windowRR', [0.95, 1.25, 0.45], [1, 0.2, 0], 0.5, 1.1],
+  ['plateF', [0, -0.3, -1], [0, 0, -1], 0.5, 0.7],
+  ['plateR', [0, -0.2, 1], [0, 0, 1], 0.5, 0.7],
+  ['exhaust', [0, -0.8, 1], [0, -0.4, 1], 0.7, 0.9],
+  ['cabin', [0, 0.4, 0], [0, 0, 0], 0.6, 1.3], // dashboard and trim: shaken more than hit
 ];
+/** Parts the AI-only model doesn't have. */
+const EXTRA = new Set(['windowRL', 'windowRR', 'plateF', 'plateR', 'exhaust', 'cabin']);
+/** Parts mounted on the outside (or inside) of the shell: they take their share without sparing the panels. */
+const MOUNTED = new Set(['mirrorL', 'mirrorR', 'plateF', 'plateR', 'exhaust', 'cabin']);
+const HARDY_PARTS = PARTS.filter((p) => !EXTRA.has(p[0]));
 export const PART_NAMES = PARTS.map((p) => p[0]);
 /** Thresholds (part value) where a part visibly changes. */
 export const BREAK = {
@@ -64,6 +81,9 @@ export const BREAK = {
   // damage, rear wings and spoilers the trunk's. They bend, then come off as debris.
   roofAcc: { bent: 0.3, off: 0.7 },
   wing: { bent: 0.35, off: 0.8 },
+  plate: { bent: 0.2, off: 0.6 }, // number plates
+  exhaust: { loose: 0.3, off: 0.75 },
+  screen: { crack: 0.25, dead: 0.6 }, // the centre screen, from the cabin's damage
   wheel: 1, // comes off
 };
 /** Hinged panels: [name, anchor and reach like PARTS, main direction of the blow that strains it, share of the damage]. */
@@ -78,13 +98,13 @@ export const PANELS = [
 export const PANEL_NAMES = PANELS.map((p) => p[0]);
 /** Wind speed (m/s) above which a loose panel starts tearing off. */
 export const TEAR_SPEED = 30;
-const GLASS = new Set(['windshield', 'rearWindow', 'windowL', 'windowR']);
+const GLASS = new Set(['windshield', 'rearWindow', 'windowL', 'windowR', 'windowRL', 'windowRR']);
 const LIGHTS = new Set(['headlightL', 'headlightR', 'taillightL', 'taillightR']);
 /** HUD groups: label and the parts in them. */
 export const PART_GROUPS = [
-  ['Front', ['frontBumper', 'grille', 'hood', 'headlightL', 'headlightR', 'windshield']],
-  ['Sides', ['fenderFL', 'fenderFR', 'doorL', 'doorR', 'sideSkirtL', 'sideSkirtR', 'mirrorL', 'mirrorR', 'windowL', 'windowR', 'fenderRL', 'fenderRR']],
-  ['Rear', ['rearBumper', 'trunk', 'taillightL', 'taillightR', 'rearWindow']],
+  ['Front', ['frontBumper', 'grille', 'hood', 'headlightL', 'headlightR', 'windshield', 'plateF']],
+  ['Sides', ['fenderFL', 'fenderFR', 'doorL', 'doorR', 'sideSkirtL', 'sideSkirtR', 'mirrorL', 'mirrorR', 'windowL', 'windowR', 'windowRL', 'windowRR', 'fenderRL', 'fenderRR']],
+  ['Rear', ['rearBumper', 'trunk', 'taillightL', 'taillightR', 'rearWindow', 'plateR', 'exhaust']],
   ['Roof', ['roof']],
 ]
 
@@ -95,9 +115,22 @@ export const PART_GROUPS = [
 export const HUB_RADIUS = 0.72;
 const WINDOW = 10; // steps (~83 ms at 120 Hz)
 export const IMPACT_THRESHOLD = 1.6; // m/s of velocity change that counts as an impact (sound, sparks)
-export const DAMAGE_THRESHOLD = 3.0; // m/s before anything breaks (~10 km/h into a wall)
+/** How easily a car is damaged: velocity change (m/s) before anything marks, damage per hit, share for the wheels. */
+export const TUNING = {
+  threshold: 1.9, gain: 0.026, max: 2, health: 1.6, // ~7 km/h into a wall
+  shockMin: 0.06, shockNear: 0.13, shockFar: 0.13, // blow that starts to be felt all over; share next to it / at the far end
+};
+const HARDY = { threshold: 3, gain: 0.018, max: 1.5, health: 2.2, shockMin: Infinity, shockNear: 0, shockFar: 0 };
+const SUMMARY_MAX = 12; // lines on the repair card
+const SCRAPE_MAX = 0.42; // scraping along a wall alone never wears a part beyond this
 const PEAK_STEP = 0.25; // m/s the peak must grow before more damage is dealt
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+/** Distance of a part's anchor from the contact patch (normalised). Centre parts (hood, roof...) span the car's width; bumpers wrap right round the corners. */
+function partDistance(name, a, lo, hi) {
+  const wide = name.endsWith('Bumper') ? 0.3 : a[0] === 0 ? 0.55 : 1;
+  const gap = (k) => Math.max(lo[k] - a[k], 0, a[k] - hi[k]);
+  return Math.hypot(gap(0) * wide, gap(1) * 0.6, gap(2));
+}
 const _v = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 
@@ -111,9 +144,9 @@ export const CONDITION_LEVELS = [
 export const levelOf = (x) => CONDITION_LEVELS.find((l) => x >= l.min);
 
 /** Damage (0..1 of a zone) dealt by an impact with velocity change dv (m/s). */
-export function damageFromDv(dv, toughness = 1) {
-  if (dv <= DAMAGE_THRESHOLD) return 0;
-  return Math.min(1.5, (Math.pow(dv - DAMAGE_THRESHOLD, 1.35) * 0.018) / toughness);
+export function damageFromDv(dv, toughness = 1, tune = TUNING) {
+  if (dv <= tune.threshold) return 0;
+  return Math.min(tune.max, (Math.pow(dv - tune.threshold, 1.35) * tune.gain) / toughness);
 }
 
 /** Condition of a saved damage state (garage display) without a vehicle. */
@@ -123,7 +156,8 @@ const LABELS = {
   sideSkirtL: 'left side skirt', sideSkirtR: 'right side skirt', mirrorL: 'left mirror', mirrorR: 'right mirror',
   windowL: 'left window', windowR: 'right window', windshield: 'windshield', roof: 'roof', rearWindow: 'rear window',
   trunk: 'trunk', fenderRL: 'rear-left fender', fenderRR: 'rear-right fender', taillightL: 'left taillight',
-  taillightR: 'right taillight', rearBumper: 'rear bumper', doorRL: 'rear-left door', doorRR: 'rear-right door',
+  taillightR: 'right taillight', rearBumper: 'rear bumper', windowRL: 'rear-left window', windowRR: 'rear-right window',
+  plateF: 'front number plate', plateR: 'rear number plate', exhaust: 'exhaust', cabin: 'dashboard and trim', doorRL: 'rear-left door', doorRR: 'rear-right door',
 };
 /** Plain name of a part (for messages). */
 export const partLabel = (name) => (name === 'roofAcc' ? 'roof accessories' : name === 'wing' ? 'rear wing' : LABELS[name] || name);
@@ -144,17 +178,24 @@ export function repairSummary(state, has = () => true) {
     if (det[name]) out.push([2.8, `Hung a new ${LABELS[name]}`]);
     else if ((state.hinge?.[name] || 0) >= BREAK.hinge.loose) out.push([2.2, `Rehung the ${LABELS[name]}`]);
   }
+  let small = 0;
   for (const [name, v] of Object.entries(state.parts || {})) {
-    if (v < 0.05 || (det[name] && PANEL_NAMES.includes(name))) continue;
+    if (v < 0.05 || (det[name] && PANEL_NAMES.includes(name)) || (EXTRA.has(name) && !has(name))) continue;
+    if (v < 0.2 && !det[name]) { small++; continue; }
     const label = LABELS[name] || name;
     if (det[name]) out.push([2.5, `Replaced the ${label}`]);
     else if (LIGHTS.has(name) && v >= BREAK.light.crack) out.push([2, `Replaced the ${label}`]);
     else if (GLASS.has(name) && v >= BREAK.glass.crack) out.push([2, `Replaced the ${label}`]);
+    else if (LIGHTS.has(name) || GLASS.has(name)) out.push([v, `Polished the ${label}`]);
+    else if (name === 'cabin') out.push([v, `Refitted the ${label}`]);
     else out.push([v, `${v > 0.5 ? 'Rebuilt' : v > 0.2 ? 'Beat out' : 'Touched up'} the ${label}`]);
   }
   (state.wheels || []).forEach((v, i) => { if (v > 0.1 && !state.wheelOff?.[i]) out.push([v, `Straightened the ${WHEEL_NAMES[i]} wheel`]); });
+  if (small) out.push([0.15, `Touched up ${small} lightly marked part${small > 1 ? 's' : ''}`]);
   if (state.scratches?.length) out.push([0.1, `Polished out ${state.scratches.length} scratch${state.scratches.length > 1 ? 'es' : ''}`]);
-  return out.sort((a, b) => b[0] - a[0]).map((x) => x[1]);
+  const jobs = out.sort((a, b) => b[0] - a[0]).map((x) => x[1]);
+  // A hard crash marks everything: name the biggest jobs, count the rest (the list has to fit on the repair card).
+  return jobs.length > SUMMARY_MAX ? [...jobs.slice(0, SUMMARY_MAX - 1), `…and ${jobs.length - SUMMARY_MAX + 1} smaller jobs`] : jobs;
 }
 
 export function conditionOf(state) {
@@ -165,10 +206,12 @@ export function conditionOf(state) {
 }
 
 export class VehicleDamage {
-  constructor(vehicle, { lite = false } = {}) {
+  constructor(vehicle, { lite = false, shown = !lite } = {}) {
     this.v = vehicle;
     this.cfg = vehicle.cfg;
-    this.lite = lite; // traffic: no contact queries
+    this.lite = lite; // AI cars: no contact queries
+    this.tune = shown ? TUNING : HARDY; // shown: this car's damage can be seen (the player's and the race rivals')
+    this.list = shown ? PARTS : HARDY_PARTS;
     this.toughness = this.cfg.toughness ?? 1;
     this.listeners = [];
     this.ring = new Float32Array(WINDOW * 3);
@@ -186,10 +229,11 @@ export class VehicleDamage {
 
   reset() {
     this.parts = Object.fromEntries(PART_NAMES.map((n) => [n, 0]));
-    this.wheels = [0, 0, 0, 0]; // 0..1 per wheel (hub, rim and mounting); 1 = comes off
+    this.wheels = [0, 0, 0, 0]; // 0..1 per wheel: how bent it looks; 1 = off
+    this.wheelLoad = [0, 0, 0, 0]; // 0..1 per wheel: strain on its mounting; at 1 it comes off
     this.wheelOff = [false, false, false, false];
     this.hinge = Object.fromEntries(PANEL_NAMES.map((n) => [n, 0])); // 0..1 strain on hinges and latches
-    this.detached = Object.fromEntries(['frontBumper', 'rearBumper', 'mirrorL', 'mirrorR', 'roofAcc', 'wing', ...PANEL_NAMES].map((n) => [n, false]));
+    this.detached = Object.fromEntries(['frontBumper', 'rearBumper', 'mirrorL', 'mirrorR', 'roofAcc', 'wing', 'plateF', 'plateR', 'exhaust', ...PANEL_NAMES].map((n) => [n, false]));
     this.dents = []; // { p:[x,y,z] body space, d:[x,y,z] toward the obstacle, e:[x,y,z] half size of the contact patch, depth, seed }
     this.scratches = []; // { p:[x,y,z], t:[x,y,z] (scrape direction), len, s (strength) }
     // Traffic only: a heavily damaged AI car pulls over (the player's car is never disabled).
@@ -218,12 +262,12 @@ export class VehicleDamage {
   /** 1 = like new; how damaged the bodywork looks (big panels count most). */
   get bodyHealth() {
     let sum = 0, wsum = 0, max = 0;
-    for (const [n, , , , tough] of PARTS) {
-      const w = GLASS.has(n) ? 0.6 : LIGHTS.has(n) ? 0.4 : n.startsWith('mirror') ? 0.3 : tough > 1.1 ? 0.6 : 1;
+    for (const [n, , , , tough] of this.list || PARTS) {
+      const w = GLASS.has(n) ? 0.6 : LIGHTS.has(n) ? 0.4 : MOUNTED.has(n) ? 0.3 : tough > 1.1 ? 0.6 : 1;
       const v = this.parts[n] || 0;
       sum += v * w; wsum += w; if (v > max) max = v;
     }
-    return clamp01(1 - (0.75 * (sum / wsum) * 2.2 + 0.25 * max));
+    return clamp01(1 - (0.75 * (sum / wsum) * (this.tune || TUNING).health + 0.25 * max));
   }
   get wheelHealth() {
     return 1 - this.wheels.reduce((a, b) => a + Math.min(1, b), 0) / 4;
@@ -276,10 +320,11 @@ export class VehicleDamage {
       const ep = this.episode;
       ep.quiet = 0;
       if (m > ep.peak + PEAK_STEP) {
-        const before = damageFromDv(ep.peak, this.toughness);
-        const after = damageFromDv(m, this.toughness);
+        const before = damageFromDv(ep.peak, this.toughness, this.tune);
+        const after = damageFromDv(m, this.toughness, this.tune);
+        const felt = damageFromDv(m, this.toughness, HARDY) - damageFromDv(ep.peak, this.toughness, HARDY);
         ep.peak = m;
-        this.impact(after - before, m, ep.hits++ === 0);
+        this.impact(after - before, m, ep.hits++ === 0, felt);
       }
       else if (!this.lite && (this.scrapeT += dt) > 0.12) { this.scrapeT = 0; this.scrape(); }
     } else if (this.episode) {
@@ -331,8 +376,49 @@ export class VehicleDamage {
     const sp = tang.length();
     if (sp < 3) return;
     const invQ = _q.copy(v.quaternion).invert();
-    this.addScratch(contact.point.clone().sub(v.position).applyQuaternion(invQ), tang.normalize().applyQuaternion(invQ), sp);
-    for (const fn of this.listeners) fn({ amount: 0, dv: 0, kind: 'scrape', scrape: sp, broken: [], cracked: [], loose: [], detached: [], wheelsOff: [], worldPoint: contact.point, worldNormal: contact.normal.clone() });
+    const toBody = (q) => q.clone().sub(v.position).applyQuaternion(invQ);
+    const dirL = contact.normal.clone().applyQuaternion(invQ);
+    this.addScratch(toBody(contact.point), tang.normalize().applyQuaternion(invQ), sp);
+    const ev = { amount: 0, dv: 0, kind: 'scrape', scrape: sp, broken: [], cracked: [], loose: [], detached: [], wheelsOff: [], worldPoint: contact.point, worldNormal: contact.normal.clone() };
+    this.wearDown(contact.points.map(toBody), dirL, sp, ev);
+    for (const fn of this.listeners) fn(ev);
+  }
+
+  /** Rubbing along something wears the parts it touches, faster the faster the car slides. */
+  wearDown(pts, dirL, speed, ev) {
+    const P = this.parts, before = { ...P };
+    const { lo, hi } = this.patch(pts, dirL);
+    for (const [name, w, tough] of this.weights(lo, hi, dirL)) {
+      if (P[name] < SCRAPE_MAX) P[name] = Math.min(SCRAPE_MAX, P[name] + (Math.min(30, speed) * 0.0014 * w) / tough / this.toughness);
+    }
+    this.crossings(before, ev);
+  }
+
+  /** The contact patch in normalised body coordinates. The collider is a box, so a rollover's roof contact is on
+   *  its top face: a hit from above counts as higher up. */
+  patch(pts, dirL) {
+    const [hx, hy, hz] = this.cfg.chassisHalfExtents, [ox, oy, oz] = this.cfg.chassisOffset;
+    const lift = Math.max(0, dirL.y - 0.3) * 1.2;
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (const q of pts) {
+      const n3 = [(q.x - ox) / hx, (q.y - oy) / hy + lift, (q.z - oz) / hz];
+      for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], n3[k]); hi[k] = Math.max(hi[k], n3[k]); }
+    }
+    return { lo, hi };
+  }
+
+  /** Parts within reach of the patch: [name, weight, toughness], by distance and how squarely each faces the obstacle. */
+  weights(lo, hi, dirL) {
+    const out = [];
+    for (const [name, a, n, reach, tough] of this.list) {
+      const d = partDistance(name, a, lo, hi);
+      if (d >= reach) continue;
+      const near = Math.pow(1 - d / reach, 1.5);
+      const nl = Math.hypot(n[0], n[1], n[2]) || 1;
+      const facing = Math.min(1, Math.max(0.15, 0.35 + 0.65 * (dirL.x * n[0] + dirL.y * n[1] + dirL.z * n[2]) / nl));
+      out.push([name, near * facing, tough]);
+    }
+    return out;
   }
 
   /** Contact info from Rapier: world point, world normal (pointing away from us), other collider. */
@@ -372,7 +458,8 @@ export class VehicleDamage {
     return surf === 'default' ? 'pole' : 'wall';
   }
 
-  impact(amount, dv, first) {
+  /** felt: the blow on the tougher scale, for everything the game reacts to (camera shake, sound, skill combos, wheels). */
+  impact(amount, dv, first, felt = amount) {
     const v = this.v;
     // Direction from the car toward what it hit: opposite to the velocity change.
     const dirW = _v.copy(this.sum).normalize().negate();
@@ -392,7 +479,7 @@ export class VehicleDamage {
       pL = new THREE.Vector3(ox + dirL.x * s, oy + dirL.y * s, oz + dirL.z * s);
     }
     const pts = contact ? contact.points.map((q) => q.clone().sub(v.position).applyQuaternion(invQ)) : null;
-    const ev = this.applyImpact(pL, dirL, amount, dv, kind, pts);
+    const ev = this.applyImpact(pL, dirL, amount, dv, kind, pts, felt);
     ev.first = first;
     ev.worldPoint = contact ? contact.point : pL.clone().applyQuaternion(v.quaternion).add(v.position);
     ev.worldNormal = dirW.clone();
@@ -404,49 +491,37 @@ export class VehicleDamage {
    * Deal `amount` of damage at body-space point pL. dirL: unit vector from the car toward the obstacle (body
    * space). Returns an event: what broke, cracked, came loose or came off.
    */
-  applyImpact(pL, dirL, amount, dv = 0, kind = 'object', points = null) {
-    const ev = { amount, dv, kind, broken: [], cracked: [], loose: [], detached: [], wheelsOff: [], localPoint: pL.clone(), localDir: dirL.clone() };
+  applyImpact(pL, dirL, amount, dv = 0, kind = 'object', points = null, felt = amount) {
+    const ev = { amount, felt, dv, kind, broken: [], cracked: [], loose: [], detached: [], wheelsOff: [], localPoint: pL.clone(), localDir: dirL.clone() };
     if (amount <= 0) return ev;
     const c = this.cfg, P = this.parts;
     const [hx, hy, hz] = c.chassisHalfExtents;
-    const [ox, oy, oz] = c.chassisOffset;
     // The contact patch: the box spanned by the contact points Rapier reports (one point for a pole, the four
-    // corners of the face for a flat wall), in normalised body coordinates. The collider is a box, so a
-    // rollover's roof contact is on its top face: a hit from above counts as higher up.
+    // corners of the face for a flat wall), in normalised body coordinates.
     const pts = points?.length ? points : [pL];
-    const lift = Math.max(0, dirL.y - 0.3) * 1.2;
-    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-    for (const q of pts) {
-      const n3 = [(q.x - ox) / hx, (q.y - oy) / hy + lift, (q.z - oz) / hz];
-      for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], n3[k]); hi[k] = Math.max(hi[k], n3[k]); }
-    }
+    const { lo, hi } = this.patch(pts, dirL);
     const ground = dirL.y < -0.5; // the obstacle is under the car (body space): landing on the chassis, scraping the road
     const before = { ...P };
     // Weight per part from its distance to the patch and how squarely it faces the obstacle. A concentrated
     // hit (pole, car corner) puts it all on a few parts; a wide one (a wall face) spreads the same energy over
     // more of them, so the total stays bounded.
-    const wts = [];
+    const wts = this.weights(lo, hi, dirL);
     let wsum = 0;
-    for (const [name, a, n, reach, tough] of PARTS) {
-      // Centre parts (hood, roof...) span the car's width; bumpers wrap right round the corners.
-      const wide = name.endsWith('Bumper') ? 0.3 : a[0] === 0 ? 0.55 : 1;
-      const gap = (k) => Math.max(lo[k] - a[k], 0, a[k] - hi[k]);
-      const dx = gap(0) * wide, dy = gap(1) * 0.6, dz = gap(2);
-      const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      if (d >= reach) continue;
-      const near = Math.pow(1 - d / reach, 1.5);
-      const nl = Math.hypot(n[0], n[1], n[2]);
-      const facing = Math.min(1, Math.max(0.15, 0.35 + 0.65 * (dirL.x * n[0] + dirL.y * n[1] + dirL.z * n[2]) / nl));
-      const w = near * facing;
-      wts.push([name, w, tough]);
-      wsum += w;
-    }
+    for (const [name, w] of wts) if (!EXTRA.has(name)) wsum += w;
     const spread = Math.min(1, 2.5 / Math.max(wsum, 1e-6));
     for (const [name, w, tough] of wts) {
       // Mirrors stick out beyond the body: they take their share without spreading it over the panels.
-      let add = (amount * 1.6 * w * (name.startsWith('mirror') ? 1 : spread)) / tough;
-      if (ground) add *= name.startsWith('sideSkirt') || name.endsWith('Bumper') ? 0.35 : 0.05;
+      let add = (amount * 1.6 * w * (MOUNTED.has(name) ? 1 : spread)) / tough;
+      if (ground) add *= name.startsWith('sideSkirt') || name.endsWith('Bumper') || name === 'exhaust' ? 0.35 : 0.05;
       P[name] = clamp01(P[name] + add);
+    }
+    // The shock runs through the shell: every part on the car takes some of a real crash.
+    const T = this.tune, shock = Math.max(0, amount - T.shockMin) * (ground ? 0.6 : 1);
+    if (shock > 0) {
+      this.list.forEach(([name, a, , , tough], i) => {
+        const uneven = 0.7 + 0.6 * ((Math.sin((i + 1) * 12.9898 + this.dents.length * 4.1) * 43758.5453) % 1 + 1) / 2;
+        P[name] = clamp01(P[name] + (shock * uneven * (T.shockFar + T.shockNear * Math.exp(-1.2 * partDistance(name, a, lo, hi)))) / tough);
+      });
     }
     // Body flex: a severe hit twists the shell enough to crack the glass at that end or side,
     // even where the obstacle never touched it.
@@ -456,45 +531,25 @@ export class VehicleDamage {
       const glass = az >= ax ? (dirL.z < 0 ? 'windshield' : 'rearWindow') : dirL.x < 0 ? 'windowL' : 'windowR';
       P[glass] = clamp01(P[glass] + flex);
     }
-    // Thresholds crossed by this hit.
-    for (const name of PART_NAMES) {
-      const was = before[name], now = P[name];
-      if (now <= was) continue;
-      const crossed = (t) => was < t && now >= t;
-      if (LIGHTS.has(name)) {
-        if (crossed(BREAK.light.broken)) ev.broken.push(name);
-        else if (crossed(BREAK.light.crack)) ev.cracked.push(name);
-      } else if (GLASS.has(name)) {
-        if (crossed(BREAK.glass.shatter)) ev.broken.push(name);
-        else if (crossed(BREAK.glass.crack)) ev.cracked.push(name);
-      } else if (name.startsWith('mirror')) {
-        if (!this.detached[name] && now >= BREAK.mirror) { this.detached[name] = true; ev.detached.push(name); ev.broken.push(name); }
-      } else if (name.endsWith('Bumper')) {
-        if (!this.detached[name] && now >= BREAK.bumper.off) { this.detached[name] = true; ev.detached.push(name); }
-        else if (crossed(BREAK.bumper.loose)) ev.loose.push(name);
-      }
-      // Accessories carried by this part.
-      const acc = name === 'roof' ? 'roofAcc' : name === 'trunk' ? 'wing' : null;
-      if (acc) {
-        if (!this.detached[acc] && now >= BREAK[acc].off) { this.detached[acc] = true; ev.detached.push(acc); }
-        else if (crossed(BREAK[acc].bent)) ev.loose.push(acc);
-      }
-    }
+    this.crossings(before, ev);
 
-    if (!this.lite) this.strainPanels(ev, lo, hi, dirL, amount, ground);
+    if (!this.lite) this.strainPanels(ev, lo, hi, dirL, amount, ground, shock);
 
     // Wheels near the contact. A blow from the side at the wheel hurts it most (it pushes the wheel in
-    // against its mounting); a head-on corner hit less; landings a little.
+    // against its mounting); a head-on corner hit less; landings a little; the shock bends them all slightly.
     c.wheelMounts.forEach((m, i) => {
       if (this.wheelOff[i]) return;
+      if (shock > 0 && this.wheels[i] < 0.6) this.wheels[i] = Math.min(0.6, this.wheels[i] + (shock * 0.1) / this.toughness);
       const d = Math.min(...pts.map((q) => Math.hypot(m[0] - q.x, m[2] - q.z)));
-      const severe = Math.max(0, amount - 0.6); // a very heavy crash crumples right back to the wheels
+      const severe = Math.max(0, felt - 0.6); // a very heavy crash crumples right back to the wheels
       const prox = ground ? 0.25 : clamp01(1 - d / (1.1 + severe * 0.55));
       if (prox <= 0) return;
       const lateral = Math.abs(dirL.x);
-      const add = (amount * prox * (ground ? 0.5 : 0.6 + 0.95 * lateral + severe * 0.6 * (1 - lateral)) * 1.25) / Math.max(0.6, this.toughness);
-      this.wheels[i] = Math.min(1, this.wheels[i] + add);
-      if (this.wheels[i] >= BREAK.wheel && !this.lite) {
+      const share = (prox * (ground ? 0.5 : 0.6 + 0.95 * lateral + severe * 0.6 * (1 - lateral)) * 1.25) / Math.max(0.6, this.toughness);
+      this.wheelLoad[i] = Math.min(1, this.wheelLoad[i] + felt * share);
+      // It bends as easily as the bodywork, but only comes off once its mounting gives.
+      this.wheels[i] = Math.max(this.wheelLoad[i], Math.min(this.lite && this.tune === HARDY ? 1 : 0.95, this.wheels[i] + amount * share));
+      if (this.wheelLoad[i] >= BREAK.wheel && !this.lite) {
         this.wheelOff[i] = true;
         ev.wheelsOff.push(i);
       }
@@ -523,8 +578,40 @@ export class VehicleDamage {
     return ev;
   }
 
+  /** What a change of the part values broke, cracked, bent, loosened or knocked off (added to the event). */
+  crossings(before, ev) {
+    const P = this.parts;
+    for (const [name] of this.list) {
+      const was = before[name], now = P[name];
+      if (now <= was) continue;
+      const crossed = (t) => was < t && now >= t;
+      if (LIGHTS.has(name)) {
+        if (crossed(BREAK.light.broken)) ev.broken.push(name);
+        else if (crossed(BREAK.light.crack)) ev.cracked.push(name);
+      } else if (GLASS.has(name)) {
+        if (crossed(BREAK.glass.shatter)) ev.broken.push(name);
+        else if (crossed(BREAK.glass.crack)) ev.cracked.push(name);
+      } else if (name.startsWith('mirror')) {
+        if (!this.detached[name] && now >= BREAK.mirror) { this.detached[name] = true; ev.detached.push(name); ev.broken.push(name); }
+      } else if (name.endsWith('Bumper')) {
+        if (!this.detached[name] && now >= BREAK.bumper.off) { this.detached[name] = true; ev.detached.push(name); }
+        else if (crossed(BREAK.bumper.loose)) ev.loose.push(name);
+      } else if (name.startsWith('plate') || name === 'exhaust') {
+        const b = name === 'exhaust' ? BREAK.exhaust : BREAK.plate;
+        if (!this.detached[name] && now >= b.off) { this.detached[name] = true; ev.detached.push(name); }
+        else if (crossed(b.loose ?? b.bent)) ev.loose.push(name);
+      }
+      // Accessories carried by this part.
+      const acc = name === 'roof' ? 'roofAcc' : name === 'trunk' ? 'wing' : null;
+      if (acc) {
+        if (!this.detached[acc] && now >= BREAK[acc].off) { this.detached[acc] = true; ev.detached.push(acc); }
+        else if (crossed(BREAK[acc].bent)) ev.loose.push(acc);
+      }
+    }
+  }
+
   /** Strain on the hinges and latches of the doors, hood and trunk from one impact. */
-  strainPanels(ev, lo, hi, dirL, amount, ground) {
+  strainPanels(ev, lo, hi, dirL, amount, ground, shock = 0) {
     const four = this.cfg.doors === 4;
     for (const [name, a, reach, n, share] of PANELS) {
       if (this.detached[name] || !this.hasPanel(name)) continue;
@@ -538,6 +625,7 @@ export class VehicleDamage {
       // The whole shell twists in a severe crash, and a roof landing squeezes the door frames.
       if (!ground) add += Math.max(0, amount - 0.6) * (a[0] === 0 ? 0.25 : 0.5);
       if (a[0] !== 0 && dirL.y > 0.5) add += amount * 0.4;
+      add += shock * 0.05;
       if (add <= 0.005) continue;
       const was = this.hinge[name], now = (this.hinge[name] = Math.min(1, was + add));
       if (now >= BREAK.hinge.off) this.detachPanel(name, ev);
@@ -560,7 +648,7 @@ export class VehicleDamage {
   // ------------------------------------------------------------------ persistence
   serialize() {
     return JSON.parse(JSON.stringify({
-      parts: this.parts, wheels: this.wheels, wheelOff: this.wheelOff, hinge: this.hinge, detached: this.detached,
+      parts: this.parts, wheels: this.wheels, wheelLoad: this.wheelLoad, wheelOff: this.wheelOff, hinge: this.hinge, detached: this.detached,
       dents: this.dents, scratches: this.scratches, failed: this.failed, failReason: this.failReason,
     }));
   }
@@ -570,6 +658,7 @@ export class VehicleDamage {
     if (!s.wheelOff) { this.reset(); return; } // a save from the old mechanical model: start clean
     Object.assign(this, JSON.parse(JSON.stringify(s)));
     for (const n of PART_NAMES) this.parts[n] ??= 0;
+    this.wheelLoad = [...(s.wheelLoad || s.wheels)];
     this.hinge = { ...Object.fromEntries(PANEL_NAMES.map((n) => [n, 0])), ...s.hinge }; // (older saves have none)
     this.revision++;
     this.syncWheels();

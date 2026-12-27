@@ -33,7 +33,7 @@ const moveToward = (x, target, maxDelta) =>
  * drifting all emerge from this; nothing is animated or faked.
  */
 export class Vehicle {
-  constructor(physics, cfg, position = new THREE.Vector3(), yaw = 0, { liteDamage = false } = {}) {
+  constructor(physics, cfg, position = new THREE.Vector3(), yaw = 0, { liteDamage = false, showDamage = !liteDamage } = {}) {
     this.physics = physics;
     this.cfg = cfg;
     const R = physics.RAPIER;
@@ -178,7 +178,7 @@ export class Vehicle {
     this.aeroGrip = 1; // grip gained from downforce at the current speed (1 = none), for the steering limit
 
     // ---- Damage (body and wheels only: it never affects the engine, steering, brakes or grip) ----
-    this.damage = new VehicleDamage(this, { lite: liteDamage });
+    this.damage = new VehicleDamage(this, { lite: liteDamage, shown: showDamage });
   }
 
   /** Switch the handling preset ('easy' | 'normal' | 'simulation'). Safe to call while driving. */

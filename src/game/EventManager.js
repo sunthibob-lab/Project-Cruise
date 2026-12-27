@@ -230,7 +230,7 @@ export class EventManager {
       .slice(0, e.opponents);
     pool.forEach((cfg, i) => {
       const k = i < playerSlot ? i : i + 1;
-      const veh = new Vehicle(g.physics, cfg, new THREE.Vector3(0, -50, 0), 0, { liteDamage: true });
+      const veh = new Vehicle(g.physics, cfg, new THREE.Vector3(0, -50, 0), 0, { liteDamage: true, showDamage: true });
       veh.assists.autoReverse = false;
       veh.assists.steering = false;
       this.placeOnTrack(veh, T, slotS(k), slotLat(k));

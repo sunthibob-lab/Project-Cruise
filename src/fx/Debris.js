@@ -7,7 +7,7 @@ import { GROUP, groups } from '../physics/PhysicsWorld.js';
  * world only (cars drive through them instead of being damaged or launched by
  * them), live for a while, and the oldest are recycled.
  */
-const MAX = 14;
+const MAX = 20;
 const LIFE = 40;
 const MAX_WHEELS = 6;
 const WHEEL_LIFE = 45;

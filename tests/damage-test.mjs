@@ -111,7 +111,7 @@ async function sideHit(kmh, { cfg = CAR_BY_ID.starter, wheelZ = null, pole = fal
   step(240);
   check('curb strike at 40 km/h + hard braking: no damage', car.damage.overall === 1, `overall=${f2(car.damage.overall)}`);
   const t = await wallHit('starter', 10);
-  check('10 km/h parking tap: felt (sound) but no damage', t.car.damage.overall === 1 && t.events.every((e) => e.amount === 0), `${t.events.length} events`);
+  check('10 km/h bump: a light mark, nothing broken', t.car.damage.overall > 0.97 && t.car.damage.overall < 1 && t.events.every((e) => !e.broken.length && !e.detached.length), `${t.events.length} events`);
 }
 
 // --------------------------------------------------------------------- 2. location: front, rear, side, roof
@@ -119,7 +119,7 @@ async function sideHit(kmh, { cfg = CAR_BY_ID.starter, wheelZ = null, pole = fal
   const { car, events } = await wallHit('starter', 35);
   const p = P(car);
   check('front hit (35 km/h): front parts damaged', p.frontBumper > 0.15 && grp(car, 'Front') > 0.15, groups(car));
-  check('front hit: rear, sides and roof untouched', grp(car, 'Rear') < 0.02 && grp(car, 'Roof') < 0.05 && p.doorL < 0.05 && p.doorR < 0.05, groups(car));
+  check('front hit: worst at the front by far, rear, sides and roof lightly marked', ['Rear', 'Roof', 'Sides'].every((g) => grp(car, g) > 0 && grp(car, g) < grp(car, 'Front') * 0.3), groups(car));
   check('front hit: one impact, kind wall, did not pass through', events.filter((e) => e.amount > 0).length === 1 && events[0].kind === 'wall' && car.position.z > -59.5);
 }
 {
@@ -131,13 +131,13 @@ async function sideHit(kmh, { cfg = CAR_BY_ID.starter, wheelZ = null, pole = fal
   step(360);
   const p = P(r.car);
   check('rear hit (reversing, 30 km/h): rear bumper and trunk area damaged', p.rearBumper > 0.12 && grp(r.car, 'Rear') > 0.12, groups(r.car));
-  check('rear hit: front untouched', grp(r.car, 'Front') < 0.02, groups(r.car));
+  check('rear hit: the front only lightly marked', grp(r.car, 'Front') > 0 && grp(r.car, 'Front') < grp(r.car, 'Rear') * 0.2, groups(r.car));
 }
 {
   const { car } = await sideHit(40);
   const p = P(car);
   check('side hit (left side, 40 km/h): left door / panels damaged', Math.max(p.doorL, p.fenderFL, p.fenderRL, p.sideSkirtL) > 0.15, `doorL ${f2(p.doorL)} fenderFL ${f2(p.fenderFL)} fenderRL ${f2(p.fenderRL)} skirt ${f2(p.sideSkirtL)}`);
-  check('side hit: right side, front and rear bumpers untouched', p.doorR < 0.02 && p.frontBumper < 0.05 && p.rearBumper < 0.05, `doorR ${f2(p.doorR)} front ${f2(p.frontBumper)} rear ${f2(p.rearBumper)}`);
+  check('side hit: right side, front and rear bumpers marked far less', [p.doorR, p.frontBumper, p.rearBumper].every((v) => v > 0 && v < p.doorL * 0.5), `doorR ${f2(p.doorR)} front ${f2(p.frontBumper)} rear ${f2(p.rearBumper)}`);
   check('side hit: left mirror broken off', car.damage.detached.mirrorL && !car.damage.detached.mirrorR);
 }
 {
@@ -184,7 +184,7 @@ async function sideHit(kmh, { cfg = CAR_BY_ID.starter, wheelZ = null, pole = fal
     hits++;
   }
   check('rear wing: repeated reversing hits bend, then detach it', r.car.damage.detached.wing && r.events.some((e) => e.loose.includes('wing')), `${hits} hits, trunk ${f2(r.car.damage.parts.trunk)}`);
-  check('rear wing: the roof accessories are untouched', !r.car.damage.detached.roofAcc && r.car.damage.parts.roof < 0.1);
+  check('rear wing: the roof accessories stay on', !r.car.damage.detached.roofAcc && r.car.damage.parts.roof < 0.35);
 }
 
 // --------------------------------------------------------------------- 3. progressive damage
@@ -209,7 +209,7 @@ async function sideHit(kmh, { cfg = CAR_BY_ID.starter, wheelZ = null, pole = fal
     hist.push(P(car).frontBumper);
   }
   check('repeated 35 km/h hits: the same spot gets worse each time', hist[0] < hist[1] && hist[1] < hist[2], hist.map(f2).join(' -> '));
-  check('repeated front hits: rear still untouched', grp(car, 'Rear') < 0.02);
+  check('repeated front hits: the rear wears too, far less than the front', grp(car, 'Rear') > 0 && grp(car, 'Rear') < grp(car, 'Front') * 0.5, groups(car));
   const dents = car.damage.dents;
   check('repeated hits deepen the same dent (merged, not scattered)', dents.length <= 3 && Math.max(...dents.map((d) => d.depth)) > 0.12, `${dents.length} dents, deepest ${f2(Math.max(...dents.map((d) => d.depth)))}`);
 
@@ -227,7 +227,7 @@ async function sideHit(kmh, { cfg = CAR_BY_ID.starter, wheelZ = null, pole = fal
   const w = car.damage.wheels;
   check('side hit on a post at the front-left wheel (60 km/h): that wheel damaged most, still on', w[0] > w[1] && w[0] > w[2] && w[0] > 0.3 && !car.damage.wheelOff[0], w.map(f2).join(' '));
   const wall = await sideHit(85);
-  check('whole side into a wall (85 km/h): both left wheels damaged, right ones untouched', wall.car.damage.wheels[0] > 0.3 && wall.car.damage.wheels[2] > 0.3 && wall.car.damage.wheels[1] === 0 && wall.car.damage.wheels[3] === 0, wall.car.damage.wheels.map(f2).join(' '));
+  check('whole side into a wall (85 km/h): both left wheels damaged, right ones barely', wall.car.damage.wheels[0] > 0.3 && wall.car.damage.wheels[2] > 0.3 && wall.car.damage.wheels[1] < 0.25 && wall.car.damage.wheels[3] < 0.25, wall.car.damage.wheels.map(f2).join(' '));
   const sev = await sideHit(85, { wheelZ: 0, pole: true });
   check('severe side hit on a post at the wheel (85 km/h): the wheel comes off', sev.car.damage.wheelOff[0] && sev.events.some((e) => e.wheelsOff.includes(0)), sev.car.damage.wheels.map(f2).join(' '));
   check('only that wheel comes off', sev.car.damage.wheelOff.filter(Boolean).length === 1);
@@ -251,19 +251,49 @@ async function sideHit(kmh, { cfg = CAR_BY_ID.starter, wheelZ = null, pole = fal
   check('repeated 45 km/h side hits at a wheel eventually detach it (not the first)', r.car.damage.wheelOff[0] && hits >= 2 && hits <= 8, `after ${hits} hits`);
 }
 
+// --------------------------------------------------------------------- 4a. the whole car takes damage, the way it drives doesn't change
+{
+  const NEW = ['windowRL', 'windowRR', 'plateF', 'plateR', 'exhaust', 'cabin'];
+  for (const [what, r] of [['front', await wallHit('starter', 60)], ['side', await sideHit(60)]]) {
+    const v = Object.values(r.car.damage.parts);
+    check(`60 km/h ${what} crash: every part of the car is damaged, all four wheels too`, v.length === 30 && v.every((x) => x > 0.03) && r.car.damage.wheels.every((x) => x > 0.03), `least ${f2(Math.min(...v))}`);
+  }
+  const front = await wallHit('starter', 60);
+  check('60 km/h front crash: the front number plate comes off', front.car.damage.detached.plateF && !front.car.damage.detached.plateR);
+  const d = front.car.damage;
+  for (let i = 0; i < 4; i++) d.applyImpact(new THREE.Vector3(0, -0.2, 2.2), new THREE.Vector3(0, 0, 1), 0.6, 16, 'wall');
+  check('hard rear crashes: exhaust and rear plate come off', d.detached.exhaust && d.detached.plateR);
+  d.reset();
+  check('repair restores the new parts', NEW.every((n) => d.parts[n] === 0) && !d.detached.exhaust && !d.detached.plateF && !d.detached.plateR && d.wheelLoad.every((x) => x === 0));
+
+  // What the game reacts to (shake, sound, skill combos, wheels coming off) and the AI cars keep the old scale.
+  const old = (dv, tough = 1) => (dv <= 3 ? 0 : Math.min(1.5, (Math.pow(dv - 3, 1.35) * 0.018) / tough));
+  const felt = front.events.filter((e) => e.kind === 'wall').reduce((s, e) => s + e.felt, 0), peak = Math.max(...front.events.map((e) => e.dv));
+  check('the felt blow follows the old scale', Math.abs(felt - old(peak, front.car.damage.toughness)) < 0.02, `${f2(felt)} vs ${f2(old(peak, front.car.damage.toughness))}`);
+  const w = await makeWorld(), ai = rig(w, CAR_BY_ID.sedan, new THREE.Vector3(0, 0, -50), 0, { liteDamage: true }), rival = rig(w, CAR_BY_ID.sedan, new THREE.Vector3(8, 0, -50), 0, { liteDamage: true, showDamage: true });
+  const st = stepper(w, [ai.car, rival.car]);
+  st(240); launch(ai.car, 60); launch(rival.car, 60); st(240);
+  check('traffic and police keep the tougher tuning: no damage away from the hit', ai.car.damage.parts.rearBumper === 0 && ai.car.damage.parts.exhaust === 0 && ai.car.damage.overall > rival.car.damage.overall + 0.15, `AI ${f2(ai.car.damage.overall)} rival ${f2(rival.car.damage.overall)}`);
+  check('race rivals are damaged all over like the player', Object.values(rival.car.damage.parts).every((x) => x > 0.02));
+
+  const s = await wallHit('starter', 5), sd = s.car.damage, at = s.car.position.clone();
+  for (let i = 0; i < 4000; i++) sd.wearDown([new THREE.Vector3(-0.95, 0, 0)], new THREE.Vector3(-1, 0, 0), 20, { broken: [], cracked: [], loose: [], detached: [], wheelsOff: [] });
+  check('scraping wears the side it rubs, but never tears a panel off', sd.parts.doorL > 0.3 && sd.parts.doorL <= 0.421 && sd.parts.doorR === 0 && !sd.detached.doorL && at.y > 0, f2(sd.parts.doorL));
+}
+
 // --------------------------------------------------------------------- 4b. doors, hood and trunk on their hinges
 {
-  const tap = await sideHit(30), mid = await sideHit(55), hard = await sideHit(85);
+  const tap = await sideHit(30), mid = await sideHit(45), hard = await sideHit(85);
   const h = (r) => r.car.damage.hinge, det = (r) => r.car.damage.detached;
   check('30 km/h side hit: the door is dented but stays shut', h(tap).doorL > 0.02 && h(tap).doorL < 0.42 && !det(tap).doorL, `strain ${f2(h(tap).doorL)}`);
-  check('55 km/h side hit: the door comes loose, still on', h(mid).doorL >= 0.42 && !det(mid).doorL && mid.events.some((e) => e.loose.includes('doorL')), `strain ${f2(h(mid).doorL)}`);
+  check('45 km/h side hit: the door comes loose, still on', h(mid).doorL >= 0.42 && !det(mid).doorL && mid.events.some((e) => e.loose.includes('doorL')), `strain ${f2(h(mid).doorL)}`);
   check('85 km/h side hit: the door is torn off, the other side stays on', det(hard).doorL && det(hard).mirrorL && !det(hard).doorR && hard.events.some((e) => e.detached.includes('doorL')));
   const four = await sideHit(90, { cfg: CAR_BY_ID.sedan }), two = await sideHit(90);
-  check('four-door car: front and rear doors on that side both strained', h(four).doorL > 0.5 && h(four).doorRL > 0.5 && h(four).doorRR < 0.4, `front ${f2(h(four).doorL)} rear ${f2(h(four).doorRL)}`);
+  check('four-door car: front and rear doors on that side both strained', h(four).doorL > 0.5 && h(four).doorRL > 0.5 && !det(four).doorRR && h(four).doorRR < h(four).doorRL, `front ${f2(h(four).doorL)} rear ${f2(h(four).doorRL)}`);
   check('two-door car: no rear-door damage or debris', h(two).doorRL === 0 && !det(two).doorRL);
 
-  const f60 = await wallHit('starter', 60), f80 = await wallHit('starter', 80), f120 = await wallHit('starter', 120, { z: -40 });
-  check('head-on: hood strained at 60, sprung at 80, torn off at 120 km/h', h(f60).hood > 0.1 && h(f60).hood < h(f80).hood && h(f80).hood >= 0.42 && !det(f80).hood && det(f120).hood, [f60, f80, f120].map((r) => f2(h(r).hood)).join(' -> '));
+  const f60 = await wallHit('starter', 40), f80 = await wallHit('starter', 60), f120 = await wallHit('starter', 120, { z: -40 });
+  check('head-on: hood strained at 40, sprung at 60, torn off at 120 km/h', h(f60).hood > 0.1 && h(f60).hood < h(f80).hood && h(f80).hood >= 0.42 && !det(f80).hood && det(f120).hood, [f60, f80, f120].map((r) => f2(h(r).hood)).join(' -> '));
   check('head-on: trunk and doors still on', !det(f120).trunk && !det(f120).doorL && !det(f120).doorR);
 
   // Repeated medium hits tear the door off in the end.
@@ -416,7 +446,7 @@ async function sideHit(kmh, { cfg = CAR_BY_ID.starter, wheelZ = null, pole = fal
   for (const cfg of CARS) {
     const { car, events } = await wallHit(cfg.id, 55);
     rows.push(`${cfg.id}: ${Math.round(car.damage.overall * 100)}%`);
-    check(`${cfg.id}: 55 km/h wall hit damages the front, stays in the world`, events.length >= 1 && grp(car, 'Front') > 0.1 && grp(car, 'Rear') < 0.05 && Number.isFinite(car.position.y) && car.position.y > -1, groups(car));
+    check(`${cfg.id}: 55 km/h wall hit damages the front, stays in the world`, events.length >= 1 && grp(car, 'Front') > 0.1 && grp(car, 'Rear') > 0.02 && grp(car, 'Rear') < grp(car, 'Front') * 0.3 && Number.isFinite(car.position.y) && car.position.y > -1, groups(car));
   }
   console.log('      ' + rows.join(' | '));
 }

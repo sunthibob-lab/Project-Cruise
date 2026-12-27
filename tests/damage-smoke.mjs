@@ -132,7 +132,7 @@ const driveOff = async (simSeconds = 6) => {
 // ---- Light tap: no damage ----
 await crash(9, 6);
 let s = await state();
-check('9 km/h tap into a building: no damage', s.overall === 1 && s.hudPct === '100%', JSON.stringify({ overall: s.overall, events: s.events }));
+check('9 km/h tap into a building: a light mark at most', s.overall > 0.97 && +s.hudPct.replace('%', '') >= 97, JSON.stringify({ overall: s.overall, events: s.events }));
 
 // ---- Moderate front crash ----
 await crash(38);
@@ -141,7 +141,7 @@ const ev = await page.evaluate(() => window.__events.slice(-1)[0]);
 check('38 km/h building crash: detected as a wall impact', ev && ev.kind === 'wall', JSON.stringify(ev));
 check('moderate crash: HUD shows damage on the front', s.overall < 0.97 && s.hudPct !== '100%', `${s.hudPct} ${s.hudStatus}`);
 const rows = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.cond-row')].map((r) => [r.dataset.k, r.querySelector('b').textContent])));
-check('HUD: front row damaged, rear row intact, wheels 4/4', +rows.Front < 100 && rows.Rear === '100' && rows.wheels === '4/4', JSON.stringify(rows));
+check('HUD: front row worst, the others lightly marked, wheels 4/4', +rows.Front < 50 && ['Sides', 'Rear', 'Roof'].every((r) => +rows[r] < 100 && +rows[r] > 75) && rows.wheels === '4/4', JSON.stringify(rows));
 check('moderate crash: body visibly dented', s.dented > 100, `${s.dented} vertices pushed in > 1 cm`);
 await page.evaluate(() => { const g = window.__cruise; g.cameraRig.initialized = false; });
 await page.waitForTimeout(800);
@@ -202,7 +202,7 @@ await page.click('#btn-resume');
 await crash(35, 8, false, true);
 s = await state();
 const rearHit = await page.evaluate(() => { const p = window.__cruise.vehicle.damage.parts; return { rearBumper: +p.rearBumper.toFixed(2), trunk: +p.trunk.toFixed(2), tail: +Math.max(p.taillightL, p.taillightR).toFixed(2), front: +p.frontBumper.toFixed(2), hood: +p.hood.toFixed(2) }; });
-check('35 km/h rear crash: rear bumper, trunk area and taillights damaged, front clean', rearHit.rearBumper > 0.1 && rearHit.front < 0.02 && rearHit.hood < 0.02, JSON.stringify(rearHit));
+check('35 km/h rear crash: rear bumper, trunk area and taillights damaged, front lightly marked', rearHit.rearBumper > 0.1 && rearHit.front > 0 && rearHit.front < 0.15 && rearHit.hood < 0.15, JSON.stringify(rearHit));
 check('rear crash: dents on the body, no crack in the windshield', s.dented > 100 && !s.crack, `${s.dented} vertices`);
 await page.evaluate(() => { const g = window.__cruise; g.cameraRig.initialized = false; });
 await page.waitForTimeout(800);
@@ -213,7 +213,7 @@ await page.evaluate(() => window.__cruise.repairVehicle(undefined, { compare: fa
 await crash(55, 2.2, true);
 s = await state();
 const side = await page.evaluate(() => { const d = window.__cruise.vehicle.damage; return { doorL: d.parts.doorL, doorR: d.parts.doorR, front: d.parts.frontBumper, wheels: d.wheels.map((x) => +x.toFixed(2)) }; });
-check('55 km/h side crash: left side dented, right side and nose clean', side.doorL > 0.1 && side.doorR < 0.02 && side.front < 0.1, JSON.stringify(side));
+check('55 km/h side crash: left side dented, right side and nose marked far less', side.doorL > 0.1 && side.doorR > 0 && side.doorR < side.doorL * 0.5 && side.front < side.doorL * 0.75, JSON.stringify(side));
 await shot('d8-side');
 let hits = 1;
 while (!s.wheelsOff && hits < 5) {
@@ -305,7 +305,7 @@ const acc = await page.evaluate(async () => {
       const pts = top
         ? [[-0.8, -0.8], [0.8, -0.8], [-0.8, 0.8], [0.8, 0.8]].map(([a, b]) => new THREE_V(o[0] + a * hx[0], o[1] + hx[1], o[2] + b * hx[2] * 0.5))
         : [[-0.9, -0.3], [0.9, -0.3], [-0.9, 0.9], [0.9, 0.9]].map(([a, b]) => new THREE_V(o[0] + a * hx[0], o[1] + b * hx[1], o[2] + hx[2]));
-      const ev = d.applyImpact(p, dir, 0.45, 12, 'wall', pts);
+      const ev = d.applyImpact(p, dir, 0.25, 12, 'wall', pts);
       ev.first = true;
       ev.worldPoint = p.clone().applyQuaternion(v.quaternion).add(v.position);
       ev.worldNormal = dir.clone().applyQuaternion(v.quaternion);

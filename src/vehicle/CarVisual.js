@@ -160,7 +160,7 @@ export class CarVisual {
     const fs = shape.stations((D.body.step ?? 0.034) / detail, uniq, 0.06 / detail);
     const ss = ringParams(detail, [S_SILL, S_BELT, S_LID, sBF, sBR].filter((v, i, l) => l.indexOf(v) === i));
 
-    const parts = (this.parts = { details: [], mirrors: [], heads: [], tails: [], roofAcc: [], wing: [], windshield: null });
+    const parts = (this.parts = { details: [], mirrors: [], heads: [], tails: [], roofAcc: [], wing: [], plates: [], exhaust: [], windshield: null });
     this.indicatorMats = { L: indicatorMat(), R: indicatorMat() };
     this.headMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3d8, emissiveIntensity: 1.3 });
     this.tailMat = new THREE.MeshStandardMaterial({ color: 0x5a0606, emissive: 0xff1410, emissiveIntensity: 0.5, roughness: 0.3 });
@@ -184,6 +184,8 @@ export class CarVisual {
       else if (list === 'tails') parts.tails.push(me);
       else if (list === 'mirror') parts.mirrors.push({ mesh: me, side });
       else if (list === 'roofAcc') parts.roofAcc.push(me); // roof rails, racks, scoops, light bars: bend and come off with the roof
+      else if (list === 'plateF' || list === 'plateR') parts.plates.push({ mesh: me, name: list });
+      else if (list === 'exhaust') parts.exhaust.push(me);
       else if (list === 'wing') parts.wing.push(me); // rear wings and spoilers: bend and come off with the trunk
       return me;
     };
@@ -263,7 +265,7 @@ export class CarVisual {
       const door = pane.door >= 0 ? `door${pane.door ? 'R' : ''}${pane.side < 0 ? 'L' : 'R'}` : null;
       if (door) toPanel(me, door);
       else if (pane.name === 'rearWindow' && PD.gate) toPanel(me, 'trunk');
-      parts.panes.push({ name: pane.name, mesh: me, side: pane.side, door });
+      parts.panes.push({ name: /^window[LR]$/.test(pane.name) && pane.door !== 0 ? pane.name.replace('window', 'windowR') : pane.name, mesh: me, side: pane.side, door });
     }
     for (const bl of gh.belts) toPanel(mesh(bl.geo, 'trim'), `door${bl.door ? 'R' : ''}${bl.side < 0 ? 'L' : 'R'}`);
     this.cabin = parts.panes.find((x) => x.name === 'windshield')?.mesh || new THREE.Group();
@@ -429,15 +431,15 @@ export class CarVisual {
       },
       /** Number plate; stand = how far it stands off the body (on a bumper bar), x = offset to one side. */
       plate(end, y, w = 0.52, h = 0.115, stand = 0, x = 0) {
-        const dir = end === 'front' ? 1 : -1;
+        const dir = end === 'front' ? 1 : -1, list = end === 'front' ? 'plateF' : 'plateR'; // bends and drops off on its own
         if (stand || x) {
           const z = -(shape.endF(x, y, dir) + dir * (stand + 0.012));
-          b.box(w + 0.024, h + 0.024, 0.012, 'trim', x, y, z, { r: 0.005 });
-          b.box(w, h, 0.008, 'plate', x, y, z - dir * 0.007, { r: 0.003 });
+          b.box(w + 0.024, h + 0.024, 0.012, 'trim', x, y, z, { r: 0.005, list });
+          b.box(w, h, 0.008, 'plate', x, y, z - dir * 0.007, { r: 0.003, list });
           return;
         }
-        b.patch(end, rrect(-w / 2 - 0.012, y - h / 2 - 0.012, w / 2 + 0.012, y + h / 2 + 0.012, 0.015), 'trim', 0.014, { mirror: false });
-        b.patch(end, rrect(-w / 2, y - h / 2, w / 2, y + h / 2, 0.01), 'plate', 0.018, { mirror: false });
+        b.patch(end, rrect(-w / 2 - 0.012, y - h / 2 - 0.012, w / 2 + 0.012, y + h / 2 + 0.012, 0.015), 'trim', 0.014, { mirror: false, list });
+        b.patch(end, rrect(-w / 2, y - h / 2, w / 2, y + h / 2, 0.01), 'plate', 0.018, { mirror: false, list });
       },
       /** A small original emblem (a chrome ring with a road-line bar), not any maker's badge. */
       badge(end, x, y, k = 1, stand = 0.008) {
@@ -467,13 +469,13 @@ export class CarVisual {
           const f = shape.endF(sx * x, y, -1);
           const tube = new THREE.CylinderGeometry(r, r * 0.95, len, 22, 1, true).rotateX(Math.PI / 2).scale(oval, 1, 1);
           tube.translate(sx * x, y, -f + 0.02);
-          mesh(tube, 'chrome').userData.fixed = true;
+          mesh(tube, 'chrome', { list: 'exhaust' }).userData.fixed = true;
           const lip = new THREE.TorusGeometry(r, 0.006, 6, 22).scale(oval, 1, 1);
           lip.translate(sx * x, y, -f + 0.02 + len / 2);
-          mesh(lip, 'chrome').userData.fixed = true;
+          mesh(lip, 'chrome', { list: 'exhaust' }).userData.fixed = true;
           const inner = new THREE.CircleGeometry(r * 0.92, 18).scale(oval, 1, 1);
           inner.translate(sx * x, y, -f + 0.02 + len / 2 - 0.05);
-          mesh(inner, 'trim').userData.fixed = true;
+          mesh(inner, 'trim', { list: 'exhaust' }).userData.fixed = true;
           self.exhausts.push([sx * x, y, -f + 0.02 + len / 2]);
         }
         self.exhaustRadius = r;
@@ -662,7 +664,7 @@ export class CarVisual {
     this.wheelStyle = wd.style;
     // Fewer draw calls: merge the static shell pieces and the interior per material (lights, mirrors,
     // bumpers and other parts the damage system moves stay separate meshes).
-    const keep = new Set([...parts.heads, ...parts.tails, ...parts.mirrors.map((p) => p.mesh), ...parts.roofAcc, ...parts.wing, ...parts.panes.map((x) => x.mesh), ...this.indicators]);
+    const keep = new Set([...parts.heads, ...parts.tails, ...parts.mirrors.map((p) => p.mesh), ...parts.roofAcc, ...parts.wing, ...parts.plates.map((p) => p.mesh), ...parts.exhaust, ...parts.panes.map((x) => x.mesh), ...this.indicators]);
     for (const pn of Object.values(this.panels)) mergeByMaterial(pn.group, (o) => !keep.has(o));
     mergeByMaterial(this.body, (o) => !keep.has(o) && o.parent === this.body);
     for (const o of keep) { const old = o.geometry; o.geometry = weld(old); old.dispose(); }
@@ -763,6 +765,7 @@ export class CarVisual {
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.13), new THREE.MeshBasicMaterial({ map: screenTexture(), toneMapped: false }));
     scr.position.set(0, dashTop(0) - 0.08, -(dashF - 0.04));
     scr.rotation.x = -0.15;
+    this.screen = scr;
     grp.add(scr);
     for (const x of [-0.5, -0.16, 0.16, 0.5]) add(rbox(0.1, 0.035, 0.02, 0.008).translate(x * (wFloor / 1.3), dashTop(x) - 0.03, -(dashF - 0.03)), m.trim);
     // Centre console with the gear lever.

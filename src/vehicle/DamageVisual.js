@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BREAK, PANEL_NAMES } from './Damage.js';
+import { BREAK, PANEL_NAMES, PARTS } from './Damage.js';
 
 /**
  * Visible damage for a CarVisual, driven entirely by VehicleDamage state (so it looks the same in every camera,
@@ -9,12 +9,17 @@ import { BREAK, PANEL_NAMES } from './Damage.js';
  * - Dents: each impact presses the skin in to where the obstacle ended up. Its contact patch gives the shape (a
  *   wall flattens a whole face, a post cuts a V), the metal behind it is squeezed over a crumple length and
  *   folds like an accordion, and the paint there scuffs to bare metal. The passenger cell gives far less.
+ * - Wear: each part's own damage value also shows over the whole of it, away from the dents: the metal buckles in
+ *   shallow waves and the paint chips and dulls, so a car that has had a hard crash looks it from every side. Far
+ *   parts are redrawn over the next few frames (update), a little at a time, so a crash doesn't cost a long frame.
  * - Panels: doors, hood, trunk / liftgate and bumpers are real panels on their own groups. A bent hood folds up
  *   in the middle; once its latch gives, a panel swings on its hinges with the car's motion and the wind; once
  *   its hinges tear, it is gone and the door frame, engine bay or crash beam behind it shows.
  * - Lights: cracked (dimmer) and then broken (dark). Glass: every window cracks on its own; side and rear glass
  *   then falls out leaving shards in the frame, the laminated windshield stays in, crazed.
- * - Wheels: a damaged wheel leans (camber); a lost wheel leaves the brake disc and caliper on the hub.
+ *   Indicators break with the lamp beside them. The cabin's centre screen cracks, then dies.
+ * - Number plates bend, then drop off; the exhaust hangs, then falls off.
+ * - Wheels: a damaged wheel leans (camber) and its bent rim wobbles as it turns; a lost wheel leaves the brake disc and caliper on the hub.
  */
 
 const hash = (x, y, z) => {
@@ -122,8 +127,50 @@ const _d = new THREE.Vector3();
 const _v = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+/** Parts whose damage shows as wear on the bodywork around them: [index in PARTS, name, anchor, how far it spans sideways]. */
+const REGIONS = PARTS.filter(([n]) => !/^(headlight|taillight|mirror|plate|exhaust|cabin)/.test(n)).map(([name, a]) => ({ name, a, wide: name.endsWith('Bumper') ? 0.3 : a[0] === 0 ? 0.55 : 1 }));
+const REG = Object.fromEntries(REGIONS.map((r, i) => [r.name, i]));
+const CABIN = REGIONS.length; // the interior's own value, last in the wear list
+const WEAR_STEP = 0.04; // redraw a part when its value has moved this much
+const WEAR_BUDGET = 2.5; // ms per frame for the parts that aren't near the hit
 const MAX_PUSH = 0.62; // m, deepest crumple
 const BARE = [0.24, 0.25, 0.27]; // scraped metal / primer
+
+/**
+ * Worn paint, drawn per pixel: chips down to primer, fine scratches along the body and a duller coat, by the
+ * `aWear` attribute (body position, 1 - wear). A mesh without it reads (0, 0, 0, 1): not worn, and skips the work.
+ */
+function wearShader(sh) {
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute vec4 aWear;\nvarying vec4 vWear;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWear = aWear;');
+  sh.fragmentShader = sh.fragmentShader
+    .replace('#include <common>', `#include <common>
+varying vec4 vWear;
+float wearBare = 0.0, wearDull = 0.0;
+float wHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float wNoise(vec3 p) {
+  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(wHash(i), wHash(i + vec3(1, 0, 0)), f.x), mix(wHash(i + vec3(0, 1, 0)), wHash(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(wHash(i + vec3(0, 0, 1)), wHash(i + vec3(1, 0, 1)), f.x), mix(wHash(i + vec3(0, 1, 1)), wHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}`)
+    .replace('#include <color_fragment>', `#include <color_fragment>
+{
+  float w = 1.0 - vWear.w;
+  if (w > 0.015) {
+    vec3 p = vWear.xyz + 20.0;
+    float k = sqrt(min(w, 1.0));
+    float big = wNoise(p * 4.0), chip = 0.62 * wNoise(p * 17.0) + 0.38 * wNoise(p * 47.0);
+    float edge = 0.86 - 0.24 * k - 0.16 * (big - 0.5);
+    float scr = wNoise(vec3(p.x * 70.0, p.y * 95.0 + p.z * 5.0, p.z * 2.2)) * (0.55 + 0.45 * wNoise(p * 2.7));
+    wearBare = max(smoothstep(edge, edge + 0.03, chip), 0.75 * smoothstep(0.86 - 0.24 * k, 0.92 - 0.24 * k, scr));
+    wearDull = k * (0.35 + 0.65 * big);
+    diffuseColor.rgb *= 1.0 - 0.3 * wearDull;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.205, 0.215) * (0.7 + 0.6 * big), wearBare);
+  }
+}`)
+    .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.8, max(wearBare, 0.5 * wearDull));');
+}
 
 export class DamageVisual {
   /**
@@ -144,6 +191,8 @@ export class DamageVisual {
     const paintMats = new Set([visual.materials.paint, visual.materials.accent]);
     for (const m of paintMats) {
       m.vertexColors = true;
+      m.onBeforeCompile = wearShader;
+      m.customProgramCacheKey = () => 'wear';
       m.needsUpdate = true;
     }
 
@@ -177,7 +226,9 @@ export class DamageVisual {
     this.time = 0;
     this.mirrors = { mirrorL: parts.mirrors.filter((m) => m.side < 0).map((m) => m.mesh), mirrorR: parts.mirrors.filter((m) => m.side > 0).map((m) => m.mesh) };
     this.accessories = { roofAcc: parts.roofAcc || [], wing: parts.wing || [] };
-    this.loose = [...this.mirrors.mirrorL, ...this.mirrors.mirrorR, ...this.accessories.roofAcc, ...this.accessories.wing].map((mesh) => ({
+    this.small = { plateF: [], plateR: [], exhaust: parts.exhaust || [] };
+    for (const p of parts.plates || []) this.small[p.name].push(p.mesh);
+    this.loose = [...this.mirrors.mirrorL, ...this.mirrors.mirrorR, ...this.accessories.roofAcc, ...this.accessories.wing, ...Object.values(this.small).flat()].map((mesh) => ({
       mesh,
       pos: mesh.position.clone(),
       rot: mesh.rotation.clone(),
@@ -197,6 +248,20 @@ export class DamageVisual {
     this.heads = lightSet(parts.heads, visual.headMat, 'headlight');
     this.tails = lightSet(parts.tails, visual.tailMat, 'taillight');
     this.brokenLight = new THREE.MeshStandardMaterial({ color: 0x2b2d31, roughness: 0.35, metalness: 0.4, flatShading: true });
+
+    // Indicators go with the lamp on their corner.
+    this.indicators = (visual.indicators || []).map((mesh) => {
+      const c = new THREE.Vector3().setFromMatrixPosition(mesh.matrixWorld).applyMatrix4(inv);
+      return { mesh, mat: mesh.material, lamp: `${c.z < 0 ? 'headlight' : 'taillight'}${c.x < 0 ? 'L' : 'R'}` };
+    });
+    if (visual.screen) {
+      const s = visual.screen;
+      this.screenCrack = new THREE.Mesh(s.geometry, new THREE.MeshBasicMaterial({ map: getCrackTexture(true), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+      this.screenCrack.position.z = 0.001;
+      this.screenCrack.visible = false;
+      s.add(this.screenCrack);
+    }
+    this.queue = []; // meshes waiting for their wear to be redrawn
 
     // Glass: a crack overlay on each window (sharing its vertices, so it bends with it), built when first needed.
     this.panes = (parts.panes || []).map((p) => ({ ...p, whole: p.mesh.geometry, shards: null, overlay: null }));
@@ -230,7 +295,7 @@ export class DamageVisual {
     const dents = state?.dents || [];
     const P = state?.parts || {};
     const detached = state?.detached || {};
-    this.deform(dents, P.hood || 0, P.trunk || 0, P.roof || 0);
+    this.deform(dents, P.hood || 0, P.trunk || 0, P.roof || 0, P);
     this.setPanels(state);
 
     // Loose / detached parts
@@ -262,6 +327,29 @@ export class DamageVisual {
       });
     }
 
+    // Number plates bend and hang from one screw; the exhaust drops at its hanger.
+    for (const [name, meshes] of Object.entries(this.small)) {
+      const plate = name !== 'exhaust', b = plate ? BREAK.plate : BREAK.exhaust, dmg = P[name] || 0, from = b.loose ?? b.bent;
+      for (const mesh of meshes) {
+        if (detached[name]) { mesh.visible = false; continue; }
+        if (dmg < from) continue;
+        const t = Math.min(1, (dmg - from) / (b.off - from));
+        if (plate) {
+          mesh.rotation.z += (name === 'plateF' ? -1 : 1) * (0.08 + 0.3 * t);
+          mesh.position.y -= 0.012 + 0.03 * t;
+        } else {
+          mesh.rotation.x += 0.1 + 0.22 * t;
+          mesh.rotation.z += mesh.position.x < 0 ? 0.1 * t : -0.05 * t;
+          mesh.position.y -= (0.015 + 0.05 * t) * (mesh.position.x < 0 ? 1 : 0.6);
+        }
+      }
+    }
+    if (this.screenCrack) {
+      const v = P.cabin || 0;
+      this.screenCrack.visible = v >= BREAK.screen.crack;
+      this.visual.screen.material.color.setHex(v >= BREAK.screen.dead ? 0x101216 : 0xffffff);
+    }
+
     // Lights: cracked (dimmer, see update) or broken (dark).
     this.lightState = {};
     for (const set of [this.heads, this.tails]) {
@@ -272,6 +360,7 @@ export class DamageVisual {
         for (const mesh of set.meshes[side]) mesh.material = st === 2 ? this.brokenLight : set.mats[side];
       }
     }
+    for (const it of this.indicators) it.mesh.material = (P[it.lamp] || 0) >= BREAK.light.broken ? this.brokenLight : it.mat;
     this.setGlass(P);
     this.updateScratches(state?.scratches || []);
   }
@@ -451,12 +540,35 @@ export class DamageVisual {
     e.bp = new Float32Array(n * 3);
     e.n1 = new Float32Array(n);
     e.n2 = new Float32Array(n);
+    // Which parts' wear shows here: the three nearest regions, blended (a removable panel has its own value).
+    e.regI = new Uint8Array(n * 3);
+    e.regW = new Float32Array(n * 3);
+    const [hx, hy, hz] = this.visual.cfg.chassisHalfExtents, [cx, cy, cz] = this.visual.cfg.chassisOffset;
+    const own = e.interior ? CABIN : REG[e.panel] ?? (e.panel === 'doorRL' ? REG.doorL : e.panel === 'doorRR' ? REG.doorR : -1);
+    const used = new Set();
     e.toLocal = new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().copy(e.toBody).invert());
     for (let i = 0; i < n; i++) {
       _p.fromBufferAttribute(pos, i).applyMatrix4(e.toBody);
       e.bp.set([_p.x, _p.y, _p.z], i * 3);
       e.n1[i] = noise3(_p.x * 5 + 9, _p.y * 5, _p.z * 5);
       e.n2[i] = noise3(_p.x * 3.2, _p.y * 30 + 5, _p.z * 3.2); // streaks along the body
+      if (own >= 0) { e.regI[i * 3] = own; e.regW[i * 3] = 1; used.add(own); continue; }
+      const X = (_p.x - cx) / hx, Y = (_p.y - cy) / hy, Z = (_p.z - cz) / hz;
+      let a0 = 9e9, a1 = 9e9, a2 = 9e9, i0 = 0, i1 = 0, i2 = 0;
+      for (let k = 0; k < REGIONS.length; k++) {
+        const q = REGIONS[k], dx = (X - q.a[0]) * q.wide, dy = (Y - q.a[1]) * 0.7, dz = Z - q.a[2], d = dx * dx + dy * dy + dz * dz;
+        if (d < a0) { a2 = a1; i2 = i1; a1 = a0; i1 = i0; a0 = d; i0 = k; } else if (d < a1) { a2 = a1; i2 = i1; a1 = d; i1 = k; } else if (d < a2) { a2 = d; i2 = k; }
+      }
+      const w0 = 1 / (a0 + 0.02) ** 2, w1 = 1 / (a1 + 0.02) ** 2, w2 = 1 / (a2 + 0.02) ** 2, sum = w0 + w1 + w2;
+      e.regI.set([i0, i1, i2], i * 3);
+      e.regW.set([w0 / sum, w1 / sum, w2 / sum], i * 3);
+      used.add(i0); used.add(i1); used.add(i2);
+    }
+    e.used = [...used];
+    if (e.painted) {
+      const a = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) a.set([e.bp[i * 3], e.bp[i * 3 + 1], e.bp[i * 3 + 2], 1], i * 4);
+      g.setAttribute('aWear', new THREE.BufferAttribute(a, 4));
     }
   }
 
@@ -466,7 +578,7 @@ export class DamageVisual {
     return { p: dt.p, d: dt.d, e: dt.e || [0, 0, 0], D, R: 0.2 + D * 1.1, L: 0.22 + D * 2, phase: dt.seed * 6.28 };
   }
 
-  deform(dents, hood = 0, trunk = 0, roof = 0) {
+  deform(dents, hood = 0, trunk = 0, roof = 0, P = {}) {
     const shapes = dents.map(DamageVisual.dentShape);
     const cab = this.visual.design.cabin;
     const beltY = cab[0][1];
@@ -474,7 +586,9 @@ export class DamageVisual {
     const cZ = -cab[cab.length - 1][0]; // rear glass base
     const roofTop = Math.max(...cab.map((p) => p[1]));
     const hw = this.halfWidth;
-    let total = 0;
+    this.wear = [...REGIONS.map((r) => P[r.name] || 0), P.cabin || 0].map((v) => Math.round(v / WEAR_STEP) * WEAR_STEP);
+    const anyWear = this.wear.some((v) => v > 0);
+    const env = { beltY, aZ, cZ, roofTop, hw };
     for (const e of this.meshes) {
       const c = e.sphere.center, r = e.sphere.radius;
       const mine = shapes.filter((q) => {
@@ -485,14 +599,44 @@ export class DamageVisual {
       const fold = e.panel === 'hood' ? hood : e.panel === 'trunk' ? trunk * 0.6 : 0;
       const cave = !e.panel && c.y + r > beltY && roof > 0.08 ? roof : 0;
       const key = mine.map((q) => `${q.p.map((x) => x.toFixed(2))}|${q.D.toFixed(3)}|${q.e.map((x) => x.toFixed(2))}`).join(';') + (fold > 0.2 ? fold.toFixed(2) : '') + '/' + (cave ? cave.toFixed(2) : '');
-      if (key !== e.key) {
-        e.key = key;
-        if (mine.length || fold > 0.2 || cave) this.deformMesh(e, mine, fold, cave, { beltY, aZ, cZ, roofTop, hw });
-        else if (e.base) this.restoreMesh(e);
+      const hit = mine.length > 0 || fold > 0.2 || cave > 0;
+      if (!hit && !anyWear) {
+        if (e.base && e.key !== '') this.restoreMesh(e);
+        e.key = e.wearKey = '';
+        e.job = null;
+        continue;
       }
-      total += e.moved;
+      const wearKey = (e.used || this.wear.map((_, i) => i)).map((i) => this.wear[i].toFixed(2)).join();
+      if (key === e.key && wearKey === e.wearKey && !e.job) continue;
+      const near = key !== e.key && (hit || e.key.length > 1);
+      e.key = key;
+      e.wearKey = wearKey;
+      const queued = !!e.job;
+      e.job = { mine, fold, cave, env };
+      if (near) this.run(e); // the hit itself shows at once
+      else if (!queued) this.queue.push(e);
     }
-    this.movedVertices = total;
+    this.countMoved();
+  }
+
+  run(e) {
+    const j = e.job;
+    e.job = null;
+    if (!j) return;
+    this.deformMesh(e, j.mine, j.fold, j.cave, j.env);
+    e.wearKey = e.used.map((i) => this.wear[i].toFixed(2)).join();
+  }
+
+  /** Redraw waiting parts for up to `ms` milliseconds (Infinity: all of them now, for snapshots and the garage). */
+  flush(ms = Infinity) {
+    if (!this.queue.length) return;
+    const end = performance.now() + ms;
+    do this.run(this.queue.shift()); while (this.queue.length && performance.now() < end);
+    this.countMoved();
+  }
+
+  countMoved() {
+    this.movedVertices = this.meshes.reduce((n, e) => n + e.moved, 0);
   }
 
   restoreMesh(e) {
@@ -500,7 +644,12 @@ export class DamageVisual {
     A.position.array.set(e.base);
     A.normal.array.set(e.baseN);
     A.position.needsUpdate = A.normal.needsUpdate = true;
-    if (e.painted) { A.color.array.fill(1); A.color.needsUpdate = true; }
+    if (e.painted) {
+      A.color.array.fill(1);
+      A.color.needsUpdate = true;
+      for (let i = 3; i < A.aWear.array.length; i += 4) A.aWear.array[i] = 1;
+      A.aWear.needsUpdate = true;
+    }
     e.geo.computeBoundingSphere();
     e.geo.boundingBox = null;
     e.moved = 0;
@@ -515,6 +664,7 @@ export class DamageVisual {
     const pn = e.panel ? this.panelBy[e.panel] : null;
     const midY = beltY - 0.35;
     const still = new Uint8Array(bp.length / 3);
+    const { regI, regW } = e, wearOf = this.wear, len0 = Math.max(this.front, -this.rear);
     let moved = 0;
     for (let i = 0, n = bp.length / 3; i < n; i++) {
       const j = i * 3, x = bp[j], y = bp[j + 1], z = bp[j + 2];
@@ -558,6 +708,15 @@ export class DamageVisual {
         const t = clamp(((z - pn.hinge.z) * (e.panel === 'hood' ? -1 : 1)) / pn.length, 0, 1);
         oy += (fold - 0.2) * 0.24 * (1 - Math.abs(2 * t - 1)) * (1 - 0.35 * Math.min(1, Math.abs(x) / hw)) * Math.min(1, t * 6);
       }
+      // Wear: the panel buckles in shallow waves. Like the folds, it depends on the place only.
+      const wear = regW[i * 3] * wearOf[regI[i * 3]] + regW[i * 3 + 1] * wearOf[regI[i * 3 + 1]] + regW[i * 3 + 2] * wearOf[regI[i * 3 + 2]];
+      if (wear > 0) {
+        const amp = (0.016 + 0.034 * wear) * Math.min(1, wear * 7) * (n1[i] * 1.5 - 0.35);
+        const zz = clamp(z / len0, -1, 1);
+        ox -= clamp(x / hw, -1, 1) * amp;
+        oy -= (y > beltY - 0.05 ? 1 : 0.15) * amp;
+        oz -= zz * zz * zz * amp;
+      }
       // Passenger cell: pillars, roof and glass give far less than the crumple zones.
       if (y > beltY - 0.03 && z > aZ - 0.08 && z < this.rear * 0.6 && e.panel !== 'hood') { ox *= 0.32; oy *= 0.32; oz *= 0.32; }
       // Roof caved in (a rollover): sags most in the middle, the pillars hold the edges.
@@ -581,6 +740,7 @@ export class DamageVisual {
         const s = Math.min(1, scuff);
         const m = clamp((s * 0.9 + (n2[i] - 0.5) * 1.7 - 0.95) * 3, 0, 0.75);
         const dull = 1 - s * (0.15 + 0.35 * n2[i]);
+        A.aWear.array[i * 4 + 3] = 1 - wear; // chips and scratches are drawn by the paint (wearShader)
         for (let k = 0; k < 3; k++) col[j + k] = (1 + (bare[k] - 1) * m) * dull;
       }
     }
@@ -589,7 +749,7 @@ export class DamageVisual {
     const nr = A.normal.array;
     for (let i = 0; i < still.length; i++) if (still[i]) { const j = i * 3; nr[j] = e.baseN[j]; nr[j + 1] = e.baseN[j + 1]; nr[j + 2] = e.baseN[j + 2]; }
     A.position.needsUpdate = A.normal.needsUpdate = true;
-    if (col) A.color.needsUpdate = true;
+    if (col) A.color.needsUpdate = A.aWear.needsUpdate = true;
     e.geo.computeBoundingSphere();
     e.geo.boundingBox = null;
     e.moved = moved;
@@ -599,10 +759,16 @@ export class DamageVisual {
   update(dt = 0) {
     const v = this.visual;
     this.swingPanels(dt);
+    this.flush(WEAR_BUDGET);
     const ls = this.lightState || {};
     for (const side of ['L', 'R']) {
       this.tails.mats[side].emissiveIntensity = v.tailMat.emissiveIntensity * (ls['taillight' + side] === 1 ? 0.45 : 1);
       this.heads.mats[side].emissiveIntensity = v.headMat.emissiveIntensity * (ls['headlight' + side] === 1 ? 0.45 : 1);
+    }
+    if (v.vehicle) { // (these two are set every frame by the car's lights)
+      const lit = 1 - ((ls.taillightL || 0) + (ls.taillightR || 0)) / 4;
+      v.brakeMat.emissiveIntensity *= lit;
+      v.reverseMat.emissiveIntensity *= lit;
     }
     const s = this.state;
     v.wheelPivots.forEach((wp, i) => {
@@ -610,7 +776,9 @@ export class DamageVisual {
       const off = !!s?.wheelOff?.[i];
       const side = i % 2 === 0 ? -1 : 1;
       // A knocked wheel leans in at the top (camber); no effect on how it drives.
-      wp.hub.rotation.z = off ? 0 : side * Math.max(0, dmg - 0.3) * 0.12;
+      const bent = off ? 0 : Math.max(0, dmg - 0.12) * 0.05, turn = v.vehicle?.wheels[i]?.spin || 0;
+      wp.hub.rotation.z = (off ? 0 : side * Math.max(0, dmg - 0.15) * 0.12) + bent * Math.cos(turn);
+      wp.hub.rotation.y = bent * Math.sin(turn);
       for (const m of [wp.tire, wp.rim, wp.dark]) if (m) m.visible = !off;
     });
   }
@@ -623,7 +791,8 @@ export class DamageVisual {
       panel.group.traverseVisible((o) => { if (o.isMesh) out.push(o); });
       return out;
     }
-    return this.mirrors[name] || this.accessories[name] || [];
+    // (what is on a panel that already came off went with it)
+    return (this.mirrors[name] || this.accessories[name] || this.small[name] || []).filter((m) => !this.panels.some((p) => p.off && p.group === m.parent));
   }
 
   /** Material for a lamp mesh on a part that came off (no power), or null for anything else. */
@@ -641,7 +810,8 @@ export class DamageVisual {
 
   /** Does this car model have that detachable part (roof accessories, wings and rear doors are on some cars only)? */
   hasPart(name) {
-    return !!this.panelBy[name] || this.detachedMeshes(name).length > 0;
+    if (name === 'cabin') return true;
+    return !!this.panelBy[name] || [this.mirrors, this.accessories, this.small].some((g) => g[name]?.length > 0) || this.panes.some((p) => p.name === name);
   }
 
   /** Names of the hinged panels that are off right now. */

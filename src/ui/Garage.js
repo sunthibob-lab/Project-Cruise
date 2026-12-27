@@ -264,6 +264,7 @@ export class Garage {
     ui.condText.innerHTML = `Condition <b>${Math.round(cond.overall * 100)}%</b> · ${cond.level.label}${cond.wheelsOff ? ` · ${cond.wheelsOff} wheel${cond.wheelsOff > 1 ? 's' : ''} off` : ''}`;
     const vis = this.visualFor(car.id);
     vis.damage.apply(state);
+    vis.damage.flush();
     vis.damage.update();
     const current = this.colorFor(car.id);
     ui.colors.innerHTML = car.colors.map((c) => `<button class="g-swatch${c === current ? ' on' : ''}" data-c="${c}" style="--c:${hex(c)}" aria-label="Colour ${hex(c)}"></button>`).join('');

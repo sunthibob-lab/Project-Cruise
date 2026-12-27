@@ -438,6 +438,7 @@ export class Game {
   snapCar() {
     const v = this.vehicle;
     this.carVisual.update(1);
+    this.carVisual.damage.flush();
     const len = v.cfg.chassisHalfExtents[2] * 2;
     return snapshot(this.renderer, this.scene, carCamera(v.position, v.quaternion, len));
   }
@@ -453,6 +454,7 @@ export class Game {
       const away = ev.worldNormal.clone().negate();
       this.particles.sparks(p, away, base, Math.min(0.5, ev.scrape / 30));
       this.audio.scrape(Math.min(1, ev.scrape / 20));
+      this.spawnParts(this.carVisual, v, ev); // a mirror or plate rubbed off
       return;
     }
     if (ev.kind === 'tear') {
@@ -463,13 +465,13 @@ export class Game {
     }
     const severity = Math.min(1, Math.max(0, (ev.dv - 1.6) / 16));
     const away = ev.worldNormal.clone().negate(); // from the obstacle back toward the car
-    if (ev.first || ev.amount > 0.02) {
+    if (ev.first || ev.felt > 0.02) {
       this.audio.impact(severity, ev.kind);
       this.cameraRig.addShake(0.12 + severity * 0.9);
       this.input.rumble(0.2 + severity * 0.8, 120 + severity * 300);
     }
     if (ev.kind !== 'ground' && ev.dv > 3.5) this.particles.sparks(p, away, base, severity);
-    if (ev.kind !== 'ground' && (ev.dv > 4 || ev.amount > 0.02)) this.skills.crash();
+    if (ev.kind !== 'ground' && (ev.dv > 4 || ev.felt > 0.02)) this.skills.crash();
     if (ev.kind === 'vehicle' && ev.first) {
       this.traffic.playerCollision(ev.dv);
       if (ev.dv > 5) this.peds.scatter(v.position.x, v.position.z, 18);
@@ -484,7 +486,7 @@ export class Game {
     }
     if (ev.amount > 0) this.hud.flashCondition();
     this.spawnParts(this.carVisual, v, ev);
-    const big = ev.detached.filter((n) => PANEL_NAMES.includes(n) || n === 'roofAcc' || n === 'wing');
+    const big = ev.detached.filter((n) => PANEL_NAMES.includes(n) || n === 'roofAcc' || n === 'wing' || n === 'exhaust');
     if (big.length) this.hud.showToast(`Lost ${big.length > 1 ? `${big.length} panels` : `the ${partLabel(big[0])}`}! · repair at a garage`);
     else {
       const open = ev.loose.filter((n) => PANEL_NAMES.includes(n));
@@ -519,6 +521,14 @@ export class Game {
     for (const name of order) {
       const meshes = dv.detachedMeshes(name);
       if (!meshes.length) continue;
+      if (name === 'exhaust') { // each pipe is its own piece
+        for (const s of [-1, 1]) {
+          const pipe = meshes.filter((m) => (m.position.x < -0.01 ? -1 : 1) === s);
+          if (pipe.length) this.debris.spawn(pipe, lv, away, severity * 0.5, { frame: vehicle.quaternion, mass: 3, spin: 8, lift: 0.8 });
+        }
+        dv.hide(name);
+        continue;
+      }
       const side = /L$/.test(name) ? -1 : /R$/.test(name) ? 1 : 0;
       const push = side ? right.clone().multiplyScalar(side * (name.startsWith('mirror') ? 1 : 0.8)).addScaledVector(away, 0.5) : away;
       const c = meshes[0].getWorldPosition(new THREE.Vector3()).sub(vehicle.position);
@@ -526,8 +536,8 @@ export class Game {
       const door = name.startsWith('door'), lid = name === 'hood' || name === 'trunk';
       this.debris.spawn(meshes, vel, push, severity, {
         frame: vehicle.quaternion,
-        mass: door ? 20 : lid ? 14 : name.endsWith('Bumper') ? 9 : name.startsWith('mirror') ? 1.2 : 8,
-        spin: name.startsWith('mirror') ? 12 : ev.kind === 'tear' ? 7 : 5,
+        mass: door ? 20 : lid ? 14 : name.endsWith('Bumper') ? 9 : name.startsWith('mirror') ? 1.2 : name.startsWith('plate') ? 0.4 : 8,
+        spin: /^(mirror|plate)/.test(name) ? 12 : ev.kind === 'tear' ? 7 : 5,
         lift: ev.kind === 'tear' ? 3.5 : lid ? 2 : 1.2,
         frozen: (m) => dv.deadLight(m), // a lamp on a lost bumper goes dark
       });
