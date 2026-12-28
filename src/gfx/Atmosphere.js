@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SKY_ORDER } from './DrawOrder.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { setGlow } from './Glow.js';
 import { GFX, HAZE_GLSL } from './WorldLight.js';
 
 /**
@@ -227,6 +228,7 @@ export class Atmosphere {
     this.renderer.toneMappingExposure = this.exposure;
     GFX.uNight.value = smooth(5, -4, el);
     GFX.uLampOn.value = GFX.uNight.value * 2.9;
+    setGlow(GFX.uNight.value);
     GFX.uWet.value = this.wetMode === 'wet' ? 1 : this.wetMode === 'dry' ? 0 : 0.32 * smooth(4, -8, el);
     this.scene.fog.color.setRGB(...displayColor(GFX.uFogCol.value, this.exposure), THREE.LinearSRGBColorSpace);
     this.elevation = el;

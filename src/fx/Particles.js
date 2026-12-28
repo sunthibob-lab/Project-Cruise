@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GFX } from '../gfx/WorldLight.js';
 
 /**
  * Pooled CPU particles drawn as two THREE.Points batches: additive (sparks,
@@ -23,12 +24,15 @@ const FRAG = `
 varying float vAlpha;
 varying vec3 vColor;
 uniform float soft;
+uniform float uNight;
 void main() {
   vec2 c = gl_PointCoord - 0.5;
   float d = length(c) * 2.0;
   if (d > 1.0) discard;
   float a = vAlpha * mix(1.0, 1.0 - d * d, soft);
   gl_FragColor = vec4(vColor, a);
+  float hi = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)), sat = 1.0 - min(gl_FragColor.r, min(gl_FragColor.g, gl_FragColor.b)) / max(hi, 1e-3);
+  gl_FragColor.rgb *= mix(1.0, mix(0.32, 1.0, smoothstep(0.45, 0.8, sat)), uNight); // smoke and dust give no light of their own, sparks do
 }`;
 
 class Batch {
@@ -55,7 +59,7 @@ class Batch {
     this.mat = new THREE.ShaderMaterial({
       vertexShader: VERT,
       fragmentShader: FRAG,
-      uniforms: { scale: { value: 600 }, soft: { value: additive ? 1 : 0.6 } },
+      uniforms: { uNight: GFX.uNight, scale: { value: 600 }, soft: { value: additive ? 1 : 0.6 } },
       transparent: true,
       depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,

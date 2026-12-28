@@ -2,12 +2,12 @@ const KEY = 'project-cruise-settings-v1';
 
 /** Graphics quality presets: each sets the individual graphics options below. */
 export const GRAPHICS_PRESETS = {
-  low: { shadows: false, shadowQuality: 'low', renderScale: 0.75, viewDistance: 0.7, surfaceDetail: 'low' },
-  medium: { shadows: true, shadowQuality: 'low', renderScale: 0.9, viewDistance: 0.85, surfaceDetail: 'medium' },
-  high: { shadows: true, shadowQuality: 'high', renderScale: 1, viewDistance: 1, surfaceDetail: 'high' },
-  ultra: { shadows: true, shadowQuality: 'ultra', renderScale: 1.25, viewDistance: 1.25, surfaceDetail: 'ultra' },
+  low: { shadows: false, shadowQuality: 'low', renderScale: 0.75, viewDistance: 0.7, surfaceDetail: 'low', bloom: false },
+  medium: { shadows: true, shadowQuality: 'low', renderScale: 0.9, viewDistance: 0.85, surfaceDetail: 'medium', bloom: true },
+  high: { shadows: true, shadowQuality: 'high', renderScale: 1, viewDistance: 1, surfaceDetail: 'high', bloom: true },
+  ultra: { shadows: true, shadowQuality: 'ultra', renderScale: 1.25, viewDistance: 1.25, surfaceDetail: 'ultra', bloom: true },
 };
-export const PRESET_KEYS = ['shadows', 'shadowQuality', 'renderScale', 'viewDistance', 'surfaceDetail'];
+export const PRESET_KEYS = ['shadows', 'shadowQuality', 'renderScale', 'viewDistance', 'surfaceDetail', 'bloom'];
 
 export const DEFAULTS = {
   // Driving
@@ -29,7 +29,8 @@ export const DEFAULTS = {
   graphics: 'high',
   ...GRAPHICS_PRESETS.high,
   surfaceDetail: 'high',
-  timeOfDay: 'cycle', // cycle / day / sunset / night (src/gfx/Atmosphere.js); looks only
+  lightRev: 1, // bumped when the default light changed to night (see the migration below)
+  timeOfDay: 'night', // cycle / day / sunset / night (src/gfx/Atmosphere.js); looks only
   wetRoads: 'auto', // auto / dry / wet; looks only
   // Audio
   volume: 0.6,
@@ -66,7 +67,10 @@ export class Settings {
       const easy = { handling: 'easy', abs: true, tcs: true, steeringAssist: true };
       if (stored.handling === 'normal') Object.assign(stored, easy);
     }
-    this.values = { ...DEFAULTS, ...stored, handlingRev: DEFAULTS.handlingRev };
+    // The city is lit for the night now: settings saved before that move to it once (a later choice is kept).
+    if (!stored.lightRev) delete stored.timeOfDay;
+    if (stored.bloom === undefined && GRAPHICS_PRESETS[stored.graphics]) stored.bloom = GRAPHICS_PRESETS[stored.graphics].bloom;
+    this.values = { ...DEFAULTS, ...stored, handlingRev: DEFAULTS.handlingRev, lightRev: DEFAULTS.lightRev };
     this.listeners = [];
   }
 

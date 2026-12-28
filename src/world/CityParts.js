@@ -280,7 +280,7 @@ export class CityParts {
     const { list } = this;
     const total = (name, sets) => list.reduce((n, b) => n + sets.reduce((m, s) => m + (b[s][name]?.c.length ?? 0) / 3, 0), 0);
     const mat = partMaterial();
-    this.signMat = signMaterial({ parts: true });
+    this.signMat = signMaterial();
     for (const [name, k] of Object.entries(KINDS)) {
       const m = name === 'sign' ? this.signMat : mat, all = total(name, ['main', 'fine']);
       if (!all) continue;

@@ -76,14 +76,14 @@ ${pars}`)
 }
 
 const FACADES = /* glsl */`
-// Windows, one per uv cell, each with its own blinds, light and slight tilt. Fades to an even tone when cells get tiny.
+// Windows, one per uv cell, a third of them lit at night, each with its own blinds, light and slight tilt. Fades to an even tone when cells get tiny.
 void facade(int style, float seed, vec3 T, vec3 Bt, vec3 N, vec3 tint, inout vec3 col) {
   vec2 id = floor(vGfxUv), f = vGfxUv - id, w = max(fwidth(vGfxUv), 1e-4);
   float r1 = gHash(id + seed * 97.0), r2 = gHash(id.yx + seed * 31.0 + 5.0), far = smoothstep(0.3, 0.9, max(w.x, w.y));
-  vec2 lo, hi; float lit, met = 0.0, fr = 0.0; vec3 frame = vec3(0.75), glass = vec3(0.035, 0.045, 0.052);
-  if (style == 1) { lo = vec2(0.025, 0.2); hi = vec2(0.975, 0.98); lit = 0.34; met = 0.62; frame = vec3(0.3); fr = 0.012; }
-  else if (style == 2) { lo = vec2(0.12, 0.2); hi = vec2(0.88, 0.84); lit = 0.3; met = 0.4; frame = vec3(0.1); fr = 0.016; }
-  else if (style == 3) { float dx = 0.05 * floor(fract(seed * 7.0) * 3.0); lo = vec2(0.3 - dx, 0.24); hi = vec2(0.7 + dx, 0.8); lit = 0.42; met = 0.3; frame = fract(seed * 13.0) > 0.35 ? vec3(0.8, 0.79, 0.76) : vec3(0.12, 0.13, 0.13); fr = 0.022; }
+  vec2 lo, hi; float lit, met = 0.0, fr = 0.0, WINDOWS_LIT = 0.33; vec3 frame = vec3(0.75), glass = vec3(0.035, 0.045, 0.052);
+  if (style == 1) { lo = vec2(0.025, 0.2); hi = vec2(0.975, 0.98); lit = WINDOWS_LIT; met = 0.62; frame = vec3(0.3); fr = 0.012; }
+  else if (style == 2) { lo = vec2(0.12, 0.2); hi = vec2(0.88, 0.84); lit = WINDOWS_LIT; met = 0.4; frame = vec3(0.1); fr = 0.016; }
+  else if (style == 3) { float dx = 0.05 * floor(fract(seed * 7.0) * 3.0); lo = vec2(0.3 - dx, 0.24); hi = vec2(0.7 + dx, 0.8); lit = WINDOWS_LIT; met = 0.3; frame = fract(seed * 13.0) > 0.35 ? vec3(0.8, 0.79, 0.76) : vec3(0.12, 0.13, 0.13); fr = 0.022; }
   else { lo = vec2(0.03, 0.1); hi = vec2(0.97, 0.84); lit = 0.85; met = 0.3; frame = vec3(0.09); fr = 0.02; }
   vec2 a = clamp((f - lo) / w + 0.5, 0.0, 1.0) * clamp((hi - f) / w + 0.5, 0.0, 1.0);
   float open = a.x * a.y;
@@ -120,7 +120,7 @@ void facade(int style, float seed, vec3 T, vec3 Bt, vec3 N, vec3 tint, inout vec
   float on = mix(step(r1, lit) , lit, far);
   vec3 lamp = r2 > 0.62 ? vec3(0.72, 0.86, 1.0) : r2 > 0.2 ? vec3(1.0, 0.7, 0.4) : vec3(1.0, 0.55, 0.28);
   float deep = mix(0.45 + 0.55 * g.y, 0.7, far);
-  gEmit = (style == 4 ? room * 0.55 * on * pane * (1.0 - uNight) : vec3(0.0)) + lamp * (style == 4 ? 0.45 + 4.0 * room : vec3(1.0)) * on * pane * deep * (0.35 + 0.65 * r2) * (1.0 - 0.45 * blind) * uNight * (style == 4 ? 0.55 : 0.36);
+  gEmit = (style == 4 ? room * 0.55 * on * pane * (1.0 - uNight) : vec3(0.0)) + lamp * (style == 4 ? 0.45 + 4.0 * room : vec3(1.0)) * on * pane * deep * (0.35 + 0.65 * r2) * (1.0 - 0.45 * blind) * uNight * (style == 4 ? 0.8 : 0.42);
 }`;
 
 /** Buildings, pavements, walls and props: the surface named by each quad, stained and weathered. */

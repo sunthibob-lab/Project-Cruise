@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GFX } from '../gfx/WorldLight.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DamageVisual } from './DamageVisual.js';
 
@@ -935,8 +936,10 @@ export class CarVisual {
     this.steeringWheel.rotation.z = (v.steerAngle / v.cfg.maxSteerAngle) * 2.4;
 
     const braking = v.brake > 0.05;
-    this.tailMat.emissiveIntensity = braking ? 3.0 : 0.55;
-    this.brakeMat.emissiveIntensity = braking ? 3.2 : 0;
+    const night = GFX.uNight.value;
+    this.headMat.emissiveIntensity = 1.3 + 5 * night;
+    this.tailMat.emissiveIntensity = braking ? 3.0 + 1.5 * night : 0.55 + 1.0 * night;
+    this.brakeMat.emissiveIntensity = braking ? 3.2 + 1.3 * night : 0;
     this.reverseMat.emissiveIntensity = v.drivetrain.gear === -1 ? 2.2 : 0;
     this.updateIndicators(dt);
     this.flames.update(v.nitro.level);

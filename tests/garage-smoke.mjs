@@ -79,9 +79,8 @@ await page.keyboard.press('KeyC'); await page.keyboard.press('KeyC');
 await page.keyboard.up('ShiftLeft');
 await page.waitForTimeout(400);
 const after = await state();
-// Software rendering runs the simulation slower than real time: wait on game state, not the clock.
-await page.waitForFunction((t) => window.__cruise.vehicle.nitro.tank > t + 0.05, after.tank, { timeout: 30000 }).catch(() => {});
-const regen = await state();
+// The refill starts 1.2 s after use: wait in simulated time, like the checks above.
+const regen = await until((st) => st.tank > after.tank + 0.05, 6000);
 check('nitro regenerates after release', regen.tank > after.tank + 0.05 && !regen.active, `${after.tank} -> ${regen.tank} (${regen.boostPct})`);
 await page.keyboard.up('KeyW');
 // On-screen BOOST button works too.

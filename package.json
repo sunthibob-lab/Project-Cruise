@@ -30,6 +30,7 @@
     "test:gps": "node tests/gps-smoke.mjs",
     "test:services": "node tests/services-smoke.mjs",
     "test:city": "node tests/city-test.mjs",
+    "test:night": "node tests/night-test.mjs",
     "test:world": "node tests/world-test.mjs",
     "test:world-browser": "node tests/world-smoke.mjs",
     "test:course": "node tests/course-test.mjs",

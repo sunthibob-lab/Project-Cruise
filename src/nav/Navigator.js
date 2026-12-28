@@ -29,10 +29,10 @@ export class Navigator {
 
     // Beacon: a soft column of light and a ring on the ground. Unlit, no shadows, drawn above fog.
     const g = (this.beacon = new THREE.Group());
-    const beamMat = new THREE.MeshBasicMaterial({ color: 0x4fd1ff, transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide });
+    const beamMat = new THREE.MeshBasicMaterial({ toneMapped: false, color: 0x4fd1ff, transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide });
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 90, 20, 1, true), beamMat);
     beam.position.y = 45;
-    const ringMat = new THREE.MeshBasicMaterial({ color: 0x4fd1ff, transparent: true, opacity: 0.75, depthWrite: false, fog: false, side: THREE.DoubleSide });
+    const ringMat = new THREE.MeshBasicMaterial({ toneMapped: false, color: 0x4fd1ff, transparent: true, opacity: 0.75, depthWrite: false, fog: false, side: THREE.DoubleSide });
     const ring = new THREE.Mesh(new THREE.RingGeometry(4.2, 5, 40).rotateX(-Math.PI / 2), ringMat);
     ring.position.y = 0.06;
     g.add(beam, ring);

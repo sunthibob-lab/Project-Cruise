@@ -48,10 +48,42 @@ check('the sun is high by day, low at sunset and down at night', day.el > 40 && 
 check('night is darker than day but never black', night.bright < day.bright * 0.75 && night.bright > 12, `${day.bright.toFixed(0)} / ${sunset.bright.toFixed(0)} / ${night.bright.toFixed(0)}`);
 check('street lamps glow at night, not by day', night.lampHead > 2 && day.lampHead < 0.3);
 
+// The city lights itself, and only the brightest things bloom.
+const glow = await G(() => {
+  const g = window.__cruise, r = g.renderer, gl = r.getContext(), w = r.domElement.width, h = r.domElement.height;
+  const lamp = g.city.lampPositions.find(([x, z]) => Math.hypot(x, z) < 120), sign = g.city.signSpots.find((s) => !s.blade && Math.hypot(s.x, s.z) < 250);
+  g.paused = true;
+  const cam = g.camera.clone(), at = (eye, to) => { cam.position.set(...eye); cam.lookAt(...to); cam.updateMatrixWorld(); g.city.parts.update(cam); };
+  const px = new Uint8Array(4 * w * h), U = g.lightUniforms;
+  const shot = () => { g.bloom.render(g.scene, cam); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; };
+  const mid = (k = 24) => { const c = [0, 0, 0]; let n = 0; for (let y = h / 2 - k; y < h / 2 + k; y++) for (let x = w / 2 - k; x < w / 2 + k; x++, n++) for (let i = 0; i < 3; i++) c[i] += px[(Math.round(y) * w + Math.round(x)) * 4 + i]; return c.map((v) => +(v / n).toFixed(1)); };
+  const lit = (f) => { const on = U.uLampOn.value; f(); const a = mid(); U.uLampOn.value = 0; f(); const b = mid(); U.uLampOn.value = on; return [a, b]; };
+  const [x, z, rot] = lamp, hx = x - Math.sin(rot) * 2.5, hz = z - Math.cos(rot) * 2.5;
+  at([hx + 0.5, 5, hz + 3], [hx, 0, hz]);
+  const road = lit(shot);
+  at([sign.x + sign.nx * 6, sign.y - 2, sign.z + sign.nz * 6], [sign.x + sign.nx * 0.02, sign.y - 1.1, sign.z + sign.nz * 0.02]);
+  const wall = lit(shot);
+  at([2, 1.7, 60], [2, 3, -60]);
+  const strength = g.bloom.strength, a = shot().slice(); g.bloom.strength = 0; const b = shot(); g.bloom.strength = strength;
+  let touched = 0, dimmed = 0;
+  for (let i = 0; i < a.length; i += 4) { const d = a[i] + a[i + 1] + a[i + 2] - b[i] - b[i + 1] - b[i + 2]; if (d > 24) touched++; if (d < -6) dimmed++; }
+  g.paused = false;
+  return { road, wall, color: sign.color.toArray().map((v) => +v.toFixed(2)), touched: touched / (w * h), dimmed: dimmed / (w * h), on: g.bloom.on };
+});
+const total = (c) => c[0] + c[1] + c[2], gl2 = JSON.stringify(glow);
+check('a street lamp lights the road under it', total(glow.road[0]) > total(glow.road[1]) * 1.8, gl2);
+const gain = glow.wall[0].map((v, i) => v - glow.wall[1][i]);
+check('a sign tints its wall in its colour', Math.max(...gain) > 15 && gain[glow.color.indexOf(Math.max(...glow.color))] > gain[glow.color.indexOf(Math.min(...glow.color))] + 15, gain.map((v) => v.toFixed(0)).join());
+check('bloom touches a small part of the picture and darkens nothing', glow.on && glow.touched > 0.0005 && glow.touched < 0.2 && glow.dimmed < 0.001, `${(glow.touched * 100).toFixed(1)} %`);
+await set('bloom', false);
+check('"Glow around lights" switches it off', !(await G(() => window.__cruise.bloom.on)));
+await set('bloom', true);
+
 await set('wetRoads', 'wet');
 await bright('night-wet');
 await set('timeOfDay', 'day');
 await bright('day-wet');
+check('no bloom by day', !(await G(() => window.__cruise.bloom.on)));
 await set('wetRoads', 'dry');
 await set('timeOfDay', 'cycle');
 const clock = await G(async () => { const a = window.__cruise.atmosphere, h = a.hour; await new Promise((r) => setTimeout(r, 1500)); return [h, a.hour]; });

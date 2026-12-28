@@ -39,9 +39,10 @@ import { buildBaseMap } from '../ui/MapRender.js';
 import { Minimap } from '../ui/Minimap.js';
 import { MapScreen } from '../ui/MapScreen.js';
 import { Atmosphere } from '../gfx/Atmosphere.js';
-import { CarLights, bakeCityLights } from '../gfx/CarLights.js';
+import { CarLights, buildCityLights } from '../gfx/CarLights.js';
 import { buildSurfaces, setSurfaceDetail } from '../gfx/Surfaces.js';
-import { withoutWorldLight } from '../gfx/WorldLight.js';
+import { GFX, withoutWorldLight } from '../gfx/WorldLight.js';
+import { Bloom } from '../gfx/Bloom.js';
 import { Services } from '../world/Services.js';
 import { Interactions } from '../world/Interactions.js';
 import { EventManager } from '../game/EventManager.js';
@@ -103,7 +104,9 @@ export class Game {
     this.debris = new Debris(this.scene, this.physics);
     this.debris.onThud = (k, p) => this.audio.thud(k, p.distanceTo(this.vehicle.position));
     this.services = new Services(this.scene, this.physics, PLACES);
-    bakeCityLights(this.city, PLACES);
+    buildCityLights(this.city, PLACES);
+    this.bloom = new Bloom(this.renderer);
+    this.lightUniforms = GFX;
     this.carLights = new CarLights(this.scene);
     this.spawn = this.city.spawnPoint();
     // Career (owned cars, upgrades) before the first car is built: its upgrades are part of the physics.
@@ -552,6 +555,8 @@ export class Game {
       this.sun.shadow.map = null; // rebuilt at the new size on the next render
     }
     setSurfaceDetail(s.surfaceDetail);
+    this.bloom.enabled = s.bloom;
+    GFX.uLightMax.value = s.surfaceDetail === 'low' ? 3 : 8;
     this.atmosphere.setMode(s.timeOfDay ?? 'cycle');
     this.atmosphere.setWetness(s.wetRoads ?? 'auto');
     const vd = s.viewDistance ?? 1;
@@ -769,7 +774,7 @@ export class Game {
     if (this.paused) this.interactions.render(null);
     if (this.garage.isOpen) {
       this.screenFX.update(frameDt, 0, 0, false);
-      withoutWorldLight(() => this.garage.render(this.renderer, frameDt));
+      withoutWorldLight(this.renderer, () => this.garage.render(this.renderer, frameDt));
       return;
     }
     const alpha = this.paused ? 1 : this.accumulator / this.physics.dt;
@@ -779,7 +784,8 @@ export class Game {
     v0.indicator = this.signals.state;
     this.carVisual.update(alpha, frameDt);
     this.trafficRenderer.update(this.traffic.cars, alpha, frameDt);
-    this.carLights.update({ visual: this.carVisual, vehicle: this.vehicle }, this.traffic.cars, alpha);
+    GFX.uFlood.value = this.inTestArea ? 1 : 0;
+    this.carLights.update({ visual: this.carVisual, vehicle: this.vehicle }, this.events.run?.racers.length ? [...this.traffic.cars, ...this.events.run.racers.map((r) => ({ vehicle: r.veh }))] : this.traffic.cars, alpha, this.camera.position);
     this.events.render(alpha, frameDt);
     this.peds.render(this.vehicle.position);
     const titleView = !this.started || (this.menu.current === 'title');
@@ -812,7 +818,7 @@ export class Game {
     }
     this.screenFX.update(frameDt, this.vehicle.kmh, this.paused ? 0 : this.vehicle.nitro.level, this.started && !this.paused);
     if (!this.paused) this.audio.update(this.vehicle);
-    this.renderer.render(this.scene, this.camera);
+    this.bloom.render(this.scene, this.camera);
   }
 
   /** Road grime builds up slowly on tarmac and quickly off-road (grass, dirt). */

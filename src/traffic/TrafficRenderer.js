@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { lampMaterial } from '../gfx/Glow.js';
 import { MODELS, wheelModel } from './TrafficModels.js';
 
 const MAX_PER_STYLE = 64;
@@ -9,13 +10,14 @@ const MAX_PER_STYLE = 64;
  * the police light bar. Wheels of all types share one instanced mesh.
  */
 export class TrafficRenderer {
-  /** maxPerStyle: instances available per vehicle style (the parked cars pass their own count). */
-  constructor(scene, maxPerStyle = MAX_PER_STYLE) {
+  /** maxPerStyle: instances available per vehicle style (the parked cars pass their own count); parked: lamps off. */
+  constructor(scene, maxPerStyle = MAX_PER_STYLE, parked = false) {
     this.max = maxPerStyle;
     this.scene = scene;
     const paintMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.28, metalness: 0.3, flatShading: true });
     const detailMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.2, flatShading: true });
-    const lightMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+    const lightMat = parked ? lampMaterial(1, 0.1) : lampMaterial(1.1, 2.6);
+    const headMat = parked ? lampMaterial(0.5, 0.03) : lampMaterial(0.9, 4);
     const wheelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, flatShading: true });
 
     const mk = (geo, mat, n, shadow, color = true) => {
@@ -35,6 +37,7 @@ export class TrafficRenderer {
         paint: mk(g.paint, paintMat, this.max, true),
         detail: mk(g.detail, detailMat, this.max, false, false),
         lights: mk(g.lights, lightMat, this.max, false),
+        heads: mk(g.heads, headMat, this.max, false, false),
         sigL: mk(g.sigL, lightMat, this.max, false),
         sigR: mk(g.sigR, lightMat, this.max, false),
       };
@@ -79,6 +82,7 @@ export class TrafficRenderer {
       st.paint.setMatrixAt(i, m);
       st.detail.setMatrixAt(i, m);
       st.lights.setMatrixAt(i, m);
+      st.heads.setMatrixAt(i, m);
       st.sigL.setMatrixAt(i, m);
       st.sigR.setMatrixAt(i, m);
       st.paint.setColorAt(i, this._c.set(car.color));

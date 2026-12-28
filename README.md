@@ -55,7 +55,8 @@ npm run test:garage           # garage, car swapping, nitro
 npm run test:damage-browser   # front / side crashes into a building: HUD, dents, cracks, a wheel coming off, repairs with before / after
 npm run test:traffic-browser  # everything together: traffic, peds, parked cars, buses, pursuit, mode switches
 npm run test:handling-browser # handling test area, skid marks, camera reaction, surfaces
-npm run test:graphics-browser # day / sunset / night / wet, lamps, tree detail levels, paint finishes, dirt, no shader errors
+npm run test:night          # the city's own light: every lamp, sign and lit shop window is a light, at most eight per pixel, a third of the windows lit, car lamps, night by default
+npm run test:graphics-browser # day / sunset / night / wet, lamps light the road, signs tint their wall, bloom only on bright things, tree detail levels, paint finishes, dirt, no shader errors
 npm run test:menus            # main menu, settings (saved), presets, key remapping, controller navigation, layouts
 npm run test:hud              # fuel bar and warnings, gear box, condition panel, HUD size, layouts
 npm run test:camera-hud       # chase camera framing, camera modes and distance, camera vs walls, speed panel, slide + near-miss cash, money
@@ -165,11 +166,14 @@ Sidewalks, canal walls and ground are merged into one mesh per 2 × 2-block chun
 
 Everything solid uses physically based materials (`MeshStandardMaterial` / `MeshPhysicalMaterial`) under one light: a sun that becomes the moon at night, plus the sky as reflection map and soft fill.
 
-- **Time of day** (Settings > Graphics > Light and weather): *Changes* (a day takes 30 minutes; the game starts late in the afternoon), *Day*, *Sunset* or *Night*. At night the street lamps, windows, shop fronts, signs and headlights light the road. **Road surface**: *Auto* (damp at night), *Dry* or *Wet*. Both are looks only: grip and AI don't change.
+- **Time of day** (Settings > Graphics > Light and weather): *Changes* (a day takes 30 minutes; starting late in the afternoon), *Day*, *Sunset* or *Night* (the default). At night the city lights itself. **Road surface**: *Auto* (damp at night), *Dry* or *Wet*. Both are looks only: grip and AI don't change.
 - **Surface library** (`src/gfx/Surfaces.js`): 20 tiling materials (concrete, brick, asphalt, rock, leather ...) generated at start-up in about 0.4 s into two texture arrays (colour + roughness; normal + cavity + metalness). No image files are downloaded. The city, ground and cars all read from it.
 - **World** (`src/gfx/WorldMaterial.js`): walls with four window styles, asphalt in several scales (grain, cracks, repairs, wheel tracks, oil, gutters, puddles), worn markings, triplanar rock on steep ground with grass on flat ground, wet sand at the shore, water.
 - **Cars** (`src/vehicle/CarSurface.js`): flakes under a clear coat, four paint finishes (garage: gloss, metallic, satin, matte), tyre tread, drilled discs, brake dust, heat-coloured exhaust tips, leather, fabric and grained plastic. Road grime gathers on sills, arches and flanks, soot at the exhaust, and chips and scratches go through primer to bare metal where the car is damaged.
-- **Lamps without lights** (`src/gfx/WorldLight.js`): hundreds of street lamps are baked into one light map read by every material, so night costs no extra lights.
+- **Night light** (`src/gfx/LightGrid.js`): about 1,280 street lamps, 700 signs and 2,000 lit shop windows are real lights with a position, a reach and a colour. The ground is divided into 4 m cells, and each cell lists its eight strongest lights once at load; a pixel looks up its cell and works out only those (four in the distance, three on Low). Headlights and tail lights of cars near the camera go into a second grid that follows it, four per cell. Lamps light the road under them, signs tint their wall and pavement. These lights cast no shadows. A third of the flat windows are lit; they glow but light nothing around them.
+- **Lamps that shine** (`src/gfx/Glow.js`): signs, lamp heads and car lamps are emissive materials that get brighter at night.
+- **Bloom** (`src/gfx/Bloom.js`, setting *Glow around lights*, off on Low): only surfaces that give off far more light than the picture can show (lamp heads, neon, head and tail lights) are blurred over their surroundings. It runs at night only.
+- **Handling test area**: floodlit at night, so the courses stay readable.
 - **Quality presets** also set *Surface detail* (texture filtering; Low loads half-size textures and skips bumps, cracks and flakes) next to shadows, resolution and view distance.
 - **Cost**: the big surfaces are drawn near-to-far (`src/gfx/DrawOrder.js`) and shaders only read the layers that show. With software rendering at 1280 × 720 a street frame takes about 1.8 times as long as before the material upgrade on High (540 ms against 300 ms) and 1.6 times on Low, with slightly fewer draw calls (527 against 544). Loading takes about 3 to 4 s longer there, mostly shader compiling. None of this has been measured on a real graphics card.
 
@@ -181,9 +185,12 @@ src/
   core/Input.js           keyboard + gamepad
   physics/PhysicsWorld.js Rapier world, static collider helpers, surface registry
   vehicle/Vehicle.js      the vehicle dynamics controller (see below)
-  gfx/WorldLight.js       lighting shared by all materials: baked lamp map, headlights, haze towards the sun
+  gfx/WorldLight.js       lighting shared by all materials: night lights, headlights, lamp reflections, haze towards the sun
   gfx/Atmosphere.js       time of day: sun / moon, sky, reflection map, shadows, exposure, wetness
-  gfx/CarLights.js        lamp map baking, player beams, traffic light pools, contact shadows
+  gfx/LightGrid.js        thousands of small lights, the strongest few per pixel
+  gfx/Glow.js             emissive lamps that follow the night
+  gfx/Bloom.js            glow around the brightest things, at night
+  gfx/CarLights.js        lists the city's lights, player beams, lamps of nearby cars, contact shadows
   gfx/Surfaces.js         the surface library (generated texture arrays)
   gfx/DrawOrder.js        draws the big surfaces near-to-far, so hidden ground is never shaded
   gfx/WorldMaterial.js    walls and windows, roads, markings, terrain, water

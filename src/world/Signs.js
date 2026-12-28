@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { applyWorldLight } from '../gfx/WorldLight.js';
+import { glows } from '../gfx/Glow.js';
 import { BLOCK_VIEW, BLOCK_FADE_PARS, blockFade } from '../gfx/WorldMaterial.js';
 
 /**
@@ -11,6 +13,8 @@ export const SIGN_NAMES = [
   'PALM PHARMACY', 'BYTE BAR', 'SURF SHACK', 'STARLIGHT CINEMA',
 ];
 const NEON = ['#ff3d9a', '#3df2ff', '#ffe03d', '#5dff7a', '#ff8a3d', '#b77dff'];
+/** The bright core of a tube: the neon colour, two fifths of the way to white. */
+const tube = (hex) => `#${new THREE.Color(hex).lerp(new THREE.Color(1, 1, 1), 0.4).getHexString()}`;
 const COLS = 2, ROWS = 8, W = 512, H = 128;
 
 let atlas = null;
@@ -32,11 +36,9 @@ export function signAtlas() {
     g.font = `900 ${size}px Arial Black, Arial, sans-serif`;
     while (g.measureText(name).width > W - 60 && size > 24) { size -= 4; g.font = `900 ${size}px Arial Black, Arial, sans-serif`; }
     g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillStyle = '#ffffff'; g.shadowBlur = 22;
+    g.fillStyle = tube(neon); g.shadowBlur = 22;
     g.fillText(name, x + W / 2, y + H / 2 + 4);
-    g.shadowBlur = 0; g.fillStyle = neon; g.globalAlpha = 0.35;
-    g.fillText(name, x + W / 2, y + H / 2 + 4);
-    g.globalAlpha = 1;
+    g.shadowBlur = 0;
   });
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -53,18 +55,19 @@ export function signUV(k) {
 }
 
 /**
- * Material for the signs: unlit and outside tone mapping, so they glow against the sunset.
- * parts: for the instanced sign boards, whose copies carry their atlas cell in iSurf (u0, v0, width, height).
+ * Material for the instanced sign boards: neon that glows by day and shines at night. The copies carry their atlas
+ * cell in iSurf (u0, v0, width, height).
  */
-export function signMaterial({ parts = false } = {}) {
-  const mat = new THREE.MeshBasicMaterial({ map: signAtlas(), vertexColors: !parts, toneMapped: false, fog: true });
-  if (!parts) return mat;
+export function signMaterial() {
+  const map = signAtlas();
+  const mat = glows(new THREE.MeshStandardMaterial({ map, color: 0x1c1c1c, emissive: 0xffffff, emissiveMap: map, roughness: 0.4 }), 0.6, 2.1);
   mat.onBeforeCompile = (sh) => {
+    applyWorldLight(sh);
     sh.uniforms.uBlockView = BLOCK_VIEW;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 iSurf;')
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = iSurf.xy + uv * iSurf.zw;');
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = vEmissiveMapUv = iSurf.xy + uv * iSurf.zw;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${BLOCK_FADE_PARS}`)
-      .replace('#include <map_fragment>', `${blockFade('vFogDepth')}\n#include <map_fragment>`);
+      .replace('#include <map_fragment>', `${blockFade('length(vGfxW.xz - cameraPosition.xz)')}\n#include <map_fragment>`);
   };
   mat.customProgramCacheKey = () => 'gfx-sign-parts';
   return mat;

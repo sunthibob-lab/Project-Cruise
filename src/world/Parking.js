@@ -147,7 +147,7 @@ export class ParkedCars {
       }
     }
     // Static: draw once with a private renderer (no per-frame cost).
-    this.renderer = new TrafficRenderer(scene, Math.max(64, this.cars.length));
+    this.renderer = new TrafficRenderer(scene, Math.max(64, this.cars.length), true);
     this.renderer.update(this.cars, 1, 0);
   }
 }

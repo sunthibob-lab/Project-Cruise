@@ -21,6 +21,18 @@ export function rng(seed) {
   };
 }
 
+/** The shader's hash (gHash in gfx/Surfaces.js). */
+const hash = (x, y) => {
+  const f = (v) => v - Math.floor(v), q = [f(x * 0.1031), f(y * 0.1031), f(x * 0.1031)], d = q[0] * (q[1] + 33.33) + q[1] * (q[2] + 33.33) + q[2] * (q[0] + 33.33);
+  return f((q[0] + d + q[1] + d) * (q[2] + d));
+};
+/** The light a shop window with this seed gives at night, as the window shader draws it; null when it is dark. */
+export function shopLight(seed) {
+  if (hash(seed * 97, seed * 97) > 0.85) return null;
+  const r = hash(seed * 31 + 5, seed * 31 + 5);
+  return new THREE.Color().setRGB(...(r > 0.62 ? [0.72, 0.86, 1] : r > 0.2 ? [1, 0.7, 0.4] : [1, 0.55, 0.28]));
+}
+
 const col = (hex) => new THREE.Color(hex);
 const pick = (r, a) => a[Math.floor(r() * a.length)];
 const FACES = [[0, 1], [1, 0], [0, -1], [-1, 0]]; // outward directions: south, east, north, west
@@ -52,11 +64,15 @@ const LOOKS = {
 };
 
 export class Buildings {
-  /** onSign(x, z, k): called for every sign, with its position in front of the wall (the light it throws). */
-  constructor(parts, seed, onSign) {
+  /**
+   * onSign({ x, y, z, nx, nz, w, k }): called for every sign (position, facing, width, number); onShop({ x, z, nx, nz,
+   * seed }) for every shop window: the light they throw at night.
+   */
+  constructor(parts, seed, onSign, onShop) {
     this.parts = parts;
     this.seed = seed;
     this.onSign = onSign;
+    this.onShop = onShop;
     this.fronts = []; // street walls: { n: [nx, nz], at, from, to, top }, to hang the cables between
   }
 
@@ -90,7 +106,7 @@ export class Buildings {
   sign(F, a, y, out, w, k, o = {}) {
     const [u0, v0, u1, v1] = signUV(k);
     this.on(F, 'sign', a, y, out, w, w / 4, 1, col(0xffffff), { ...o, surf: u0, seed: v0, bays: u1 - u0, floors: v1 - v0 });
-    this.onSign(F.x + F.tx * a + F.nx * 3, F.z + F.tz * a + F.nz * 3, k);
+    this.onSign({ x: F.x + F.tx * a + F.nx * out, y, z: F.z + F.tz * a + F.nz * out, nx: F.nx, nz: F.nz, w, k, blade: !!o.turn });
   }
 
   /** A plain or windowed stretch of a side, y0 to y1. */
@@ -166,7 +182,11 @@ export class Buildings {
   /** The street floor: a row of shop fronts with awnings and signs, or a plain floor with an entrance. */
   groundFloor(F, look, o) {
     const q = this.q, top = base + GROUND, n = Math.max(1, Math.round(F.len / 4.7)), w = F.len / n, h = 3.45;
-    const front = (a, sx, paint) => this.on(F, 'shopFront', a, base, 0, sx, h, 1, paint, { surf: SURF.paint + FACADE.shop, seed: q() });
+    const front = (a, sx, paint) => {
+      const seed = q();
+      this.on(F, 'shopFront', a, base, 0, sx, h, 1, paint, { surf: SURF.paint + FACADE.shop, seed });
+      this.onShop({ x: F.x + F.tx * a, z: F.z + F.tz * a, nx: F.nx, nz: F.nz, seed });
+    };
     this.on(F, 'ledge', 0, top, 0.13, F.len + 0.2, 0.22, 0.3, look.trim, { surf: o.trimSurf });
     if (o.shops) {
       this.on(F, 'ledge', 0, base + h + (GROUND - h) / 2, -0.12, F.len, GROUND - h, 0.36, o.paint, { surf: SURF.wood }); // board above the shops

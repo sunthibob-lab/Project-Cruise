@@ -557,7 +557,7 @@ export class Garage {
   }
 
   photo() {
-    return withoutWorldLight(() => snapshot(this.renderer, this.scene, this.camera));
+    return withoutWorldLight(this.renderer, () => snapshot(this.renderer, this.scene, this.camera));
   }
 
   // ---------------------------------------------------------------- per frame

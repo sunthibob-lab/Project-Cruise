@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { MeshBuilder, tinted } from './MeshBuilder.js';
 import { SURFACES } from '../physics/PhysicsWorld.js';
 import { SURF, worldMaterial, roadMaterial, markingMaterial, waterMaterial } from '../gfx/WorldMaterial.js';
-import { GFX } from '../gfx/WorldLight.js';
+import { glows } from '../gfx/Glow.js';
 import { foliageMaterial, treeGeometry, palmGeometry } from './Foliage.js';
 import { TrafficLights } from './TrafficLights.js';
 import { LANE_OFFSETS } from '../traffic/Route.js';
@@ -67,10 +67,11 @@ export class City {
     // ... and per-chunk builders for the sidewalks, canal walls, containers.
     this.chunks = new Map();
     this.cur = null; // chunk of the block being built
-    this.signSpots = []; // for the light the signs throw at night
+    this.signSpots = []; // for the light that signs and shop windows throw at night
+    this.shopSpots = [];
     this.parts = new CityParts(scene);
     // Looks only: every building has its own random sequence, so the layout and colliders never depend on them.
-    this.buildings = new Buildings(this.parts, seed, (x, z, k) => this.signSpots.push({ x, z, color: SIGN_LIGHT[k % SIGN_LIGHT.length] }));
+    this.buildings = new Buildings(this.parts, seed, (s) => this.signSpots.push({ ...s, color: SIGN_LIGHT[s.k % SIGN_LIGHT.length] }), (s) => this.shopSpots.push(s));
     this.props = new THREE.Group(); // trees, lamps, benches
     scene.add(this.props);
     this.treePositions = [];
@@ -702,7 +703,7 @@ export class City {
     this.instanced(this.lampPositions, [
       { geo: new THREE.CylinderGeometry(0.07, 0.11, 6, 10).translate(0, 3, 0), mat: poleMat, shadow: true },
       { geo: new THREE.BoxGeometry(0.08, 0.08, 1.6).translate(0, 5.9, 0.75), mat: poleMat },
-      { geo: new THREE.BoxGeometry(0.35, 0.12, 0.6).translate(0, 5.85, 1.5), mat: (this.lampGlow = new THREE.MeshStandardMaterial({ color: 0xd8d8d0, roughness: 0.3, emissive: 0xffc98a, emissiveIntensity: 0.1 })) },
+      { geo: new THREE.BoxGeometry(0.35, 0.12, 0.6).translate(0, 5.85, 1.5), mat: (this.lampGlow = glows(new THREE.MeshStandardMaterial({ color: 0xd8d8d0, roughness: 0.3, emissive: 0xffc98a }), 0.05, 7)) },
     ], (t, d) => { d.position.set(t[0], t[3] ?? CURB, t[1]); d.rotation.set(0, t[2] + Math.PI, 0); d.scale.setScalar(1); });
     for (const [x, z, , y = CURB] of this.lampPositions) p.addStaticCylinder(x, y + 3, z, 3, 0.12, SURFACES.default);
 
@@ -758,9 +759,6 @@ export class City {
   }
 
   update(dt) {
-    const night = GFX.uNight.value;
-    this.lampGlow.emissiveIntensity = 0.05 + 7 * night;
-    this.parts.signMat.color.setScalar(0.72 + 0.5 * night);
     this.trafficLights.update(dt);
     this.coast?.update?.(dt);
   }

@@ -38,17 +38,17 @@ export class EventVisuals {
     const color = new THREE.Color(e.color);
     const add = (mesh) => { mesh.renderOrder = 4; g.add(mesh); return mesh; };
     const ring = add(new THREE.Mesh(new THREE.RingGeometry(5, 6.4, 48).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1, depthWrite: false, fog: false })));
+      new THREE.MeshBasicMaterial({ toneMapped: false, color, transparent: true, opacity: 1, depthWrite: false, fog: false })));
     ring.position.y = 0.07;
     const disc = add(new THREE.Mesh(new THREE.CircleGeometry(5.2, 40).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, depthWrite: false, fog: false })));
+      new THREE.MeshBasicMaterial({ toneMapped: false, color, transparent: true, opacity: 0.22, depthWrite: false, fog: false })));
     disc.position.y = 0.06;
     // Light column, brightest at the bottom (vertex colours fade it out toward the top).
     const beamGeo = new THREE.CylinderGeometry(5.7, 5.7, 12, 32, 4, true);
     const col = [], pos = beamGeo.attributes.position;
     for (let i = 0; i < pos.count; i++) { const f = 1 - (pos.getY(i) + 6) / 12; col.push(f, f, f); }
     beamGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    const beamMat = new THREE.MeshBasicMaterial({ color, vertexColors: true, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+    const beamMat = new THREE.MeshBasicMaterial({ toneMapped: false, color, vertexColors: true, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
     const beam = add(new THREE.Mesh(beamGeo, beamMat));
     beam.position.y = 6;
     const label = this.makeLabel(e);
@@ -100,12 +100,12 @@ export class EventVisuals {
 
   makeGate(strength) {
     const group = new THREE.Group();
-    const mat = new THREE.MeshBasicMaterial({ color: 0xffd23d, transparent: strength < 1, opacity: strength < 1 ? 0.45 : 1, fog: false });
+    const mat = new THREE.MeshBasicMaterial({ toneMapped: false, color: 0xffd23d, transparent: strength < 1, opacity: strength < 1 ? 0.45 : 1, fog: false });
     const postGeo = new THREE.CylinderGeometry(0.28, 0.28, 6, 10).translate(0, 3, 0);
     const postL = new THREE.Mesh(postGeo, mat), postR = new THREE.Mesh(postGeo, mat);
     const bar = new THREE.Mesh(new THREE.BoxGeometry(1, 0.55, 0.35), mat);
     bar.position.y = 6;
-    const curtainMat = new THREE.MeshBasicMaterial({ color: 0xffd23d, transparent: true, opacity: 0.16 * strength, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+    const curtainMat = new THREE.MeshBasicMaterial({ toneMapped: false, color: 0xffd23d, transparent: true, opacity: 0.16 * strength, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
     const curtain = new THREE.Mesh(new THREE.PlaneGeometry(1, 6).translate(0, 3, 0), curtainMat);
     group.add(postL, postR, bar, curtain);
     for (const m of group.children) m.renderOrder = 4;
@@ -143,10 +143,10 @@ export class EventVisuals {
 
   makeBeacon() {
     const group = new THREE.Group();
-    const mat = new THREE.MeshBasicMaterial({ color: 0x3dc4ff, transparent: true, opacity: 0.85, depthWrite: false, fog: false });
+    const mat = new THREE.MeshBasicMaterial({ toneMapped: false, color: 0x3dc4ff, transparent: true, opacity: 0.85, depthWrite: false, fog: false });
     const ring = new THREE.Mesh(new THREE.RingGeometry(3.6, 4.4, 40).rotateX(-Math.PI / 2), mat);
     ring.position.y = 0.08;
-    const beamMat = new THREE.MeshBasicMaterial({ color: 0x3dc4ff, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+    const beamMat = new THREE.MeshBasicMaterial({ toneMapped: false, color: 0x3dc4ff, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 40, 24, 1, true), beamMat);
     beam.position.y = 20;
     group.add(ring, beam);

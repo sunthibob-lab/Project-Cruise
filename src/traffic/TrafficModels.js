@@ -53,20 +53,20 @@ function build(s) {
   detail.push(
     box(s.width * 0.9, 0.14, 0.1, TRIM, { y: h.y - 0.28, z: h.z + 0.04 }),
     box(s.width * 0.9, 0.16, 0.1, TRIM, { y: t.y - 0.32, z: t.z - 0.0 }),
-    box(0.34, 0.09, 0.05, LAMP, { x: -h.x, y: h.y, z: h.z }),
-    box(0.34, 0.09, 0.05, LAMP, { x: h.x, y: h.y, z: h.z }),
     ...(s.detail || []),
   );
   const lights = [
     box(t.w, t.h, 0.05, RED, { x: -t.x, y: t.y, z: t.z + 0.02 }),
     box(t.w, t.h, 0.05, RED, { x: t.x, y: t.y, z: t.z + 0.02 }),
   ];
+  const heads = [-1, 1].map((k) => box(0.34, 0.09, 0.05, LAMP, { x: k * h.x, y: h.y, z: h.z }));
   const sg = s.sig;
   const lamp = (x, z) => box(0.2, 0.08, 0.06, AMBER, { x, y: sg.y, z });
   const out = {
     paint: mergeGeometries(paint),
     detail: mergeGeometries(detail),
     lights: mergeGeometries(lights),
+    heads: mergeGeometries(heads),
     sigL: mergeGeometries([lamp(-sg.x, sg.front), lamp(-sg.x, sg.rear)]),
     sigR: mergeGeometries([lamp(sg.x, sg.front), lamp(sg.x, sg.rear)]),
   };
