@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SURFACES } from '../physics/PhysicsWorld.js';
-import { grassTexture, concreteTexture } from './Textures.js';
+import { MeshBuilder, tinted } from './MeshBuilder.js';
+import { SURF, FACADE, terrainMaterial, waterMaterial, worldMaterial } from '../gfx/WorldMaterial.js';
 import { EDGE, HALF, SHORE_Z, SEA_Y, HWY, HWY_LINKS, WORLD_LIMIT as WL, CANAL_X, CANAL_W, CANAL_DEPTH } from './Layout.js';
 import { inPlace } from './Places.js';
 
@@ -105,6 +106,7 @@ export class Coast {
     this.buildBeachLife();
     this.buildBoundary();
     this.buildCountryTrees();
+    this.buildHills();
   }
 
   // ------------------------------------------------------------------
@@ -142,28 +144,28 @@ export class Coast {
     // Visuals (out to the horizon). Pushed back in depth so roads and pads drawn on top never flicker.
     const far = 1600;
     const off = { polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3 };
-    const gt = grassTexture(); gt.repeat.set(far / 6, far / 6);
-    const grass = new THREE.MeshStandardMaterial({ map: gt, color: 0x7cb85a, roughness: 1, ...off });
-    this.groundPlane(-far, far, -far, -EDGE, 0, grass);
-    this.groundPlane(-far, -EDGE, -EDGE, EDGE, 0, grass);
-    this.groundPlane(EDGE, far, -EDGE, EDGE, 0, grass);
-    const sand = new THREE.MeshStandardMaterial({ color: 0xf0d9a4, roughness: 1, ...off });
-    this.groundPlane(-far, c0, EDGE, SHORE_Z, 0, sand);
-    this.groundPlane(c1, PORT.x0, EDGE, SHORE_Z, 0, sand);
-    this.groundPlane(PORT.x1, far, EDGE, SHORE_Z, 0, sand);
-    const ct = concreteTexture(); ct.repeat.set((PORT.x1 - PORT.x0) / 4, (PORT.z1 - PORT.z0) / 4);
-    this.groundPlane(PORT.x0, PORT.x1, PORT.z0, PORT.z1, 0.02, new THREE.MeshStandardMaterial({ map: ct, color: 0xc9c4ba, roughness: 0.95, ...off }));
-    // Wet sand along the waterline and the sea itself.
-    this.groundPlane(-far, far, SHORE_Z - 6, SHORE_Z, 0.005, new THREE.MeshStandardMaterial({ color: 0xd6bd86, roughness: 0.6, ...off }));
-    this.sea = this.groundPlane(-far, far, SHORE_Z - 1, 760, SEA_Y,
-      new THREE.MeshStandardMaterial({ color: 0x2a93b8, roughness: 0.12, metalness: 0.25 }));
+    // One material for all the open ground: it works out grass, dirt, gravel and sand from the position.
+    const land = (this.land = terrainMaterial(off));
+    this.groundPlane(-far, far, -far, -EDGE, 0, land);
+    this.groundPlane(-far, -EDGE, -EDGE, EDGE, 0, land);
+    this.groundPlane(EDGE, far, -EDGE, EDGE, 0, land);
+    this.groundPlane(-far, c0, EDGE, SHORE_Z, 0, land);
+    this.groundPlane(c1, PORT.x0, EDGE, SHORE_Z, 0, land);
+    this.groundPlane(PORT.x1, far, EDGE, SHORE_Z, 0, land);
+    const apron = new MeshBuilder().use(SURF.concrete);
+    apron.flat((PORT.x0 + PORT.x1) / 2, 0.02, (PORT.z0 + PORT.z1) / 2, PORT.x1 - PORT.x0, PORT.z1 - PORT.z0, col(0xa8a398));
+    const am = new THREE.Mesh(apron.build(), worldMaterial(off));
+    am.receiveShadow = true;
+    this.scene.add(am);
+    // The sea and its bed.
+    this.sea = this.groundPlane(-far, far, SHORE_Z - 1, 760, SEA_Y, waterMaterial({ color: 0x1d6a80, metalness: 0 }));
     this.groundPlane(-far, far, SHORE_Z - 1, 760, SEA_Y - 2.2, new THREE.MeshStandardMaterial({ color: 0x1b5a6e, roughness: 1 }));
   }
 
   /** The canal continues from under the south ring road, across the beach and into the sea. */
   buildCanalMouth() {
     const c0 = CANAL_X - CW, c1 = CANAL_X + CW, z0 = EDGE, z1 = SHORE_Z;
-    const stone = col(0xb7a88f), dark = col(0x141a1f), rail = col(0x2f4f5a);
+    const stone = tinted(0xb7a88f, SURF.stone), dark = col(0x141a1f), rail = tinted(0x2f4f5a, SURF.paint);
     const depth = CANAL_DEPTH;
     for (const x of [c0, c1]) this.plain.box(x + (x === c0 ? -0.4 : 0.4), -depth / 2 + 0.05, (z0 + z1) / 2, 0.8, depth + 0.1, z1 - z0, stone);
     this.plain.box(CANAL_X, SEA_Y + 0.6, z0 + 0.04, CANAL_W - 6, 1.4, 0.05, dark, { top: false }); // culvert mouth under the ring road
@@ -184,7 +186,7 @@ export class Coast {
     for (const l of this.links) if (l.side === 's') gaps.push([l.x0 - 1, l.x1 + 1]);
     gaps.sort((a, b) => a[0] - b[0]);
     let cur = WL.x0;
-    const stone = col(0xc9b892);
+    const stone = tinted(0xc9b892, SURF.stone);
     const piece = (a, b) => {
       if (b - a < 0.5) return;
       this.plain.box((a + b) / 2, (0.9 + SEA_Y - 1) / 2, SHORE_Z + 0.4, b - a, 0.9 - SEA_Y + 1, 0.8, stone);
@@ -198,7 +200,7 @@ export class Coast {
   buildHighway() {
     const P = this.path, hw = HWY.w / 2;
     const asphalt = this.city.b.asphalt, mark = this.city.b.marking, plain = this.plain;
-    const white = col(0xf2f2f2), yellow = col(0xf2c418), steel = col(0xb8bec4), concrete = col(0xcfcac0);
+    const white = col(0xf2f2f2), yellow = col(0xf2c418), steel = tinted(0xb8bec4, SURF.steel), concrete = col(0xcfcac0);
     const cx = (HWY.x0 + HWY.x1) / 2, cz = (HWY.z0 + HWY.z1) / 2;
     // Miter normals at each vertex (pointing to the left of travel).
     const n = P.length - 1;
@@ -224,7 +226,9 @@ export class Coast {
       const mx = (P[k][0] + P[k + 1][0]) / 2, mz = (P[k][1] + P[k + 1][1]) / 2;
       return Math.sign(segN[k][0] * (cx - mx) + segN[k][1] * (cz - mz)) || 1;
     };
-    strip(asphalt, -hw, hw, DECK_Y, col(0xffffff));
+    // uv = metres across and along the road, so the wheel tracks follow the bends (vSurf 1 = strip, seed > 20 = 3.5 m lanes)
+    asphalt.use(1, 24);
+    strip(asphalt, -hw, hw, DECK_Y, col(0xffffff), 0, n, [-hw, 0, hw, 0, hw, 10, -hw, 10]);
     // Solid lines: edges and either side of the median.
     for (const o of [-11.5, 11.5]) strip(mark, o - 0.08, o + 0.08, DECK_Y + 0.012, white, 0, n, [0, 0, 1, 0, 1, 1, 0, 1]);
     for (const o of [-0.95, 0.95]) strip(mark, o - 0.07, o + 0.07, DECK_Y + 0.012, yellow, 0, n, [0, 0, 1, 0, 1, 1, 0, 1]);
@@ -295,12 +299,14 @@ export class Coast {
 
   buildLinks() {
     const asphalt = this.city.b.asphalt, mark = this.city.b.marking, plain = this.plain;
-    const white = col(0xf2f2f2), yellow = col(0xf2c418), steel = col(0xb8bec4), concrete = col(0xcfcac0);
+    const white = col(0xf2f2f2), yellow = col(0xf2c418), steel = tinted(0xb8bec4, SURF.steel), concrete = col(0xcfcac0);
     for (const l of this.links) {
       const { x0, x1, z0, z1 } = l;
       const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, sx = x1 - x0, sz = z1 - z0;
       this.physics.addStaticBox(cx, DECK_Y - 1, cz, sx / 2, 1, sz / 2, SURFACES.asphalt);
-      this.topQuad(asphalt, [x0, DECK_Y, z0], [x1, DECK_Y, z0], [x1, DECK_Y, z1], [x0, DECK_Y, z1], col(0xffffff));
+      asphalt.use(1, 16);
+      const h = l.w / 2;
+      this.topQuad(asphalt, [x0, DECK_Y, z0], [x1, DECK_Y, z0], [x1, DECK_Y, z1], [x0, DECK_Y, z1], col(0xffffff), l.axis === 'z' ? [-h, 0, h, 0, h, 9, -h, 9] : [-h, 0, -h, 9, h, 9, h, 0]);
       plain.box(cx, DECK_Y - 0.4, cz, sx, 0.8, sz, concrete, { top: false });
       const alongZ = l.axis === 'z';
       const a0 = alongZ ? z0 : x0, a1 = alongZ ? z1 : x1, c = alongZ ? cx : cz, len = a1 - a0;
@@ -358,7 +364,7 @@ export class Coast {
   // ------------------------------------------------------------------
   buildPier() {
     const { x0, x1, z0, z1 } = PIER;
-    const wood = col(0xa57a52), dark = col(0x6b4a2f), rail = col(0xf2efe6);
+    const wood = tinted(0xa57a52, SURF.wood), dark = tinted(0x6b4a2f, SURF.wood), rail = tinted(0xf2efe6, SURF.wood);
     const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
     this.plain.box(cx, -0.3, cz, x1 - x0, 0.68, z1 - z0, wood);
     for (let z = z0 + 1; z < z1; z += 1.6) this.city.b.marking.flat(cx, 0.045, z, x1 - x0, 0.06, dark);
@@ -376,8 +382,8 @@ export class Coast {
     railRun(x0 + 0.2, z1 - 0.2, x1 - 0.2, z1 - 0.2);
     // Food stalls along the pier.
     for (const [z, c] of [[SHORE_Z + 14, 0xff5fa2], [SHORE_Z + 30, 0x3fc9d8], [SHORE_Z + 44, 0xf2c14e]]) {
-      this.plain.box(x0 + 2.4, 1.3, z, 3, 2.6, 4, col(c));
-      this.plain.box(x0 + 2.6, 2.75, z, 3.6, 0.2, 4.6, col(0xf8f6f0));
+      this.plain.box(x0 + 2.4, 1.3, z, 3, 2.6, 4, tinted(c, SURF.wood));
+      this.plain.box(x0 + 2.6, 2.75, z, 3.6, 0.2, 4.6, tinted(0xf8f6f0, SURF.wood));
       this.physics.addStaticBox(x0 + 2.4, 1.3, z, 1.5, 1.3, 2, SURFACES.concrete);
     }
     this.buildFerrisWheel();
@@ -460,7 +466,7 @@ export class Coast {
         city.containerStack(x, z, 0, 1 + Math.floor(this.rand() * 3));
       }
     }
-    const blue = col(0x2e6fa8), red = col(0xd94a3d);
+    const blue = tinted(0x2e6fa8, SURF.paint), red = tinted(0xd94a3d, SURF.paint);
     for (const cx of [320, 400]) {
       for (const sx of [-1, 1]) {
         for (const zz of [z1 - 18, z1 - 4]) {
@@ -470,20 +476,20 @@ export class Coast {
       }
       this.plain.box(cx, 29, z1 + 6, 3, 2.4, 60, red); // boom over the water
       this.plain.box(cx, 26.5, z1 - 11, 18, 2.4, 2, blue);
-      this.plain.box(cx, 32, z1 - 14, 6, 4, 6, col(0xf2efe6)); // machinery house
+      this.plain.box(cx, 32, z1 - 14, 6, 4, 6, tinted(0xf2efe6, SURF.corrugated)); // machinery house
     }
     // Cargo ship alongside the quay.
-    const sx0 = 290, sx1 = 440, sz = z1 + 16, hull = col(0x1f3f63);
+    const sx0 = 290, sx1 = 440, sz = z1 + 16, hull = tinted(0x1f3f63, SURF.paint);
     this.plain.box((sx0 + sx1) / 2, SEA_Y + 2.2, sz, sx1 - sx0, 7.5, 24, hull);
-    this.plain.box((sx0 + sx1) / 2, SEA_Y - 1.4, sz, sx1 - sx0 - 2, 0.6, 24.2, col(0xb03a2e));
-    this.plain.box(sx1 - 12, SEA_Y + 11, sz, 14, 10, 18, col(0xf2efe6));
-    this.plain.box(sx1 - 14, SEA_Y + 18, sz, 3, 6, 3, col(0xd94a3d));
+    this.plain.box((sx0 + sx1) / 2, SEA_Y - 1.4, sz, sx1 - sx0 - 2, 0.6, 24.2, tinted(0xb03a2e, SURF.paint));
+    this.plain.box(sx1 - 12, SEA_Y + 11, sz, 14, 10, 18, tinted(0xf2efe6, SURF.paint + FACADE.office), { cell: [2.4, 2.8], topSurf: SURF.paint });
+    this.plain.box(sx1 - 14, SEA_Y + 18, sz, 3, 6, 3, tinted(0xd94a3d, SURF.paint));
     this.physics.addStaticBox((sx0 + sx1) / 2, SEA_Y + 2.2, sz, (sx1 - sx0) / 2, 3.75, 12, SURFACES.concrete);
     const r = this.rand;
     for (let x = sx0 + 8; x < sx1 - 26; x += 12.6) {
       for (const o of [-6, -3.4, -0.8, 1.8, 4.4]) {
         const h = 1 + Math.floor(r() * 3);
-        for (let k = 0; k < h; k++) this.plain.box(x, SEA_Y + 6.2 + k * 2.6, sz + o, 12.2, 2.55, 2.45, col([0xc0392b, 0x2e6fa8, 0xe67e22, 0x16a085, 0xd4ac0d][Math.floor(r() * 5)]));
+        for (let k = 0; k < h; k++) this.plain.box(x, SEA_Y + 6.2 + k * 2.6, sz + o, 12.2, 2.55, 2.45, tinted([0xc0392b, 0x2e6fa8, 0xe67e22, 0x16a085, 0xd4ac0d][Math.floor(r() * 5)], SURF.corrugated));
       }
     }
   }
@@ -524,9 +530,9 @@ export class Coast {
     for (const x of [-200, 120, -420]) {
       const z = SHORE_Z - 16;
       if (blocked(x, z, 4)) continue;
-      this.plain.box(x, 3.2, z, 3.2, 2.2, 3.2, col(0xf26b5b));
-      this.plain.box(x, 4.5, z, 3.8, 0.3, 3.8, col(0xf8f6f0));
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) this.plain.box(x + sx * 1.3, 1.05, z + sz * 1.3, 0.2, 2.1, 0.2, col(0xf8f6f0));
+      this.plain.box(x, 3.2, z, 3.2, 2.2, 3.2, tinted(0xf26b5b, SURF.wood));
+      this.plain.box(x, 4.5, z, 3.8, 0.3, 3.8, tinted(0xf8f6f0, SURF.wood));
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) this.plain.box(x + sx * 1.3, 1.05, z + sz * 1.3, 0.2, 2.1, 0.2, tinted(0xf8f6f0, SURF.wood));
       this.physics.addStaticBox(x, 2.25, z, 1.6, 2.25, 1.6, SURFACES.concrete);
     }
   }
@@ -545,6 +551,37 @@ export class Coast {
     wall(WL.x0 - 1, WL.x0 + 1, SHORE_Z, WL.z1, false);
     wall(WL.x1 - 1, WL.x1 + 1, SHORE_Z, WL.z1, false);
     wall(WL.x0, WL.x1, WL.z1 - 1, WL.z1 + 1, false);
+  }
+
+  /**
+   * Low hills on the horizon inland, beyond the boundary wall: scenery only, out of reach, no colliders.
+   * One height field in three strips; the ground material puts rock on the steep faces and grass on the rest.
+   */
+  buildHills() {
+    const h2 = (x, z) => { const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453; return s - Math.floor(s); };
+    const vn = (x, z) => {
+      const i = Math.floor(x), j = Math.floor(z), f = x - i, g = z - j, u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g);
+      return (h2(i, j) * (1 - u) + h2(i + 1, j) * u) * (1 - v) + (h2(i, j + 1) * (1 - u) + h2(i + 1, j + 1) * u) * v;
+    };
+    const height = (x, z) => {
+      const out = Math.max(WL.x0 - x, x - WL.x1, WL.z0 - z) - 30; // metres beyond the wall
+      if (out <= 0) return -0.6;
+      const rise = Math.min(1, out / 260), sea = Math.min(1, Math.max(0, (EDGE - 60 - z) / 260));
+      const ridge = 1 - Math.abs(2 * vn(x / 170 + 5, z / 170 + 9) - 1), n = 0.5 * ridge + 0.3 * vn(x / 74, z / 74) + 0.14 * vn(x / 31, z / 31) + 0.06 * vn(x / 13, z / 13);
+      return -0.6 + 175 * rise * rise * (3 - 2 * rise) * sea * Math.max(0, n - 0.2);
+    };
+    const strip = (x0, x1, z0, z1) => {
+      const nx = Math.round((x1 - x0) / 15), nz = Math.round((z1 - z0) / 15);
+      const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0, nx, nz).rotateX(-Math.PI / 2).translate((x0 + x1) / 2, 0, (z0 + z1) / 2);
+      const p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) p.setY(i, height(p.getX(i), p.getZ(i)));
+      g.computeVertexNormals();
+      this.scene.add(new THREE.Mesh(g, this.land));
+    };
+    const R = 1350;
+    strip(-R, R, -R, WL.z0);
+    strip(-R, WL.x0, WL.z0, EDGE);
+    strip(WL.x1, R, WL.z0, EDGE);
   }
 
   /** Trees in the countryside around the city, clear of the roads, the forecourts and the walls. */

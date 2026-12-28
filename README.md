@@ -54,6 +54,7 @@ npm run test:garage           # garage, car swapping, nitro
 npm run test:damage-browser   # front / side crashes into a building: HUD, dents, cracks, a wheel coming off, repairs with before / after
 npm run test:traffic-browser  # everything together: traffic, peds, parked cars, buses, pursuit, mode switches
 npm run test:handling-browser # handling test area, skid marks, camera reaction, surfaces
+npm run test:graphics-browser # day / sunset / night / wet, lamps, tree detail levels, paint finishes, dirt, no shader errors
 npm run test:menus            # main menu, settings (saved), presets, key remapping, controller navigation, layouts
 npm run test:hud              # fuel bar and warnings, gear box, condition panel, HUD size, layouts
 npm run test:camera-hud       # chase camera framing, camera modes and distance, camera vs walls, speed panel, slide + near-miss cash, money
@@ -142,12 +143,24 @@ The city is a 10 × 10 grid of blocks (88 m pitch, about 900 m across) inside a 
 
 Outside the city: **Coral Beach** (sand surface: less grip, more rolling drag) with palms, umbrellas and lifeguard towers; the canal flowing across it into the sea; a **pier** with food stalls and a turning **Ferris wheel**; **Ironworks Port** with container stacks, ship-to-shore cranes and a moored cargo ship; the **Coast Highway** (three lanes each way, median barrier with gaps at the junctions, guard rails, lamps), joined to the ring road by four link roads, its south leg running over the water past a cable-stayed bridge at the canal mouth. A car that ends up in the canal or the sea is towed back to the nearest street after about a second. The minimap shows the district name.
 
-The look is a warm sunset: a shader sky with a low sun and clouds, warm sun and fill light, long shadows, warm fog. Buildings, sidewalks and signs are merged into one mesh per material per 2 × 2-block chunk, and trees, palms, lamps and benches are instanced per area, so whole chunks are skipped when they're off screen (also in the shadow pass). The camera's far plane follows the fog distance. Neon signs share one texture atlas and are drawn unlit.
+Buildings, sidewalks and ground are merged into one mesh per 2 × 2-block chunk (all solid surfaces share one material, see Graphics), and trees, palms, lamps and benches are instanced per area with a light version for the distance, so whole chunks are skipped when they're off screen (also in the shadow pass). The camera's far plane follows the fog distance. Neon signs share one texture atlas and are drawn unlit. The hills inland, beyond the boundary wall, are scenery: you can't reach them.
 
 **Activity limits, honestly:** the drift medal targets (800 / 1,800 / 3,200 points) are estimates from the scoring rate and the headless drift lab, not measured from real players. The speed-trap gold (510 km/h over three cameras) needs a car faster than the starter car. The browser test drives the player's car along each course with the AI driver (real physics), because the software-rendered test page runs at a few frames per second; it shortens Downtown Dash to one lap. AI rivals race through junctions where traffic keeps moving, so crashes can happen; a stuck rival is put back on the line after a few seconds.
 
 **Limits, honestly:** AI traffic uses the city grid and the Coast Highway loop, but not the four link roads, so cars never move between the two: the traffic pool follows the player instead (see Traffic AI). Pedestrians walk the city sidewalks, the beach promenade and the pier; the port and the countryside have nobody on foot. In the downtown spawn view the software-rendered test page draws about 480 calls and 0.75 M triangles (shadow pass included); real-GPU frame rates weren't measured here.
 
+
+## Graphics
+
+Everything solid uses physically based materials (`MeshStandardMaterial` / `MeshPhysicalMaterial`) under one light: a sun that becomes the moon at night, plus the sky as reflection map and soft fill.
+
+- **Time of day** (Settings > Graphics > Light and weather): *Changes* (a day takes 30 minutes; the game starts late in the afternoon), *Day*, *Sunset* or *Night*. At night the street lamps, windows, shop fronts, signs and headlights light the road. **Road surface**: *Auto* (damp at night), *Dry* or *Wet*. Both are looks only: grip and AI don't change.
+- **Surface library** (`src/gfx/Surfaces.js`): 20 tiling materials (concrete, brick, asphalt, rock, leather ...) generated at start-up in about 0.4 s into two texture arrays (colour + roughness; normal + cavity + metalness). No image files are downloaded. The city, ground and cars all read from it.
+- **World** (`src/gfx/WorldMaterial.js`): walls with four window styles, asphalt in several scales (grain, cracks, repairs, wheel tracks, oil, gutters, puddles), worn markings, triplanar rock on steep ground with grass on flat ground, wet sand at the shore, water.
+- **Cars** (`src/vehicle/CarSurface.js`): flakes under a clear coat, four paint finishes (garage: gloss, metallic, satin, matte), tyre tread, drilled discs, brake dust, heat-coloured exhaust tips, leather, fabric and grained plastic. Road grime gathers on sills, arches and flanks, soot at the exhaust, and chips and scratches go through primer to bare metal where the car is damaged.
+- **Lamps without lights** (`src/gfx/WorldLight.js`): hundreds of street lamps are baked into one light map read by every material, so night costs no extra lights.
+- **Quality presets** also set *Surface detail* (texture filtering; Low loads half-size textures and skips bumps, cracks and flakes) next to shadows, resolution and view distance.
+- **Cost**: the big surfaces are drawn near-to-far (`src/gfx/DrawOrder.js`) and shaders only read the layers that show. With software rendering at 1280 × 720 a street frame takes about 1.8 times as long as before the material upgrade on High (540 ms against 300 ms) and 1.6 times on Low, with slightly fewer draw calls (527 against 544). Loading takes about 3 to 4 s longer there, mostly shader compiling. None of this has been measured on a real graphics card.
 
 ## Architecture
 
@@ -157,6 +170,14 @@ src/
   core/Input.js           keyboard + gamepad
   physics/PhysicsWorld.js Rapier world, static collider helpers, surface registry
   vehicle/Vehicle.js      the vehicle dynamics controller (see below)
+  gfx/WorldLight.js       lighting shared by all materials: baked lamp map, headlights, haze towards the sun
+  gfx/Atmosphere.js       time of day: sun / moon, sky, reflection map, shadows, exposure, wetness
+  gfx/CarLights.js        lamp map baking, player beams, traffic light pools, contact shadows
+  gfx/Surfaces.js         the surface library (generated texture arrays)
+  gfx/DrawOrder.js        draws the big surfaces near-to-far, so hidden ground is never shaded
+  gfx/WorldMaterial.js    walls and windows, roads, markings, terrain, water
+  world/Foliage.js        tree and palm models (full and light) and their leaf / bark materials
+  vehicle/CarSurface.js   paint finishes, car materials, grime, soot, worn paint
   vehicle/TireModel.js    combined-slip normalized Pacejka tire curve
   vehicle/Drivetrain.js   engine torque curve, clutch, gearbox (auto/manual), engine braking
   vehicle/VehicleConfig.js all tuning values for a car
@@ -648,7 +669,7 @@ Every car is an original procedural model (no real-world brands, logos or bought
 - **Interior**: dashboard with lit gauges and a centre screen, door cards, centre console with gear lever, bucket or bench seats with headrests (rear seats where the car has them), pedals, and a steering wheel that turns with the steering. The cockpit camera sits in the driver's seat, under the headliner, with the pillars framing the view.
 - **Lights**: headlamps with reflector housings, projector or LED elements and a clear lens; daytime running lights; tail lamps that brighten when braking; a third brake light; reverse lights in reverse; amber turn signals front, rear and on the mirrors (also hazards). Number plates are blank.
 - **Wheels**: lathe-modelled tyres with sidewalls, shoulders and tread grooves (chunky all-terrain blocks on the SUV), rims with lips and shaped spokes (six-spoke, mesh, five-spoke, split ten-spoke forged, steel off-road), brake discs, calipers, lug nuts. They spin, steer and move with the suspension from the physics; the garage rim and finish options still work.
-- **Paint**: a coloured base under a glossy clear coat (mostly non-metallic, so colours stay rich; a fully metallic base over the reflection map washed light colours out toward white), glossy black trim, chrome and carbon, all reflecting a small sky-and-studio reflection map built once at start-up (car materials only, the city's shading is unchanged). Dirt still dulls the paint and the damage system still dents, scuffs and detaches panels.
+- **Paint and materials**: see Graphics above. Every part knows its rest position on the car (`aWear`), so flakes, grime and wear stay put when a panel dents, swings or falls off.
 
 | Car | Look |
 |---|---|

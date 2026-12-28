@@ -38,6 +38,7 @@
     "test:drift-limit-browser": "node tests/drift-limit-smoke.mjs",
     "test:presets-browser": "node tests/presets-smoke.mjs",
     "test:collision": "node tests/collision-test.mjs",
+    "test:graphics-browser": "node tests/graphics-smoke.mjs",
     "test:models": "node tests/car-models-smoke.mjs",
     "test:signals": "node tests/signals-test.mjs",
     "test:skills": "node tests/skills-test.mjs",

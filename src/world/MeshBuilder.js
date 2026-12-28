@@ -1,8 +1,12 @@
 import * as THREE from 'three';
 
+/** A colour made of a given surface (SURF.*, gfx/Surfaces.js): boxes drawn in it get that material. */
+export const tinted = (hex, surf) => Object.assign(new THREE.Color(hex), { surf });
+
 /**
  * Accumulates simple quads/boxes into one BufferGeometry (one draw call)
- * with vertex colors and world-scaled UVs.
+ * with vertex colors and world-scaled UVs. Each quad also says what it is made of (`surf`, a layer of the
+ * surface library plus an optional window pattern, see gfx/WorldMaterial.js) and carries a random seed.
  */
 export class MeshBuilder {
   constructor() {
@@ -11,26 +15,40 @@ export class MeshBuilder {
     this.uv = [];
     this.col = [];
     this.idx = [];
+    this.sf = [];
+    this.surf = 0; // material of the next quads
+    this.seed = 0; // per building: varies its windows and stains
+  }
+
+  /** Set the material (and seed) of the quads that follow. */
+  use(surf, seed = this.seed) {
+    this.surf = surf;
+    this.seed = seed;
+    return this;
   }
 
   /** Quad from 4 corners (counter-clockwise seen from the front). */
-  quad(a, b, c, d, n, uvs, color) {
+  quad(a, b, c, d, n, uvs, color, surf = color.surf ?? this.surf) {
     const base = this.pos.length / 3;
     for (const p of [a, b, c, d]) this.pos.push(p[0], p[1], p[2]);
     for (let i = 0; i < 4; i++) {
       this.nrm.push(n[0], n[1], n[2]);
       this.col.push(color.r, color.g, color.b);
+      this.sf.push(surf, this.seed);
     }
     this.uv.push(...uvs);
     this.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
 
   /**
-   * Axis-aligned box. opts: { uvScale: [u per m, v per m], top, bottom, sides, topColor, rotY }
+   * Axis-aligned box. opts: { uvScale: [u per m, v per m], top, bottom, sides, topColor, rotY, surf, topSurf,
+   * cell: [w, h] } (cell: the sides' uvs count whole window bays and floors of about that size)
    */
   box(cx, cy, cz, sx, sy, sz, color, opts = {}) {
     const hx = sx / 2, hy = sy / 2, hz = sz / 2;
     const [us, vs] = opts.uvScale || [1, 1];
+    const surf = opts.surf ?? color.surf ?? this.surf, cell = opts.cell;
+    const nu = (l) => (cell ? Math.max(1, Math.round(l / cell[0])) : l * us), nv = cell ? Math.max(1, Math.round(sy / cell[1])) : sy * vs;
     const rot = opts.rotY || 0;
     const cs = Math.cos(rot), sn = Math.sin(rot);
     const P = (x, y, z) => [cx + x * cs + z * sn, cy + y, cz - x * sn + z * cs];
@@ -39,25 +57,25 @@ export class MeshBuilder {
     if (sides) {
       // +z
       this.quad(P(-hx, -hy, hz), P(hx, -hy, hz), P(hx, hy, hz), P(-hx, hy, hz), N(0, 0, 1),
-        [0, 0, sx * us, 0, sx * us, sy * vs, 0, sy * vs], color);
+        [0, 0, nu(sx), 0, nu(sx), nv, 0, nv], color, surf);
       // -z
       this.quad(P(hx, -hy, -hz), P(-hx, -hy, -hz), P(-hx, hy, -hz), P(hx, hy, -hz), N(0, 0, -1),
-        [0, 0, sx * us, 0, sx * us, sy * vs, 0, sy * vs], color);
+        [0, 0, nu(sx), 0, nu(sx), nv, 0, nv], color, surf);
       // +x
       this.quad(P(hx, -hy, hz), P(hx, -hy, -hz), P(hx, hy, -hz), P(hx, hy, hz), N(1, 0, 0),
-        [0, 0, sz * us, 0, sz * us, sy * vs, 0, sy * vs], color);
+        [0, 0, nu(sz), 0, nu(sz), nv, 0, nv], color, surf);
       // -x
       this.quad(P(-hx, -hy, -hz), P(-hx, -hy, hz), P(-hx, hy, hz), P(-hx, hy, -hz), N(-1, 0, 0),
-        [0, 0, sz * us, 0, sz * us, sy * vs, 0, sy * vs], color);
+        [0, 0, nu(sz), 0, nu(sz), nv, 0, nv], color, surf);
     }
     if (opts.top !== false) {
       const tc = opts.topColor || color;
       (opts.topTo || this).quad(P(-hx, hy, hz), P(hx, hy, hz), P(hx, hy, -hz), P(-hx, hy, -hz), N(0, 1, 0),
-        [0, 0, sx * us, 0, sx * us, sz * us, 0, sz * us], tc);
+        [0, 0, sx * us, 0, sx * us, sz * us, 0, sz * us], tc, opts.topSurf ?? tc.surf ?? (surf & 31));
     }
     if (opts.bottom) {
       this.quad(P(-hx, -hy, -hz), P(hx, -hy, -hz), P(hx, -hy, hz), P(-hx, -hy, hz), N(0, -1, 0),
-        [0, 0, 1, 0, 1, 1, 0, 1], color);
+        [0, 0, 1, 0, 1, 1, 0, 1], color, surf & 31);
     }
   }
 
@@ -92,6 +110,7 @@ export class MeshBuilder {
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nrm, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.setAttribute('aSurf', new THREE.Float32BufferAttribute(this.sf, 2));
     g.setIndex(this.idx);
     g.computeBoundingSphere();
     return g;

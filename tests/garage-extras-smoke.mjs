@@ -55,6 +55,15 @@ check('choosing a rim finish recolours them', s.rim === '#c79a4a', s.rim);
 check('wheel choice is saved per car', (await G(() => JSON.parse(localStorage.getItem('project-cruise-settings-v1')).carWheels.starter.style)) === 'turbine');
 await page.screenshot({ path: `${out}/1-wheels.png` });
 
+// Paint finish by mouse, keyboard (Q) and controller (right stick press, below).
+const coat = () => G(() => { const g = window.__cruise.garage, v = g.visualFor(g.car.id); return { id: v.finish, rough: v.paint.roughness, coat: v.paint.clearcoat, on: document.querySelector('.g-coats .on')?.dataset.p, saved: (g.settings.get('carFinishes') || {})[g.car.id] }; });
+const f0 = await coat();
+await page.click('.g-coats [data-p="matte"]');
+const f1 = await coat();
+check('clicking Matte dulls the paint and saves it', f1.id === 'matte' && f1.on === 'matte' && f1.saved === 'matte' && f1.rough > f0.rough + 0.1 && f1.coat < 0.1, JSON.stringify([f0, f1]));
+await page.keyboard.press('KeyQ');
+check('Q cycles the paint finish', (await coat()).id === 'gloss' && (await gs()).id === 'starter', JSON.stringify(await coat()));
+
 // Keyboard: W / S wheels, E finish, ↑↓ paint, F favourite.
 await page.keyboard.press('KeyW');
 s = await gs();
@@ -113,6 +122,8 @@ check('controller D-pad ↓ cycles the rim finish', (await gs()).wheels.finish !
 const pp = (await gs()).paint;
 await tapPad(5); // RB paint
 check('controller RB changes the paint', (await gs()).paint !== pp);
+await tapPad(11); // right stick pressed: paint finish
+check('controller R3 cycles the paint finish', (await coat()).id === 'metallic', JSON.stringify(await coat()));
 await tapPad(3); // Y: favourite off
 check('controller Y toggles favourite', (await gs()).fav === 'false');
 await tapPad(15); // right
@@ -130,8 +141,8 @@ check('controller A drives the car, with the chosen wheels on it', drove.started
 // Reload: wheels still on the car.
 await page.reload();
 await page.waitForSelector('#btn-start:not([disabled])', { timeout: 60000 });
-const after = await G(() => ({ style: window.__cruise.carVisual.wheelStyle, rim: '#' + window.__cruise.carVisual.rimMat.color.getHexString(), favs: window.__cruise.settings.get('favorites') }));
-check('wheels and favourites survive a reload', after.style === before.style && after.rim === before.rim && after.favs.join() === ids[2], JSON.stringify(after));
+const after = await G(() => ({ style: window.__cruise.carVisual.wheelStyle, finish: window.__cruise.carVisual.finish, rim: '#' + window.__cruise.carVisual.rimMat.color.getHexString(), favs: window.__cruise.settings.get('favorites') }));
+check('wheels, paint finish and favourites survive a reload', after.finish === 'metallic' && after.style === before.style && after.rim === before.rim && after.favs.join() === ids[2], JSON.stringify(after));
 
 check('no console errors', errors.length === 0, errors.slice(0, 3).join(' | '));
 await browser.close();

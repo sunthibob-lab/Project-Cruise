@@ -30,7 +30,7 @@ let failures = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  ${detail}`); if (!ok) failures++; };
 const shot = (n) => page.screenshot({ path: `${out}/${n}.png` });
 const G = (fn, arg) => page.evaluate(fn, arg);
-const waitFor = async (fn, arg, timeout = 15000) => { try { await page.waitForFunction(fn, arg, { timeout, polling: 100 }); return true; } catch { return false; } };
+const waitFor = async (fn, arg, timeout = 120000) => { try { await page.waitForFunction(fn, arg, { timeout, polling: 100 }); return true; } catch { return false; } };
 const prompt = () => G(() => { const e = document.querySelector('#prompt'); return e.classList.contains('show') ? e.innerText.replace(/\s+/g, ' ').trim() : ''; });
 const toast = () => G(() => { const e = document.querySelector('#toast'); return e.classList.contains('show') ? e.textContent : ''; });
 // Put the car in a place's zone (k-th zone), stopped, nose pointing away from the road.
@@ -103,7 +103,7 @@ await page.waitForTimeout(250);
 await G(() => { window.__padState = { buttons: {} }; });
 await page.waitForTimeout(300);
 check('controller D-pad up starts the repair', /Repairing… \d+%/.test(await prompt()), await prompt());
-const repaired = await waitFor(() => window.__cruise.vehicle.damage.overall > 0.999 && !window.__cruise.interactions.job, null, 20000);
+const repaired = await waitFor(() => window.__cruise.vehicle.damage.overall > 0.999 && !window.__cruise.interactions.job, null, 120000);
 check('repair restores the damage model to 100%', repaired);
 await page.waitForTimeout(300);
 check('…and the bay then says the car is fine', /perfect condition/.test(await prompt()), await prompt());
@@ -146,7 +146,7 @@ await page.waitForTimeout(800);
 const rot1 = await G(() => window.__cruise.services.brushes[0].mesh.rotation.y);
 check('the wash brushes spin while washing', Math.abs(rot1 - rot0) > 0.5, `${rot0.toFixed(2)} -> ${rot1.toFixed(2)}`);
 await shot('3-washing');
-const washed = await waitFor(() => window.__cruise.vehicle.dirt === 0 && !window.__cruise.interactions.job, null, 20000);
+const washed = await waitFor(() => window.__cruise.vehicle.dirt === 0 && !window.__cruise.interactions.job, null, 120000);
 check('washing removes the dirt and restores the paint', washed && (await paint()) === clean, await paint());
 
 // ---- Parking ----

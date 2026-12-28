@@ -59,8 +59,9 @@ check('chosen colour is applied', s.color === 0xff7a1a, s.color.toString(16));
 const bodies0 = s.bodies;
 
 // ---- Nitro ----
-// Wait on game state, not wall-clock time: software-rendered machines can run at ~10 fps.
-const until = async (fn, ms) => { const t0 = Date.now(); let st = await state(); while (!fn(st) && Date.now() - t0 < ms) { await page.waitForTimeout(150); st = await state(); } return st; };
+// Wait on game state, with a limit in simulated milliseconds: software-rendered machines can run at 2-10 fps.
+const simMs = () => page.evaluate(() => (window.__cruise.simTime || 0) * 1000);
+const until = async (fn, ms) => { const t0 = await simMs(), w0 = Date.now(); let st = await state(); while (!fn(st) && (await simMs()) - t0 < ms && Date.now() - w0 < 240000) { await page.waitForTimeout(150); st = await state(); } return st; };
 await page.keyboard.down('KeyW');
 await until((st) => st.kmh > 20, 12000);
 const before = await state();

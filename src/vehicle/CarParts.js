@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { carSurface, finishLook } from './CarSurface.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 /**
@@ -11,20 +12,15 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 // ---------------------------------------------------------------------------
 //  Reflections
 // ---------------------------------------------------------------------------
-/**
- * Car paint: a coloured, mostly non-metallic base under a clear gloss coat (the coat carries the reflections).
- * A metallic base over a bright reflection map washed every colour out toward white.
- */
-export const PAINT = { roughness: 0.34, metalness: 0.12 };
-
-let carEnv = null;
+let carEnv = null, studioEnv = null;
 /**
  * Build the car reflection map once (a soft sky / horizon / ground gradient with a few
  * bright panels that give the paint its highlights). Only car materials use it, so the
  * rest of the city's shading is unchanged. Safe to call more than once.
  */
-export function initCarEnvironment(renderer) {
-  if (carEnv || !renderer) return carEnv;
+export function initCarEnvironment(renderer, worldEnv = null) {
+  if (worldEnv) carEnv = worldEnv;
+  if (studioEnv || !renderer) return carEnv;
   const scene = new THREE.Scene();
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(50, 32, 16),
@@ -51,7 +47,8 @@ export function initCarEnvironment(renderer) {
     scene.add(m);
   }
   const pmrem = new THREE.PMREMGenerator(renderer);
-  carEnv = pmrem.fromScene(scene, 0.03).texture;
+  studioEnv = pmrem.fromScene(scene, 0.03).texture;
+  carEnv ||= studioEnv;
   pmrem.dispose();
   scene.traverse((o) => {
     o.geometry?.dispose();
@@ -60,6 +57,8 @@ export function initCarEnvironment(renderer) {
   return carEnv;
 }
 export const carEnvironment = () => carEnv;
+/** Reflections for the garage: a studio with light panels, whatever the time of day outside. */
+export const studioEnvironment = () => studioEnv;
 
 // ---------------------------------------------------------------------------
 //  Textures
@@ -165,37 +164,42 @@ export function screenTexture() {
 // ---------------------------------------------------------------------------
 //  Materials
 // ---------------------------------------------------------------------------
-export function makeMaterials(color, design) {
-  const env = carEnv;
-  const phys = (o) => new THREE.MeshPhysicalMaterial({ envMap: env, ...o });
-  const std = (o) => new THREE.MeshStandardMaterial({ envMap: env, ...o });
+/** U: the car's shared surface uniforms (CarSurface.js). finish: a PAINT_FINISHES id. */
+export function makeMaterials(color, design, env, U, finish = 'metallic') {
+  env ||= carEnv;
+  const phys = (kind, o) => carSurface(new THREE.MeshPhysicalMaterial({ envMap: env, ...o }), kind, U);
+  const std = (kind, o) => carSurface(new THREE.MeshStandardMaterial({ envMap: env, ...o }), kind, U);
   const it = design.interior || {};
   const grilleMap = grilleTexture(design.grillePattern || 'honeycomb');
   if (grilleMap) grilleMap.repeat.set(14, 14);
+  const look = finishLook(finish);
   return {
-    paint: phys({ color, roughness: PAINT.roughness, metalness: PAINT.metalness, clearcoat: 1, clearcoatRoughness: 0.04, envMapIntensity: 1 }),
-    accent: phys({ color: design.accent ?? 0x16181d, roughness: 0.35, metalness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.1 }),
-    dark: std({ color: 0x17181b, roughness: 0.85, metalness: 0, envMapIntensity: 0.3 }), // textured black plastic
-    trim: std({ color: 0x0b0c0e, roughness: 0.28, metalness: 0.1, envMapIntensity: 0.9 }), // gloss black
-    chrome: std({ color: 0xf2f5f8, roughness: 0.08, metalness: 1, envMapIntensity: 1.3 }),
-    metal: std({ color: 0x9aa0a8, roughness: 0.35, metalness: 0.85 }),
-    carbon: std({ color: 0x1d1f23, roughness: 0.35, metalness: 0.4, envMapIntensity: 0.8 }),
-    glass: phys({ color: 0x0a121b, roughness: 0.03, metalness: 0, transparent: true, opacity: 0.62, envMapIntensity: 1.7, depthWrite: false }),
-    roofglass: phys({ color: 0x05080c, roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.8, envMapIntensity: 1.4 }),
-    lampBack: std({ color: 0x262a30, roughness: 0.12, metalness: 0.9, envMapIntensity: 1.2 }),
-    lens: phys({ color: 0xffffff, roughness: 0.02, metalness: 0, transparent: true, opacity: 0.18, envMapIntensity: 1.6, depthWrite: false }),
-    grille: std({ color: 0xffffff, map: grilleMap, roughness: 0.6, metalness: 0.3 }),
-    plate: std({ color: 0xe9e9e4, roughness: 0.6, metalness: 0 }),
-    jamb: phys({ color, roughness: 0.45, metalness: PAINT.metalness, envMapIntensity: 0.6, side: THREE.DoubleSide }), // painted metal inside the openings
-    card: std({ color: it.trim ?? 0x2a2b30, roughness: 0.85, envMap: null }), // inside of the doors
-    well: std({ color: 0x1b1d21, roughness: 0.75, metalness: 0.2, envMapIntensity: 0.4, side: THREE.DoubleSide }), // engine bay, boot
-    engine: std({ color: it.engine ?? 0xa32018, roughness: 0.45, metalness: 0.3 }),
-    under: std({ color: 0x4a4e55, roughness: 0.7, metalness: 0.5, envMapIntensity: 0.5 }), // underside of the lids
-    liner: std({ color: it.headliner ?? 0x8a8c90, roughness: 1, envMap: null }),
-    cabin: std({ color: it.trim ?? 0x2a2b30, roughness: 0.8, envMap: null }),
-    seat: std({ color: it.seat ?? 0x232428, roughness: 0.8, envMap: null }),
-    seatInsert: std({ color: it.insert ?? 0x34363c, roughness: 0.95, envMap: null }),
-    stitch: std({ color: it.stitch ?? 0x8a8d94, roughness: 0.7, envMap: null }),
+    paint: phys('paint', { color, roughness: look.roughness, metalness: look.metalness, clearcoat: look.coat, clearcoatRoughness: look.coatRough }),
+    accent: phys('paint', { color: design.accent ?? 0x16181d, roughness: 0.35, metalness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.1 }),
+    dark: std('plastic', { color: 0x1c1d20, roughness: 0.78, metalness: 0, envMapIntensity: 0.6 }), // textured black plastic
+    trim: std('gloss', { color: 0x0b0c0e, roughness: 0.22, metalness: 0, envMapIntensity: 0.9 }), // gloss black
+    chrome: std('chrome', { color: 0xdfe3e6, roughness: 0.1, metalness: 1 }),
+    metal: std('brushed', { color: 0x9aa0a8, roughness: 0.36, metalness: 0.95 }),
+    exhaust: std('exhaust', { color: 0xb8bcc0, roughness: 0.2, metalness: 1 }),
+    carbon: phys('carbon', { color: 0x24262a, roughness: 0.4, metalness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.08, envMapIntensity: 0.8 }),
+    glass: std('glass', { color: 0x0b1613, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.58, envMapIntensity: 1.25, depthWrite: false }), // faint green-grey tint
+    roofglass: std('glass', { color: 0x05080c, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.8, envMapIntensity: 1.2 }),
+    lampBack: std('chrome', { color: 0x3a3e44, roughness: 0.16, metalness: 0.9, envMapIntensity: 1.1 }),
+    lens: std('glass', { color: 0xffffff, roughness: 0.03, metalness: 0, transparent: true, opacity: 0.16, envMapIntensity: 1.3, depthWrite: false }),
+    grille: std('grille', { color: 0xffffff, map: grilleMap, roughness: 0.6, metalness: 0.3 }),
+    plate: std('gloss', { color: 0xe9e9e4, roughness: 0.6, metalness: 0 }),
+    jamb: std('paint', { color, roughness: 0.4, metalness: 0.1, envMapIntensity: 0.6, side: THREE.DoubleSide }), // painted metal inside the openings
+    card: std('soft', { color: it.trim ?? 0x2a2b30, roughness: 0.8, envMapIntensity: 0.4 }), // inside of the doors
+    well: std('plastic', { color: 0x1b1d21, roughness: 0.75, metalness: 0.2, envMapIntensity: 0.4, side: THREE.DoubleSide }), // engine bay, boot
+    engine: std('plastic', { color: it.engine ?? 0xa32018, roughness: 0.45, metalness: 0.3 }),
+    under: std('brushed', { color: 0x4a4e55, roughness: 0.6, metalness: 0.5, envMapIntensity: 0.5 }), // underside of the lids
+    liner: std('fabric', { color: it.headliner ?? 0x8a8c90, roughness: 1, envMapIntensity: 0.4 }),
+    cabin: std('soft', { color: it.trim ?? 0x2a2b30, roughness: 0.75, envMapIntensity: 0.4 }),
+    alu: std('brushed', { color: 0xa9adb1, roughness: 0.32, metalness: 1, envMapIntensity: 0.6 }), // brushed aluminium in the cabin
+    rubber: std('plastic', { color: 0x141517, roughness: 0.95, metalness: 0, envMapIntensity: 0.3 }), // mats, pedal pads
+    seat: std('leather', { color: it.seat ?? 0x232428, roughness: 0.75, envMapIntensity: 0.5 }),
+    seatInsert: std('fabric', { color: it.insert ?? 0x34363c, roughness: 0.95, envMapIntensity: 0.4 }),
+    stitch: std('fabric', { color: it.stitch ?? 0x8a8d94, roughness: 0.7, envMapIntensity: 0.4 }),
   };
 }
 

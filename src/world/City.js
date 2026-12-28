@@ -1,14 +1,14 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { MeshBuilder } from './MeshBuilder.js';
+import { MeshBuilder, tinted } from './MeshBuilder.js';
 import { SURFACES } from '../physics/PhysicsWorld.js';
-import { facadeTexture, asphaltTexture, grassTexture, concreteTexture } from './Textures.js';
+import { SURF, FACADE, worldMaterial, roadMaterial, markingMaterial, waterMaterial } from '../gfx/WorldMaterial.js';
+import { GFX } from '../gfx/WorldLight.js';
+import { foliageMaterial, treeGeometry, palmGeometry } from './Foliage.js';
 import { TrafficLights } from './TrafficLights.js';
 import { LANE_OFFSETS } from '../traffic/Route.js';
 import { RoadProps } from './RoadProps.js';
 import { computeLayBys, slabPieces, ParkedCars, BAY_DEPTH, SLOT_LEN, BAY_SLOTS } from './Parking.js';
 import { signMaterial, signUV, SIGN_NAMES } from './Signs.js';
-import { initCarEnvironment } from '../vehicle/CarParts.js';
 import { Coast } from './Coast.js';
 
 // ---- Layout ----
@@ -33,14 +33,25 @@ const pick = (r, arr) => arr[Math.floor(r() * arr.length)];
 // renderer can skip the ones behind the camera (frustum culling) instead of drawing the whole city.
 const CHUNK = 2 * PITCH;
 const NCHUNK = Math.ceil((2 * EDGE) / CHUNK);
-const CHUNK_KINDS = ['office', 'glass', 'resid', 'plain', 'sidewalk', 'grass', 'sign'];
+const CHUNK_KINDS = ['plain', 'sign']; // everything solid shares one material (gfx/WorldMaterial.js)
 const CW = CANAL_W / 2; // half width of the canal channel
 
+const SIGN_LIGHT = [0xff3d9a, 0x3df2ff, 0xffe03d, 0x5dff7a, 0xff8a3d, 0xb77dff].map(col); // same order as the sign colours
+const GRASS = 0x5f7f36;
 const SIDEWALK_COLOR = {
-  downtown: 0xd2d0cb, neon: 0xe4d2ab, canal: 0xd9c9a6, strand: 0xecd9ae, ironworks: 0xb9b5ac, heights: 0xd9d6cf, oldtown: 0xdccdb2,
+  downtown: 0xb4b2ad, neon: 0xb9ab92, canal: 0xb5a68c, strand: 0xc6b592, ironworks: 0x9f9b93, heights: 0xb6b3ac, oldtown: 0xb7a98f,
 };
 // Districts that line their sidewalks with palms (the others get round-canopy trees or nothing).
 const PALM_DISTRICTS = new Set(['downtown', 'neon', 'strand', 'oldtown']);
+
+/** Slatted wooden bench on steel feet. */
+function benchGeometry() {
+  const b = new MeshBuilder(), wood = tinted(0x7a5a3e, SURF.wood), steel = tinted(0x3a3f44, SURF.steel);
+  for (let k = 0; k < 4; k++) b.box(0, 0.43, -0.21 + k * 0.14, 2, 0.05, 0.11, wood);
+  for (let k = 0; k < 3; k++) b.box(0, 0.6 + k * 0.13, 0.3, 2, 0.1, 0.04, wood);
+  for (const s of [-0.8, 0.8]) { b.box(s, 0.2, 0, 0.07, 0.4, 0.5, steel); b.box(s, 0.5, 0.33, 0.06, 0.8, 0.05, steel); }
+  return b.build();
+}
 
 /** Procedurally builds the city: visuals (merged meshes per chunk) + static colliders. */
 export class City {
@@ -62,8 +73,11 @@ export class City {
     // ... and per-chunk builders for the buildings and sidewalks.
     this.chunks = new Map();
     this.cur = null; // chunk of the block being built
+    this.deco = rng(seed ^ 0x51f15e); // looks only: its own sequence, so the layout and colliders never depend on it
+    this.signSpots = []; // for the light the signs throw at night
     this.treePositions = [];
     this.palmPositions = [];
+    this.lods = [];
     this.lampPositions = [];
     this.benchPositions = [];
     this.blockTypes = {};
@@ -269,11 +283,11 @@ export class City {
   }
 
   /** Raised sidewalk/slab rectangle (top at CURB): visual + collider. */
-  slab(x0, x1, z0, z1, color = this.walkColor, surface = SURFACES.concrete, builder = this.cur.sidewalk) {
+  slab(x0, x1, z0, z1, color = this.walkColor, surface = SURFACES.concrete, surf = SURF.paving) {
     if (x1 - x0 < 0.01 || z1 - z0 < 0.01) return;
     const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, sx = x1 - x0, sz = z1 - z0;
     this.physics.addStaticBox(cx, CURB / 2 - 0.5, cz, sx / 2, 0.5 + CURB / 2, sz / 2, surface);
-    builder.box(cx, CURB / 2, cz, sx, CURB, sz, color, { uvScale: [0.5, 0.5] });
+    this.cur.plain.box(cx, CURB / 2, cz, sx, CURB, sz, color, { surf, topSurf: surf });
   }
 
   addLampsAround(cx, cz) {
@@ -310,11 +324,11 @@ export class City {
 
     if (type === 'plaza') {
       // Open plaza with a fountain and a single landmark tower.
-      B.plain.box(cx, CURB + 0.01, cz, inner, 0.02, inner, col(0xd8c8a8), { sides: false });
+      B.plain.box(cx, CURB + 0.01, cz, inner, 0.02, inner, tinted(0xb5a587, SURF.paving), { sides: false });
       this.addBuilding(cx + 18, cz - 18, 20, 20, 110, 'glass', col(0x7fc4d8), 'landmark');
-      B.plain.box(cx - 8, CURB + 0.4, cz + 8, 10, 0.8, 10, col(0xbdb6a8));
+      B.plain.box(cx - 8, CURB + 0.4, cz + 8, 10, 0.8, 10, tinted(0xbdb6a8, SURF.stone));
       this.b.water.box(cx - 8, CURB + 0.82, cz + 8, 8.6, 0.02, 8.6, col(0x4ab3d8), { sides: false });
-      B.plain.box(cx - 8, CURB + 2, cz + 8, 1, 3, 1, col(0xe8e0d0));
+      B.plain.box(cx - 8, CURB + 2, cz + 8, 1, 3, 1, tinted(0xe8e0d0, SURF.stone));
       this.physics.addStaticBox(cx - 8, CURB + 0.4, cz + 8, 5, 0.4, 5, SURFACES.concrete);
       for (let k = 0; k < 6; k++) this.palmPositions.push([cx - 25 + k * 6, cz + 25, 1 + r() * 0.3, CURB]);
       for (let k = -2; k <= 2; k++) this.benchPositions.push([cx - 8 + k * 3, cz + 16, 0]);
@@ -368,7 +382,7 @@ export class City {
     }
     if (type === 'residential') {
       for (let k = 0; k < 6; k++) this.treePositions.push([cx + (r() - 0.5) * inner * 0.4, cz + (r() - 0.5) * inner * 0.4, 0.9 + r() * 0.5]);
-      B.grass.box(cx, CURB + 0.01, cz, inner * 0.5, 0.02, inner * 0.5, col(0x7cbf5a), { sides: false, uvScale: [0.25, 0.25] });
+      B.plain.box(cx, CURB + 0.01, cz, inner * 0.5, 0.02, inner * 0.5, tinted(GRASS, SURF.grass), { sides: false });
     } else if (type === 'shops' || type === 'beachfront' || type === 'midrise') {
       // Courtyard: a few palms and a pool or a garden.
       if (type === 'beachfront') this.b.water.box(cx, CURB + 0.03, cz, 12, 0.02, 7, col(0x4fd0e8), { sides: false });
@@ -381,98 +395,156 @@ export class City {
 
   /**
    * One building: a collider box plus its visuals. style picks the shape; face is the street-facing
-   * direction [x, z] (used for shop signs, doors and balconies).
+   * direction [x, z] (used for shop signs, doors and balconies). The wall material, window pattern and roof
+   * fittings are picked from `deco`, so neighbours never match.
    */
   addBuilding(x, z, w, d, h, facade, tint, style, face = [0, 1]) {
     const base = CURB;
-    const B = this.cur;
-    const fb = facade === 'office' ? B.office : facade === 'glass' ? B.glass : facade === 'plain' ? B.plain : B.resid;
-    const uv = facade === 'resid' ? [1 / 3.5, 1 / 3.2] : [1 / 3.2, 1 / 3.6];
+    const P = this.cur.plain;
+    const r = this.rand, q = this.deco;
+    P.seed = q();
     const roofColor = tint.clone().multiplyScalar(0.7);
-    const r = this.rand;
     this.physics.addStaticBox(x, base + h / 2, z, w / 2, h / 2, d / 2, SURFACES.concrete, 0, 0.5);
-    const top = { uvScale: uv, topColor: roofColor, topTo: B.plain };
+    const roofC = col(pick(q, [0x6f6b66, 0x7d7a74, 0x565a5e, 0x8c857a]));
+    const roofS = pick(q, [SURF.roofing, SURF.roofing, SURF.gravel, SURF.concrete]);
+    const top = { topColor: roofC, topSurf: roofS };
+    /** Walls: a surface with windows of about `cell` metres. */
+    const walls = (surf, cell, color = tint) => ({ ...top, surf, cell, color });
+    const box = (y, bw, bh, bd, o) => P.box(x, y, z, bw, bh, bd, o.color, o);
+    const lobby = (hgt, color = 0x3a3d40, cell = 2.6) => P.box(x, base + hgt / 2, z, w + 0.4, hgt, d + 0.4, col(color), { top: false, surf: SURF.paint + FACADE.shop, cell: [cell, hgt] });
 
-    if (style === 'stepped') {
-      const h1 = h * 0.55, h2 = h * 0.3, h3 = h * 0.15;
-      fb.box(x, base + h1 / 2, z, w, h1, d, tint, top);
-      fb.box(x, base + h1 + h2 / 2, z, w * 0.75, h2, d * 0.75, tint, top);
-      fb.box(x, base + h1 + h2 + h3 / 2, z, w * 0.5, h3, d * 0.5, tint, top);
-      B.plain.box(x, base + h + 3, z, 0.3, 6, 0.3, col(0x888888));
-      B.plain.box(x, base + 2, z, w + 0.4, 4, d + 0.4, col(0x2c3e50), { top: false });
-    } else if (style === 'glasstower' || style === 'landmark') {
-      fb.box(x, base + h / 2, z, w, h, d, tint, top);
-      // Corner fins and a lit crown.
-      const fin = col(0xdfe8ee);
-      for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) B.plain.box(x + sx * w / 2, base + h / 2, z + sz * d / 2, 0.7, h, 0.7, fin, { top: false });
-      B.plain.box(x, base + h + 1.5, z, w * 0.8, 3, d * 0.8, tint.clone().multiplyScalar(0.8));
-      B.plain.box(x, base + 2.2, z, w + 0.5, 4.4, d + 0.5, col(0x23313f), { top: false }); // lobby
-      if (style === 'landmark') {
-        B.plain.box(x, base + h + 6, z, w * 0.45, 6, d * 0.45, col(0xe8eef2));
-        B.plain.box(x, base + h + 18, z, 0.5, 18, 0.5, col(0xd0d4d8));
+    if (style === 'stepped' || style === 'glasstower' || style === 'landmark') {
+      // Towers: glass curtain walls, or stone and concrete frames with set-back windows.
+      const kind = style === 'landmark' ? 0 : q();
+      const o = kind < 0.55 ? walls(SURF.steel + FACADE.curtain, [pick(q, [1.6, 2.2, 3]), 3.6])
+        : kind < 0.8 ? walls(SURF.stone + FACADE.office, [pick(q, [2.6, 3.2]), 3.6], col(pick(q, [0xc4b8a2, 0xa39c90, 0x8a6f5c, 0xd3cbbd])))
+          : walls(SURF.concrete + FACADE.office, [pick(q, [3.2, 4]), 3.6], col(pick(q, [0xa7a5a0, 0xc2beb6, 0x83868a])));
+      if (style === 'stepped') {
+        const h1 = h * 0.55, h2 = h * 0.3, h3 = h * 0.15;
+        box(base + h1 / 2, w, h1, d, o);
+        box(base + h1 + h2 / 2, w * 0.75, h2, d * 0.75, o);
+        box(base + h1 + h2 + h3 / 2, w * 0.5, h3, d * 0.5, o);
+        this.parapet(x, z, w, d, base + h1, roofC);
+        this.parapet(x, z, w * 0.75, d * 0.75, base + h1 + h2, roofC);
+        P.box(x, base + h + 3, z, 0.3, 6, 0.3, tinted(0x888888, SURF.steel));
+        this.roofKit(x, z, w * 0.5, d * 0.5, base + h, 1);
+      } else {
+        box(base + h / 2, w, h, d, o);
+        const fin = kind < 0.55 ? tinted(0xb4bcc2, SURF.steel) : Object.assign(o.color.clone(), { surf: SURF.stone });
+        for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) P.box(x + (sx * w) / 2, base + h / 2, z + (sz * d) / 2, 0.7, h, 0.7, fin, { top: false });
+        P.box(x, base + h + 1.5, z, w * 0.8, 3, d * 0.8, tint.clone().multiplyScalar(0.6), { surf: SURF.corrugated, topColor: roofC, topSurf: roofS });
+        this.parapet(x, z, w, d, base + h, roofC);
+        this.roofKit(x, z, w * 0.75, d * 0.75, base + h + 3, 2);
+        if (style === 'landmark') {
+          P.box(x, base + h + 6, z, w * 0.45, 6, d * 0.45, col(0xe8eef2), { surf: SURF.steel + FACADE.curtain, cell: [2.2, 3], topSurf: roofS });
+          P.box(x, base + h + 18, z, 0.5, 18, 0.5, tinted(0xd0d4d8, SURF.steel));
+        }
       }
+      lobby(4.4, 0x50555a, 3);
     } else if (style === 'neon') {
-      // Colourful shop: dark shop windows, an awning and a neon sign over the door.
-      fb.box(x, base + h / 2, z, w, h, d, tint, top);
-      B.plain.box(x, base + 1.6, z, w + 0.1, 3.2, d + 0.1, col(0x1d2733), { top: false });
-      const aw = col(pick(r, [0xe74c3c, 0x2e86c1, 0x27ae60, 0xf39c12, 0xff5fa2, 0x16a085]));
-      B.plain.box(x + face[0] * (w / 2 + 0.8), base + 3.4, z + face[1] * (d / 2 + 0.8), face[0] ? 1.6 : w * 0.9, 0.18, face[1] ? 1.6 : d * 0.9, aw);
-      B.plain.box(x, base + h + 0.4, z, w + 0.3, 0.8, d + 0.3, roofColor.clone().multiplyScalar(0.9));
+      // Colourful shop: lit shop windows, an awning and a neon sign over the door.
+      box(base + h / 2, w, h, d, walls(pick(q, [SURF.plaster, SURF.plaster, SURF.brick, SURF.wood]) + FACADE.sash, [pick(q, [2.4, 3]), 3.2]));
+      lobby(3.2, pick(q, [0x2a2d30, 0x4a3a2c, 0x7a7468]));
+      const aw = tinted(pick(r, [0xe74c3c, 0x2e86c1, 0x27ae60, 0xf39c12, 0xff5fa2, 0x16a085]), SURF.fabric);
+      P.box(x + face[0] * (w / 2 + 0.8), base + 3.4, z + face[1] * (d / 2 + 0.8), face[0] ? 1.6 : w * 0.9, 0.18, face[1] ? 1.6 : d * 0.9, aw);
+      P.box(x, base + h + 0.4, z, w + 0.3, 0.8, d + 0.3, roofColor.clone().multiplyScalar(0.9), { surf: SURF.concrete, ...top });
       const sw = Math.min((face[0] ? d : w) * 0.75, 9);
-      this.addSign(x + face[0] * (w / 2 + 0.12), base + 5.2, z + face[1] * (d / 2 + 0.12), face, sw, sw / 4, Math.floor(r() * SIGN_NAMES.length));
-      if (r() < 0.4) B.plain.box(x - face[1] * w * 0.2, base + h + 1.3, z + face[0] * d * 0.2, 2.6, 1.8, 2.6, col(0x8c8c8c)); // AC unit
+      this.addSign(x + face[0] * (w / 2 + 0.26), base + 5.2, z + face[1] * (d / 2 + 0.26), face, sw, sw / 4, Math.floor(r() * SIGN_NAMES.length));
+      if (r() < 0.4) this.acUnit(x - face[1] * w * 0.2, base + h + 0.8, z + face[0] * d * 0.2);
+      this.roofKit(x, z, w, d, base + h + 0.8, 1);
     } else if (style === 'hotel') {
       // Pastel beach hotel: white balcony bands every floor, a roof parapet and sometimes a roof sign.
-      fb.box(x, base + h / 2, z, w, h, d, tint, top);
-      const white = col(0xf8f6f0);
-      for (let y = 3.2; y < h - 1; y += 3.2) B.plain.box(x, base + y, z, w + 0.9, 0.2, d + 0.9, white);
-      B.plain.box(x, base + h + 0.5, z, w + 0.3, 1, d + 0.3, white, { top: false });
-      B.plain.box(x, base + 1.5, z, w + 0.1, 3, d + 0.1, col(0x2b4a5a), { top: false });
+      box(base + h / 2, w, h, d, walls(SURF.plaster + FACADE.office, [3, 3.2]));
+      const white = tinted(0xe6e2d8, SURF.plaster);
+      for (let y = 3.2; y < h - 1; y += 3.2) P.box(x, base + y, z, w + 0.9, 0.2, d + 0.9, white);
+      this.parapet(x, z, w + 0.3, d + 0.3, base + h, white, 1);
+      lobby(3, 0x6b7f86);
       if (r() < 0.35) {
         const sw = Math.min((face[0] ? d : w) * 0.8, 12);
         this.addSign(x + face[0] * (w / 2 - 1), base + h + 1.2 + sw / 8, z + face[1] * (d / 2 - 1), face, sw, sw / 4, Math.floor(r() * SIGN_NAMES.length));
       }
+      this.roofKit(x, z, w - 5, d - 5, base + h, 1);
     } else if (style === 'warehouse') {
-      // Corrugated shed with a sawtooth roof and roller doors to the street.
-      B.plain.box(x, base + h / 2, z, w, h, d, tint, { top: false });
+      // Corrugated or brick shed with a sawtooth roof and roller doors to the street.
+      const brick = q() < 0.35;
+      P.box(x, base + h / 2, z, w, h, d, brick ? col(0x8a5542) : tint, { top: false, surf: brick ? SURF.brick + FACADE.sash : SURF.corrugated, cell: brick ? [4, 4] : null });
       const along = w > d;
       const teeth = Math.max(2, Math.round((along ? w : d) / 7));
       const tl = (along ? w : d) / teeth;
+      roofColor.surf = SURF.corrugated;
       for (let k = 0; k < teeth; k++) {
         const o = -((along ? w : d) / 2) + tl * (k + 0.5);
-        B.plain.gable(x + (along ? o : 0), base + h, z + (along ? 0 : o), along ? d + 0.4 : w + 0.4, tl, 2.2, roofColor, along ? Math.PI / 2 : 0);
+        P.gable(x + (along ? o : 0), base + h, z + (along ? 0 : o), along ? d + 0.4 : w + 0.4, tl, 2.2, roofColor, along ? Math.PI / 2 : 0);
       }
-      B.plain.box(x, base + h - 0.05, z, w, 0.1, d, roofColor, { sides: false });
+      P.box(x, base + h - 0.05, z, w, 0.1, d, roofColor, { sides: false });
       const doorW = Math.min(6, (face[0] ? d : w) * 0.3);
       for (const o of [-1, 1]) {
         const off = o * (face[0] ? d : w) * 0.22;
-        B.plain.box(x + face[0] * (w / 2 + 0.05) - face[1] * 0 + (face[1] ? off : 0), base + 2.4, z + face[1] * (d / 2 + 0.05) + (face[0] ? off : 0),
-          face[0] ? 0.12 : doorW, 4.8, face[1] ? 0.12 : doorW, col(0x55595e));
+        P.box(x + face[0] * (w / 2 + 0.05) + (face[1] ? off : 0), base + 2.4, z + face[1] * (d / 2 + 0.05) + (face[0] ? off : 0),
+          face[0] ? 0.12 : doorW, 4.8, face[1] ? 0.12 : doorW, col(pick(q, [0x6a7076, 0x7d3b30, 0x35546b, 0x9aa09c])), { surf: SURF.paint + FACADE.roller });
       }
     } else if (style === 'house') {
-      fb.box(x, base + h / 2, z, w, h, d, tint, { uvScale: uv, top: false });
-      const roofC = col(pick(r, [0x8e3b2f, 0x5b5b66, 0x6d4c3d, 0x3f5d73, 0xb5523b]));
+      box(base + h / 2, w, h, d, { ...walls(pick(q, [SURF.plaster, SURF.wood, SURF.brick]) + FACADE.sash, [2.8, 3]), top: false });
+      const tile = tinted(pick(r, [0x8e3b2f, 0x5b5b66, 0x6d4c3d, 0x3f5d73, 0xb5523b]), SURF.tiles);
       const rot = w > d ? 0 : Math.PI / 2;
       const [rw, rd] = w > d ? [w + 0.8, d + 0.8] : [d + 0.8, w + 0.8];
-      B.plain.gable(x, base + h, z, rw, rd, 2.6, roofC, rot);
-      B.plain.box(x, base + h - 0.05, z, w, 0.1, d, roofC, { sides: false });
+      P.gable(x, base + h, z, rw, rd, 2.6, tile, rot);
+      P.box(x, base + h - 0.05, z, w, 0.1, d, tile, { sides: false });
+      P.box(x + w * 0.22, base + h + 1.9, z + d * 0.18, 0.7, 2.2, 0.7, tinted(0x8a5a48, SURF.brick)); // chimney
     } else if (style === 'canalhouse') {
       // Tall narrow house with a steep gable facing the canal.
-      fb.box(x, base + h / 2, z, w, h, d, tint, { uvScale: uv, top: false });
-      const roofC = col(pick(r, [0x3f3f48, 0x7a3b2f, 0x2f4f5a]));
-      B.plain.gable(x, base + h, z, w + 0.4, d + 0.4, 4.2, roofC, 0);
-      B.plain.box(x, base + h - 0.05, z, w, 0.1, d, roofC, { sides: false });
-      B.plain.box(x, base + 0.9, z, w + 0.08, 1.8, d + 0.08, col(0xf2efe6), { top: false });
+      box(base + h / 2, w, h, d, { ...walls(pick(q, [SURF.plaster, SURF.brick, SURF.brick]) + FACADE.sash, [2.2, 3.1]), top: false });
+      const tile = tinted(pick(r, [0x3f3f48, 0x7a3b2f, 0x2f4f5a]), SURF.tiles);
+      P.gable(x, base + h, z, w + 0.4, d + 0.4, 4.2, tile, 0);
+      P.box(x, base + h - 0.05, z, w, 0.1, d, tile, { sides: false });
+      P.box(x, base + 0.6, z, w + 0.08, 1.2, d + 0.08, tinted(0xb9b2a4, SURF.stone), { top: false });
     } else {
-      fb.box(x, base + h / 2, z, w, h, d, tint, top);
-      B.plain.box(x, base + h + 0.3, z, w + 0.3, 0.6, d + 0.3, roofColor, { top: true });
-      B.plain.box(x, base + 1.6, z, w + 0.1, 3.2, d + 0.1, col(0x3a2f2a), { top: false });
-      if (r() < 0.5) B.plain.box(x + w * 0.2, base + h + 1.5, z, 3, 2.4, 3, col(0x8c8c8c)); // AC unit
+      // Mid-rise: brick, concrete or plaster over a row of shop fronts.
+      const kind = q();
+      const o = kind < 0.45 ? walls(SURF.brick + FACADE.sash, [pick(q, [2.6, 3.2]), 3.2], col(pick(q, [0x9c5a44, 0x7f4a3b, 0xb58463, 0xb9a78c, 0x6d4a44])))
+        : kind < 0.65 ? walls(SURF.concrete + FACADE.office, [3.4, 3.4], col(pick(q, [0xb0aca4, 0x8f9091, 0xc9c1b2])))
+          : walls(SURF.plaster + (facade === 'office' ? FACADE.office : FACADE.sash), [3, 3.2]);
+      box(base + h / 2, w, h, d, o);
+      P.box(x, base + h + 0.3, z, w + 0.3, 0.6, d + 0.3, o.color.clone().multiplyScalar(0.75), { surf: o.surf & 31, ...top });
+      lobby(3.2, pick(q, [0x2a2d30, 0x5a4a3a, 0x6f6a60]));
+      if (r() < 0.5) this.acUnit(x + w * 0.2, base + h + 0.6, z);
+      this.roofKit(x, z, w, d, base + h + 0.6, 1);
       if (r() < 0.3) {
         const sw = Math.min((face[0] ? d : w) * 0.6, 7);
-        this.addSign(x + face[0] * (w / 2 + 0.12), base + 4.6, z + face[1] * (d / 2 + 0.12), face, sw, sw / 4, Math.floor(r() * SIGN_NAMES.length));
+        this.addSign(x + face[0] * (w / 2 + 0.26), base + 4.6, z + face[1] * (d / 2 + 0.26), face, sw, sw / 4, Math.floor(r() * SIGN_NAMES.length));
       }
     }
+    P.seed = 0;
+  }
+
+  /** Low wall around a flat roof. */
+  parapet(x, z, w, d, y, color, h = 0.9) {
+    const P = this.cur.plain, t = 0.25;
+    for (const s of [-1, 1]) {
+      P.box(x, y + h / 2, z + s * (d / 2 - t / 2), w, h, t, color, { surf: color.surf ?? SURF.concrete });
+      P.box(x + s * (w / 2 - t / 2), y + h / 2, z, t, h, d - 2 * t, color, { surf: color.surf ?? SURF.concrete });
+    }
+  }
+
+  acUnit(x, y, z, s = 1) {
+    const P = this.cur.plain;
+    P.box(x, y + 0.75 * s, z, 2.4 * s, 1.5 * s, 1.8 * s, tinted(0xa9adaf, SURF.corrugated), { topSurf: SURF.steel });
+    P.box(x, y + 1.56 * s, z, 1.3 * s, 0.14 * s, 1.3 * s, tinted(0x2c2f32, SURF.steel));
+  }
+
+  /** Things on a flat roof: stair head, plant, ducts, vents, solar panels, a water tank. Looks only. */
+  roofKit(x, z, w, d, y, amount = 1) {
+    const P = this.cur.plain, q = this.deco;
+    if (w < 6 || d < 6) return;
+    const at = () => [x + (q() - 0.5) * (w - 4.5), z + (q() - 0.5) * (d - 4.5)];
+    const [sx, sz] = [x + (w / 2 - 2.6) * (q() < 0.5 ? -1 : 1), z + (d / 2 - 2.6) * (q() < 0.5 ? -1 : 1)];
+    P.box(sx, y + 1.2, sz, 2.6, 2.4, 3, tinted(0x9a958c, SURF.concrete), { topSurf: SURF.roofing });
+    for (let k = 0; k < amount + 1; k++) if (q() < 0.75) this.acUnit(...((p) => [p[0], y, p[1]])(at()), 0.7 + q() * 0.6);
+    const [dx, dz] = at();
+    if (q() < 0.6) P.box(dx, y + 0.45, dz, q() < 0.5 ? w * 0.35 : 0.6, 0.5, 0.6, tinted(0xb6babd, SURF.steel));
+    for (let k = 0; k < 3; k++) { const [vx, vz] = at(); P.box(vx, y + 0.45, vz, 0.35, 0.9, 0.35, tinted(0x85898c, SURF.steel)); }
+    if (q() < 0.3) for (let k = 0; k < 4; k++) P.box(x - w * 0.2 + k * 1.3, y + 0.5, z + d * 0.18, 1.15, 0.08, 2.2, tinted(0x0c1730, SURF.steel));
+    else if (q() < 0.3) { const [tx, tz] = at(); P.box(tx, y + 2.6, tz, 2.2, 2.2, 2.2, tinted(0x7a5a40, SURF.wood)); for (const a of [-1, 1]) for (const b of [-1, 1]) P.box(tx + a * 0.9, y + 0.75, tz + b * 0.9, 0.14, 1.5, 0.14, tinted(0x55585c, SURF.steel)); }
   }
 
   /** A neon sign quad on a facade facing `face`, centred at (x, y, z). */
@@ -483,8 +555,9 @@ export class City {
     const [u0, v0, u1, v1] = signUV(k);
     const P = (a, b) => [x + rx * a, y + b, z + rz * a];
     this.cur.sign.quad(P(-hw, -hh), P(hw, -hh), P(hw, hh), P(-hw, hh), [nx, 0, nz], [u0, v0, u1, v0, u1, v1, u0, v1], col(0xffffff));
+    this.signSpots.push({ x: x + nx * 3, z: z + nz * 3, color: SIGN_LIGHT[k % SIGN_LIGHT.length] });
     // Dark backing board so the sign reads as a box from the side.
-    this.cur.plain.box(x - nx * 0.1, y, z - nz * 0.1, nx ? 0.18 : w + 0.2, h + 0.2, nz ? 0.18 : w + 0.2, col(0x1a1420));
+    this.cur.plain.box(x - nx * 0.1, y, z - nz * 0.1, nx ? 0.18 : w + 0.2, h + 0.2, nz ? 0.18 : w + 0.2, tinted(0x1a1420, SURF.paint));
   }
 
   /** A stack of shipping containers (one collider per stack). */
@@ -496,7 +569,7 @@ export class City {
       const px = x + o * sn, pz = z + o * cs; // two rows side by side
       for (let k = 0; k < levels; k++) {
         const c = col(pick(r, [0xc0392b, 0x2e6fa8, 0xe67e22, 0x16a085, 0x8e44ad, 0xd4ac0d, 0x7f8c8d]));
-        this.cur.plain.box(px, CURB + H / 2 + k * H, pz, L, H - 0.05, Wd, c, { rotY: rot });
+        this.cur.plain.box(px, CURB + H / 2 + k * H, pz, L, H - 0.05, Wd, c, { rotY: rot, surf: SURF.corrugated });
       }
     }
     this.physics.addStaticBox(x, CURB + (levels * H) / 2, z, L / 2, (levels * H) / 2, Wd + 0.1, SURFACES.concrete, rot, 0.5);
@@ -505,17 +578,17 @@ export class City {
   /** Container yard: a concrete apron with container stacks and a gantry crane. */
   buildYard(cx, cz) {
     const h = BLOCK / 2;
-    this.slab(cx - h, cx + h, cz - h, cz + h, col(0xbfbab0));
+    this.slab(cx - h, cx + h, cz - h, cz + h, col(0xbfbab0), SURFACES.concrete, SURF.concrete);
     this.addLampsAround(cx, cz);
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b += 2) this.containerStack(cx + a * 18, cz + b * 9, 0, 1 + Math.floor(this.rand() * 3));
     // Gantry crane over the stacks.
-    const yel = col(0xf2b51d);
+    const yel = tinted(0xf2b51d, SURF.paint);
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       this.cur.plain.box(cx + sx * 26, CURB + 9, cz + sz * 15, 1.2, 18, 1.2, yel);
       this.physics.addStaticBox(cx + sx * 26, CURB + 9, cz + sz * 15, 0.6, 9, 0.6, SURFACES.concrete);
     }
     for (const sz of [-1, 1]) this.cur.plain.box(cx, CURB + 18.6, cz + sz * 15, 54, 1.4, 1.4, yel);
-    this.cur.plain.box(cx + 6, CURB + 19.6, cz, 4, 2, 32, col(0xd9a514));
+    this.cur.plain.box(cx + 6, CURB + 19.6, cz, 4, 2, 32, tinted(0xd9a514, SURF.paint));
   }
 
   /**
@@ -535,7 +608,7 @@ export class City {
     this.slab(c0, c1, zw1, z1);
     this.addLampsAround(cx, cz);
     const B = this.cur, r = this.rand;
-    const stone = col(0xb7a88f), dark = col(0x141a1f);
+    const stone = tinted(0xb7a88f, SURF.stone), dark = col(0x141a1f);
     // Channel walls (visual; the slab colliders already form the walls), water and the culvert mouths.
     const depth = CANAL_DEPTH + CURB;
     for (const x of [c0, c1]) B.plain.box(x + (x === c0 ? 0.15 : -0.15), CURB - depth / 2, cz, 0.3, depth, zw1 - zw0, stone, { top: false });
@@ -545,7 +618,7 @@ export class City {
     }
     this.b.water.box(CANAL_X, SEA_Y, cz, CANAL_W, 0.02, zw1 - zw0, col(0x2f8fa8), { sides: false });
     // Railings: posts + rail visuals, one collider per run.
-    const rail = col(0x2f4f5a);
+    const rail = tinted(0x2f4f5a, SURF.paint);
     const railRun = (ax, az, bx, bz) => {
       const len = Math.hypot(bx - ax, bz - az), alongX = Math.abs(bx - ax) > Math.abs(bz - az);
       const mx = (ax + bx) / 2, mz = (az + bz) / 2;
@@ -566,8 +639,8 @@ export class City {
       if (r() < 0.3) continue;
       const bz = cz + (k ? 12 : -14) + (r() - 0.5) * 6, bx = (k ? c1 - 3.2 : c0 + 3.2);
       const hull = col(pick(r, [0xf2f2f2, 0x2e6fa8, 0xc0392b, 0x16a085]));
-      this.b.water.box(bx, SEA_Y + 0.35, bz, 2.6, 0.7, 9, hull);
-      B.plain.box(bx, SEA_Y + 1.0, bz + 1, 1.8, 0.7, 3, col(0xf4efe4));
+      B.plain.box(bx, SEA_Y + 0.35, bz, 2.6, 0.7, 9, Object.assign(hull, { surf: SURF.paint }), { topSurf: SURF.wood });
+      B.plain.box(bx, SEA_Y + 1.0, bz + 1, 1.8, 0.7, 3, tinted(0xf4efe4, SURF.paint));
     }
     // Canal houses along the street side of each promenade.
     const tints = [0xe2493b, 0x2fb3a8, 0xf2c14e, 0xf27aa8, 0x3f8fd8, 0xf4e3c1, 0x8f6bd6, 0x6fbf73];
@@ -598,10 +671,10 @@ export class City {
     this.slab(cx - half, cx - half + SIDEWALK, cz - half + SIDEWALK, cz + half - SIDEWALK);
     this.slab(cx + half - SIDEWALK, cx + half, cz - half + SIDEWALK, cz + half - SIDEWALK);
     p.addStaticBox(cx, CURB / 2 - 0.5, cz, inner / 2, 0.5 + CURB / 2, inner / 2, SURFACES.grass);
-    B.grass.box(cx, CURB / 2, cz, inner, CURB, inner, col(0x76b852), { uvScale: [0.25, 0.25] });
+    B.plain.box(cx, CURB / 2, cz, inner, CURB, inner, tinted(GRASS, SURF.grass));
     // Paths crossing the park
-    B.plain.box(cx, CURB + 0.01, cz, inner, 0.02, 3, col(0xd8c49a), { sides: false });
-    B.plain.box(cx, CURB + 0.01, cz, 3, 0.02, inner, col(0xd8c49a), { sides: false });
+    B.plain.box(cx, CURB + 0.01, cz, inner, 0.02, 3, tinted(0x9c8a68, SURF.gravel), { sides: false });
+    B.plain.box(cx, CURB + 0.01, cz, 3, 0.02, inner, tinted(0x9c8a68, SURF.gravel), { sides: false });
     // Pond
     this.b.water.box(cx + 15, CURB + 0.02, cz + 15, 16, 0.02, 12, col(0x3d9fc8), { sides: false });
     // Trees
@@ -658,7 +731,7 @@ export class City {
     }
     // Dirt patch (lower grip)
     p.addStaticBox(cx - 18, -0.49, cz - 22, 12, 0.5, 8, SURFACES.dirt);
-    plain.box(cx - 18, 0.006, cz - 22, 24, 0.012, 16, col(0xa77b4f), { sides: false });
+    plain.box(cx - 18, 0.006, cz - 22, 24, 0.012, 16, tinted(0x8f6c49, SURF.dirt), { sides: false });
     // Low concrete barriers around part of the lot
     for (let k = -3; k <= 3; k++) {
       plain.box(cx + k * 9, 0.4, cz + 33, 8, 0.8, 0.6, col(0xcfcfcf));
@@ -670,8 +743,9 @@ export class City {
    * Instanced props split into one InstancedMesh per map area, each with its own bounding sphere, so
    * the renderer (and the shadow pass) can skip the groups that are off screen.
    * parts: [{ geo, mat, shadow, color(item, k) }]; place(item, dummy) sets the instance transform.
+   * farParts: a lighter version of the same thing, drawn instead when the area is far away (see updateLod).
    */
-  instanced(items, parts, place) {
+  instanced(items, parts, place, farParts = null) {
     const groups = new Map();
     for (const it of items) {
       const key = Math.floor((it[0] + 2000) / CHUNK) * 1000 + Math.floor((it[1] + 2000) / CHUNK);
@@ -680,7 +754,8 @@ export class City {
     }
     const dummy = new THREE.Object3D();
     for (const list of groups.values()) {
-      const meshes = parts.map((pt) => {
+      const all = farParts ? [...parts, ...farParts] : parts;
+      const meshes = all.map((pt) => {
         const m = new THREE.InstancedMesh(pt.geo, pt.mat, list.length);
         m.castShadow = !!pt.shadow;
         m.receiveShadow = !!pt.receive;
@@ -691,11 +766,12 @@ export class City {
         dummy.updateMatrix();
         meshes.forEach((m, pi) => {
           m.setMatrixAt(k, dummy.matrix);
-          const c = parts[pi].color?.(it, k);
+          const c = all[pi].color?.(it, k);
           if (c) m.setColorAt(k, c);
         });
       });
       for (const m of meshes) { m.computeBoundingSphere(); this.scene.add(m); }
+      if (farParts) this.lods.push({ c: meshes[0].boundingSphere.center, r: meshes[0].boundingSphere.radius, near: meshes.slice(0, parts.length), far: meshes.slice(parts.length) });
     }
   }
 
@@ -703,89 +779,64 @@ export class City {
     const p = this.physics;
     const r = this.rand;
     // ---- Trees ----
-    const greens = [0x4f9d3a, 0x5fae45, 0x3f8a3a, 0x6cbf4f, 0x7a9e3a].map(col);
+    const greens = [0x3d5a22, 0x486628, 0x334f20, 0x55702c, 0x5f6a2a].map(col);
     this.treePositions.forEach((t, i) => { t.rot = r() * Math.PI * 2; t.c = greens[i % greens.length]; });
-    this.instanced(this.treePositions, [
-      { geo: new THREE.CylinderGeometry(0.18, 0.25, 2.4, 6).translate(0, 1.2, 0), mat: new THREE.MeshStandardMaterial({ color: 0x6b4a2f, roughness: 1 }), shadow: true },
-      { geo: new THREE.IcosahedronGeometry(1.8, 0).translate(0, 3.6, 0), mat: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }), shadow: true, receive: true, color: (t) => t.c },
-    ], (t, d) => { d.position.set(t[0], t[3] ? 0 : CURB, t[1]); d.rotation.set(0, t.rot, 0); d.scale.setScalar(t[2]); });
+    const plant = (geo, bark, crown) => [
+      { geo: geo.trunk, mat: bark, shadow: true, receive: true },
+      { geo: geo.crown, mat: crown, shadow: true, receive: true, color: (t) => t.c },
+    ];
+    const bark = foliageMaterial('bark', { color: 0x5d4a38 }), leaf = foliageMaterial('leaf');
+    this.instanced(this.treePositions, plant(treeGeometry(), bark, leaf),
+      (t, d) => { d.position.set(t[0], t[3] ? 0 : CURB, t[1]); d.rotation.set(0, t.rot, 0); d.scale.setScalar(t[2]); }, plant(treeGeometry(true), bark, leaf));
     for (const [x, z, s, ground] of this.treePositions) {
       const y = ground ? 0 : CURB;
       p.addStaticCylinder(x, y + 1.2 * s, z, 1.2 * s, 0.22 * s, SURFACES.default);
     }
 
     // ---- Palms (city sidewalks, the beach and the promenades) ----
-    const trunkGeo = new THREE.CylinderGeometry(0.15, 0.27, 7.2, 6, 5).translate(0, 3.6, 0);
-    const tp = trunkGeo.attributes.position;
-    for (let k = 0; k < tp.count; k++) { const y = tp.getY(k); tp.setX(k, tp.getX(k) + 0.012 * y * y); } // gentle lean
-    trunkGeo.computeVertexNormals();
-    const leaves = [];
-    for (let k = 0; k < 7; k++) {
-      const leaf = new THREE.BoxGeometry(0.7, 0.05, 3.4).translate(0, 0, 1.7).rotateX(0.35 + (k % 2) * 0.25).rotateY((k / 7) * Math.PI * 2);
-      leaves.push(leaf.translate(0.012 * 7.2 * 7.2, 7.2, 0));
-    }
-    const palmGreens = [0x3f9a3c, 0x52ad40, 0x2f8a46, 0x67b84a].map(col);
+    const palmGreens = [0x47682a, 0x587a30, 0x3c5f2c, 0x688235].map(col);
     this.palmPositions.forEach((t, i) => { t.rot = r() * Math.PI * 2; t.c = palmGreens[i % palmGreens.length]; });
-    this.instanced(this.palmPositions, [
-      { geo: trunkGeo, mat: new THREE.MeshStandardMaterial({ color: 0x8a6a48, roughness: 1, flatShading: true }), shadow: true },
-      { geo: mergeGeometries(leaves), mat: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, flatShading: true }), shadow: true, color: (t) => t.c },
-    ], (t, d) => { d.position.set(t[0], t[3], t[1]); d.rotation.set(0, t.rot, 0); d.scale.setScalar(t[2]); });
+    const palmBark = foliageMaterial('bark', { color: 0x83705a, rings: true }), frond = foliageMaterial('frond');
+    this.instanced(this.palmPositions, plant(palmGeometry(), palmBark, frond),
+      (t, d) => { d.position.set(t[0], t[3], t[1]); d.rotation.set(0, t.rot, 0); d.scale.setScalar(t[2]); }, plant(palmGeometry(true), palmBark, frond));
     for (const [x, z, s, y] of this.palmPositions) p.addStaticCylinder(x, y + 2 * s, z, 2 * s, 0.26 * s, SURFACES.default);
 
     // ---- Street lamps ----
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x3d434a, roughness: 0.6, metalness: 0.4 });
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x4a5057, roughness: 0.48, metalness: 0.7 });
     this.instanced(this.lampPositions, [
-      { geo: new THREE.CylinderGeometry(0.08, 0.11, 6, 6).translate(0, 3, 0), mat: poleMat, shadow: true },
+      { geo: new THREE.CylinderGeometry(0.07, 0.11, 6, 10).translate(0, 3, 0), mat: poleMat, shadow: true },
       { geo: new THREE.BoxGeometry(0.08, 0.08, 1.6).translate(0, 5.9, 0.75), mat: poleMat },
-      { geo: new THREE.BoxGeometry(0.35, 0.12, 0.6).translate(0, 5.85, 1.5), mat: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffd9a0, emissiveIntensity: 0.6 }) },
+      { geo: new THREE.BoxGeometry(0.35, 0.12, 0.6).translate(0, 5.85, 1.5), mat: (this.lampGlow = new THREE.MeshStandardMaterial({ color: 0xd8d8d0, roughness: 0.3, emissive: 0xffc98a, emissiveIntensity: 0.1 })) },
     ], (t, d) => { d.position.set(t[0], t[3] ?? CURB, t[1]); d.rotation.set(0, t[2] + Math.PI, 0); d.scale.setScalar(1); });
     for (const [x, z, , y = CURB] of this.lampPositions) p.addStaticCylinder(x, y + 3, z, 3, 0.12, SURFACES.default);
 
     // ---- Benches ----
     this.instanced(this.benchPositions, [
-      { geo: new THREE.BoxGeometry(2, 0.45, 0.6).translate(0, 0.22, 0), mat: new THREE.MeshStandardMaterial({ color: 0x8a5a3c }) },
+      { geo: benchGeometry(), mat: worldMaterial(), shadow: true, receive: true },
     ], (t, d) => { d.position.set(t[0], CURB, t[1]); d.rotation.set(0, t[2], 0); d.scale.setScalar(1); });
   }
 
   buildMeshes() {
-    const officeTex = facadeTexture('office');
-    const residTex = facadeTexture('resid');
-    const concrete = concreteTexture();
-    const grass = grassTexture();
-    const asphalt = asphaltTexture();
-    const mk = (builder, mat, { shadow = true, receive = true } = {}) => {
+    const mk = (builder, mat, shadow = true) => {
       if (!builder.idx.length) return null;
       const mesh = new THREE.Mesh(builder.build(), mat);
       mesh.castShadow = shadow;
-      mesh.receiveShadow = receive;
+      mesh.receiveShadow = true;
       this.scene.add(mesh);
       return mesh;
     };
-    const mats = {
-      office: new THREE.MeshStandardMaterial({ map: officeTex, vertexColors: true, roughness: 0.6, metalness: 0.1 }),
-      glass: new THREE.MeshStandardMaterial({ map: officeTex, vertexColors: true, roughness: 0.22, metalness: 0.45, envMap: initCarEnvironment(null) ?? null, envMapIntensity: 0.9 }),
-      resid: new THREE.MeshStandardMaterial({ map: residTex, vertexColors: true, roughness: 0.85 }),
-      plain: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true }),
-      sidewalk: new THREE.MeshStandardMaterial({ map: concrete, vertexColors: true, roughness: 0.95 }),
-      grass: new THREE.MeshStandardMaterial({ map: grass, vertexColors: true, roughness: 1 }),
-      sign: signMaterial(),
-    };
-    this.materials = mats;
-    const noShadow = new Set(['sidewalk', 'grass', 'sign']);
+    const mats = (this.materials = { plain: worldMaterial(), sign: signMaterial() });
     this.chunkMeshes = [];
     for (const c of this.chunks.values()) {
       for (const k of CHUNK_KINDS) {
-        const m = mk(c[k], mats[k], { shadow: !noShadow.has(k) });
+        const m = mk(c[k], mats[k], k !== 'sign');
         if (m) this.chunkMeshes.push(m);
       }
     }
     mk(this.b.plain, mats.plain);
-    mk(this.b.asphalt, new THREE.MeshStandardMaterial({ map: asphalt, vertexColors: true, roughness: 0.92, color: 0x9a9da3 }), { shadow: false });
-    mk(this.b.water, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.12, metalness: 0.35 }), { shadow: false });
-    const markMat = new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-    });
-    mk(this.b.marking, markMat, { shadow: false });
+    mk(this.b.asphalt, roadMaterial(), false);
+    mk(this.b.water, waterMaterial({ vertexColors: true }), false);
+    mk(this.b.marking, markingMaterial({ polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), false);
   }
 
   /** Spawn point: right-hand lane of the road through the city centre, heading north (-z). */
@@ -795,7 +846,22 @@ export class City {
     return { position: new THREE.Vector3(x, 0.8, z), yaw: 0 };
   }
 
+  /** Per frame, with the camera: swap planted areas between their full and light versions. */
+  updateLod(camera) {
+    const p = camera.position;
+    for (const l of this.lods) {
+      const near = Math.hypot(p.x - l.c.x, p.z - l.c.z) - l.r < 75;
+      if (near === l.isNear) continue;
+      l.isNear = near;
+      for (const m of l.near) m.visible = near;
+      for (const m of l.far) m.visible = !near;
+    }
+  }
+
   update(dt) {
+    const night = GFX.uNight.value;
+    this.lampGlow.emissiveIntensity = 0.05 + 7 * night;
+    this.materials.sign.color.setScalar(0.72 + 0.5 * night);
     this.trafficLights.update(dt);
     this.coast?.update?.(dt);
   }

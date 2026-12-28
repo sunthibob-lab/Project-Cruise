@@ -1,3 +1,4 @@
+import { DrawOrder } from '../gfx/DrawOrder.js';
 import { repairSummary, partLabel, PANEL_NAMES } from '../vehicle/Damage.js';
 import { snapshot, carCamera, RepairCompare } from '../ui/RepairCompare.js';
 import * as THREE from 'three';
@@ -37,6 +38,10 @@ import { Navigator } from '../nav/Navigator.js';
 import { buildBaseMap } from '../ui/MapRender.js';
 import { Minimap } from '../ui/Minimap.js';
 import { MapScreen } from '../ui/MapScreen.js';
+import { Atmosphere } from '../gfx/Atmosphere.js';
+import { CarLights, bakeCityLights } from '../gfx/CarLights.js';
+import { buildSurfaces, setSurfaceDetail } from '../gfx/Surfaces.js';
+import { withoutWorldLight } from '../gfx/WorldLight.js';
 import { Services } from '../world/Services.js';
 import { Interactions } from '../world/Interactions.js';
 import { EventManager } from '../game/EventManager.js';
@@ -45,54 +50,6 @@ import { KINDS } from '../world/Places.js';
 
 const MAX_STEPS_PER_FRAME = 8;
 const TRAFFIC_DENSITY = { off: 0, light: 16, normal: 30, heavy: 48 };
-
-/**
- * Sunset sky dome: a warm gradient, a glowing sun and soft procedural clouds lit from below.
- * Everything is computed in the shader, so it costs one draw call and no textures.
- */
-function makeSky(sunDir) {
-  const geo = new THREE.SphereGeometry(1500, 32, 16);
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-    uniforms: {
-      top: { value: new THREE.Color(0x2d3f8c) },
-      mid: { value: new THREE.Color(0xd9789a) },
-      horizon: { value: new THREE.Color(0xffc98a) },
-      ground: { value: new THREE.Color(0xe7a27c) },
-      sunDir: { value: sunDir.clone().normalize() },
-      sunColor: { value: new THREE.Color(0xfff0c0) },
-    },
-    vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-    fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 horizon; uniform vec3 ground; uniform vec3 sunDir; uniform vec3 sunColor;
-      varying vec3 vDir;
-      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
-      float fbm(vec2 p){ float v = 0.0, a = 0.5; for (int k = 0; k < 4; k++){ v += a * noise(p); p *= 2.03; a *= 0.5; } return v; }
-      void main(){
-        vec3 d = normalize(vDir);
-        float h = d.y;
-        vec3 c = h > 0.0
-          ? (h < 0.25 ? mix(horizon, mid, h / 0.25) : mix(mid, top, pow(min(1.0, (h - 0.25) / 0.75), 0.6)))
-          : mix(horizon, ground, min(1.0, -h * 5.0));
-        float sd = max(0.0, dot(d, normalize(sunDir)));
-        c += sunColor * (pow(sd, 900.0) * 3.0 + pow(sd, 40.0) * 0.45 + pow(sd, 6.0) * 0.18);
-        if (h > 0.0) {
-          vec2 uv = d.xz / (h + 0.12) * 1.6;
-          float n = fbm(uv + vec2(3.1, 1.7));
-          float cl = smoothstep(0.5, 0.78, n) * smoothstep(0.0, 0.12, h) * (1.0 - smoothstep(0.55, 0.9, h));
-          vec3 cloud = mix(vec3(1.0, 0.62, 0.55), vec3(1.0, 0.86, 0.7), pow(sd, 3.0));
-          c = mix(c, cloud, cl * 0.75);
-        }
-        gl_FragColor = vec4(c, 1.0);
-      }`,
-  });
-  const sky = new THREE.Mesh(geo, mat);
-  sky.frustumCulled = false;
-  return sky;
-}
 
 export class Game {
   constructor(canvas, uiRoot) {
@@ -114,34 +71,23 @@ export class Game {
     // ---- Renderer ----
     const r = (this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' }));
     r.outputColorSpace = THREE.SRGBColorSpace;
-    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMapping = THREE.NeutralToneMapping; // keeps paint, signs and markings their true colour (filmic curves greyed them)
     r.toneMappingExposure = 1.05;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
 
-    initCarEnvironment(r); // reflection map for the car paint, glass and chrome
     this.signals = new TurnSignals();
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.Fog(0xf0b48e, 220, 1100);
-    this.sunOffset = new THREE.Vector3(-115, 80, 90); // low evening sun from the south-west: long warm shadows
-    this.sky = makeSky(this.sunOffset);
-    this.scene.add(this.sky);
+    this.atmosphere = new Atmosphere(r, this.scene); // sky, sun or moon, haze, reflections, time of day
+    this.sun = this.atmosphere.sun;
+    initCarEnvironment(r, this.atmosphere.envMap); // the cars reflect the same sky
 
     this.camera = new THREE.PerspectiveCamera(68, 1, 0.08, 2000);
 
-    const hemi = new THREE.HemisphereLight(0xffd8c0, 0x7a7088, 1.3);
-    this.scene.add(hemi);
-    const sun = (this.sun = new THREE.DirectionalLight(0xffc690, 2.9));
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    const sc = sun.shadow.camera;
-    sc.left = -70; sc.right = 70; sc.top = 70; sc.bottom = -70; sc.near = 10; sc.far = 320;
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.04;
-    this.scene.add(sun, sun.target);
-
     // ---- Physics + world ----
+    setSurfaceDetail(this.settings.get('surfaceDetail'));
+    buildSurfaces(this.settings.get('surfaceDetail') === 'low' ? 256 : 512); // the material library, before anything uses it
     this.physics = await PhysicsWorld.create();
     const before = new Set(this.scene.children);
     this.city = new City(this.scene, this.physics);
@@ -157,6 +103,8 @@ export class Game {
     this.debris = new Debris(this.scene, this.physics);
     this.debris.onThud = (k, p) => this.audio.thud(k, p.distanceTo(this.vehicle.position));
     this.services = new Services(this.scene, this.physics, PLACES);
+    bakeCityLights(this.city, PLACES);
+    this.carLights = new CarLights(this.scene);
     this.spawn = this.city.spawnPoint();
     // Career (owned cars, upgrades) before the first car is built: its upgrades are part of the physics.
     this.career = new Career({ selected: this.settings.get('car') });
@@ -194,6 +142,7 @@ export class Game {
 
     // ---- Systems ----
     this.cameraRig = new CameraRig(this.camera, this.physics);
+    this.drawOrder = new DrawOrder(this.scene); // the world is built: draw it near-to-far
     this.input = new Input();
     this.audio = new EngineAudio();
     this.hud = new HUD(this.ui, this.settings, this.vehicle.cfg.redlineRpm);
@@ -290,7 +239,7 @@ export class Game {
     boostBtn.addEventListener('pointerdown', setUiBoost(true));
     for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) boostBtn.addEventListener(ev, setUiBoost(false));
     this.settings.onChange((k, v, all) => {
-      if (['car', 'carColors', 'carWheels', 'favorites', 'parked'].includes(k)) return;
+      if (['car', 'carColors', 'carWheels', 'carFinishes', 'favorites', 'parked'].includes(k)) return;
       this.applySettings(all);
     });
     this.traffic.onHorn = (dist) => this.audio.horn(dist);
@@ -391,7 +340,7 @@ export class Game {
     if (this.fuelStates[cfg.id] !== undefined) v.fuel.litres = Math.min(v.fuel.cfg.tank, this.fuelStates[cfg.id]);
     v.damage.onImpact((ev) => this.onPlayerImpact(ev));
     this.lastLevel = v.damage.level.key;
-    this.carVisual = new CarVisual(v, color);
+    this.carVisual = new CarVisual(v, color, null, { finish: (this.settings.get('carFinishes') || {})[cfg.id] });
     const wh = (this.settings.get('carWheels') || {})[cfg.id];
     if (wh) this.carVisual.setWheels(wh.style, wh.finish);
     v.dirt = this.dirtStates[cfg.id] ?? 0;
@@ -602,6 +551,9 @@ export class Game {
       this.sun.shadow.map?.dispose();
       this.sun.shadow.map = null; // rebuilt at the new size on the next render
     }
+    setSurfaceDetail(s.surfaceDetail);
+    this.atmosphere.setMode(s.timeOfDay ?? 'cycle');
+    this.atmosphere.setWetness(s.wetRoads ?? 'auto');
     const vd = s.viewDistance ?? 1;
     this.scene.fog.near = 220 * vd;
     this.scene.fog.far = 1100 * vd;
@@ -610,7 +562,7 @@ export class Game {
     if (this.camera.far !== far) {
       this.camera.far = far;
       this.camera.updateProjectionMatrix();
-      this.sky.scale.setScalar((far * 0.92) / 1500);
+      this.atmosphere.sky.scale.setScalar((far * 0.92) / 1500);
     }
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * s.renderScale);
     this.audio.setVolume(s.volume, s.volumeEngine ?? 1, s.volumeEffects ?? 1);
@@ -816,7 +768,7 @@ export class Game {
     if (this.paused) this.interactions.render(null);
     if (this.garage.isOpen) {
       this.screenFX.update(frameDt, 0, 0, false);
-      this.garage.render(this.renderer, frameDt);
+      withoutWorldLight(() => this.garage.render(this.renderer, frameDt));
       return;
     }
     const alpha = this.paused ? 1 : this.accumulator / this.physics.dt;
@@ -826,6 +778,7 @@ export class Game {
     v0.indicator = this.signals.state;
     this.carVisual.update(alpha, frameDt);
     this.trafficRenderer.update(this.traffic.cars, alpha, frameDt);
+    this.carLights.update({ visual: this.carVisual, vehicle: this.vehicle }, this.traffic.cars, alpha);
     this.events.render(alpha, frameDt);
     this.peds.render(this.vehicle.position);
     const titleView = !this.started || (this.menu.current === 'title');
@@ -839,12 +792,9 @@ export class Game {
       }
       this.cameraRig.update(frameDt, this.vehicle, this.carVisual);
     }
-    this.sky.position.copy(this.camera.position); // the sky dome follows the camera, so it also works far from the city
-
-    // Shadow camera follows the car.
-    const p = this.carVisual.group.position;
-    this.sun.target.position.copy(p);
-    this.sun.position.copy(p).add(this.sunOffset);
+    this.city.updateLod(this.camera);
+    this.drawOrder.update(this.camera);
+    this.atmosphere.update(frameDt, this.camera, this.carVisual.group.position, !this.paused);
 
     this.hud.update(frameDt, this.vehicle, this.cameraRig.label, this.fps);
     if (this.started && !titleView) this.updateSkills(frameDt);

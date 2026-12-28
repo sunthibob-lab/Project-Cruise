@@ -61,6 +61,7 @@ function car(base, over) {
 // ---------------------------------------------------------------------------
 const STARTER = car(SPORT_COUPE, {
   id: 'starter',
+  finish: 'gloss', // stock paint finish (looks only)
   // Handling: gentle understeer, predictable and easy to catch; slides are short-lived (front drive).
   steerAuthority: 1.0,
   driftHoldAngle: 0.22,
@@ -163,6 +164,7 @@ const STREET = car(SPORT_COUPE, {
 // ---------------------------------------------------------------------------
 const MUSCLE = car(SPORT_COUPE, {
   id: 'muscle',
+  finish: 'gloss', // stock paint finish (looks only)
   // Handling: heavy nose and slow, deliberate steering; the rear (huge torque, wide tires) breaks away
   // progressively and the car holds long power slides.
   steerAuthority: 0.95,
@@ -368,6 +370,7 @@ const SUV = car(SPORT_COUPE, {
 // ---------------------------------------------------------------------------
 const HATCH = car(SPORT_COUPE, {
   id: 'hatch',
+  finish: 'gloss', // stock paint finish (looks only)
   // Handling: nimble and safe; a short wheelbase makes it quick to turn and easy to park.
   steerAuthority: 1.02,
   driftHoldAngle: 0.22,
@@ -550,6 +553,7 @@ const HYPER = car(SPORT_COUPE, {
 // ---------------------------------------------------------------------------
 const PICKUP = car(SPORT_COUPE, {
   id: 'pickup',
+  finish: 'gloss', // stock paint finish (looks only)
   // Handling: heavy and soft, body roll, lazy steering; at home on dirt and grass.
   steerAuthority: 0.95,
   driftHoldAngle: 0.26,

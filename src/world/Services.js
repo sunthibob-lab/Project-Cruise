@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SURF, FACADE, worldMaterial, markingMaterial } from '../gfx/WorldMaterial.js';
 import { MeshBuilder } from './MeshBuilder.js';
 import { SURFACES } from '../physics/PhysicsWorld.js';
 import { EDGE, PAD_DEPTH, PAD_LENGTH } from './Places.js';
@@ -42,7 +43,7 @@ export class Services {
   box(p, builder, u, v, y, su, sv, sy, color, solid = true, opts = {}) {
     const c = this.W(p, u, v);
     const s = this.S(p, su, sv);
-    builder.box(c.x, y, c.z, s.sx, sy, s.sz, col(color), opts);
+    builder.box(c.x, y, c.z, s.sx, sy, s.sz, col(color), { surf: SURF.paint, ...opts });
     if (solid) this.physics.addStaticBox(c.x, y, c.z, s.sx / 2, sy / 2, s.sz / 2, SURFACES.concrete);
   }
 
@@ -67,14 +68,14 @@ export class Services {
     const c = this.W(p, 0, PAD_DEPTH / 2);
     const s = this.S(p, PAD_LENGTH, PAD_DEPTH);
     this.physics.addStaticBox(c.x, PAD_TOP - 0.5, c.z, s.sx / 2, 0.5, s.sz / 2, SURFACES.asphalt);
-    this.b.pad.box(c.x, PAD_TOP / 2, c.z, s.sx, PAD_TOP, s.sz, col(0x8d9096), { uvScale: [0.25, 0.25] });
+    this.b.pad.box(c.x, PAD_TOP / 2, c.z, s.sx, PAD_TOP, s.sz, col(0x74777c), { uvScale: [0.25, 0.25] });
     // Kerb lines along the sides of the driveway.
     this.mark(p, -PAD_LENGTH / 2 + 0.3, PAD_DEPTH / 2, 0.25, PAD_DEPTH, 0xf2f2f2);
     this.mark(p, PAD_LENGTH / 2 - 0.3, PAD_DEPTH / 2, 0.25, PAD_DEPTH, 0xf2f2f2);
     // Low wall around the back and sides (so you can't drive out across the grass by accident).
-    this.box(p, this.b.plain, 0, PAD_DEPTH - 0.3, 0.45, PAD_LENGTH, 0.6, 0.9, 0xb9bcc2);
-    this.box(p, this.b.plain, -PAD_LENGTH / 2 + 0.3, PAD_DEPTH / 2 + 9, 0.45, 0.6, PAD_DEPTH - 18, 0.9, 0xb9bcc2);
-    this.box(p, this.b.plain, PAD_LENGTH / 2 - 0.3, PAD_DEPTH / 2 + 9, 0.45, 0.6, PAD_DEPTH - 18, 0.9, 0xb9bcc2);
+    this.box(p, this.b.plain, 0, PAD_DEPTH - 0.3, 0.45, PAD_LENGTH, 0.6, 0.9, 0xb9bcc2, true, { surf: SURF.concrete });
+    this.box(p, this.b.plain, -PAD_LENGTH / 2 + 0.3, PAD_DEPTH / 2 + 9, 0.45, 0.6, PAD_DEPTH - 18, 0.9, 0xb9bcc2, true, { surf: SURF.concrete });
+    this.box(p, this.b.plain, PAD_LENGTH / 2 - 0.3, PAD_DEPTH / 2 + 9, 0.45, 0.6, PAD_DEPTH - 18, 0.9, 0xb9bcc2, true, { surf: SURF.concrete });
     this[p.kind](p);
     this.sign(p);
   }
@@ -95,8 +96,8 @@ export class Services {
     }
     for (const u of [-8.5, 0, 8.5]) this.zone(p, 'fuel', u, 16, 2.6, 5.5);
     // Kiosk at the back.
-    this.box(p, B, -6, 30.5, 1.8, 16, 5, 3.6, 0xeceef1);
-    this.box(p, this.b.glass, -6, 27.95, 1.6, 12, 0.1, 2.2, 0x3a5a7a, false);
+    this.box(p, B, -6, 30.5, 1.8, 16, 5, 3.6, 0xeceef1, true, { surf: SURF.plaster });
+    this.box(p, this.b.glass, -6, 27.95, 1.6, 12, 0.1, 2.2, 0x3a5a7a, false, { surf: SURF.paint + FACADE.shop, cell: [2, 2.2] });
     this.box(p, B, -6, 30.5, 3.8, 16.6, 5.6, 0.4, 0xff8a1f, false);
     // Entry arrows.
     for (const u of [-8.5, 8.5]) this.mark(p, u, 4, 0.5, 3, 0xffffff);
@@ -106,13 +107,13 @@ export class Services {
     const B = this.b.plain;
     const wall = 0x6f7a8c, trim = 0x4f8dff;
     // Workshop: open door facing the road, walls and roof.
-    this.box(p, B, 0, 33.4, 3, 30, 0.8, 6, wall);
-    this.box(p, B, -14.6, 27.5, 3, 0.8, 12, 6, wall);
-    this.box(p, B, 14.6, 27.5, 3, 0.8, 12, 6, wall);
-    this.box(p, B, -10.5, 21.9, 3, 8.2, 0.8, 6, wall);
-    this.box(p, B, 10.5, 21.9, 3, 8.2, 0.8, 6, wall);
+    this.box(p, B, 0, 33.4, 3, 30, 0.8, 6, wall, true, { surf: SURF.corrugated });
+    this.box(p, B, -14.6, 27.5, 3, 0.8, 12, 6, wall, true, { surf: SURF.corrugated });
+    this.box(p, B, 14.6, 27.5, 3, 0.8, 12, 6, wall, true, { surf: SURF.corrugated });
+    this.box(p, B, -10.5, 21.9, 3, 8.2, 0.8, 6, wall, true, { surf: SURF.corrugated });
+    this.box(p, B, 10.5, 21.9, 3, 8.2, 0.8, 6, wall, true, { surf: SURF.corrugated });
     this.box(p, B, 0, 21.9, 5.25, 12.8, 0.8, 1.5, trim); // door header
-    this.box(p, B, 0, 27.5, 6.25, 30.4, 12.6, 0.5, 0x3d4656, false, { bottom: true });
+    this.box(p, B, 0, 27.5, 6.25, 30.4, 12.6, 0.5, 0x3d4656, false, { bottom: true, surf: SURF.roofing });
     // Service bay: yellow and black edge lines into the workshop, a lift plate inside.
     this.mark(p, -3.4, 18, 0.35, 16, 0xf2c418);
     this.mark(p, 3.4, 18, 0.35, 16, 0xf2c418);
@@ -168,14 +169,14 @@ export class Services {
       this.box(p, this.b.plain, u, v0 + depth + 0.5, 0.08, 1.8, 0.25, 0.16, 0xf2c418, false);
     }
     this.mark(p, 0, 10, 12, 0.3, 0xffffff);
-    this.box(p, this.b.plain, 0, 31, 0.6, 34, 3, 1.2, 0x7cbf5a, true); // planter at the back
+    this.box(p, this.b.plain, 0, 31, 0.6, 34, 3, 1.2, 0x7cbf5a, true, { surf: SURF.grass }); // planter at the back
   }
 
   garage(p) {
     const B = this.b.plain;
-    this.box(p, B, 0, 26, 3.2, 24, 15, 6.4, 0x5b4a7a);
+    this.box(p, B, 0, 26, 3.2, 24, 15, 6.4, 0x5b4a7a, true, { surf: SURF.brick });
     this.box(p, B, 0, 26, 6.6, 24.6, 15.6, 0.4, 0x3b2f52, false);
-    this.box(p, B, 0, 18.45, 2.3, 9, 0.1, 4.2, 0xc77dff, false); // door
+    this.box(p, B, 0, 18.45, 2.3, 9, 0.1, 4.2, 0xc77dff, false, { surf: SURF.paint + FACADE.roller }); // door
     for (let k = 0; k < 6; k++) this.box(p, B, 0, 18.38, 0.6 + k * 0.7, 9, 0.04, 0.06, 0x9a5fd0, false);
     this.mark(p, 0, 12.5, 7, 9, 0x6c4a9a);
     this.mark(p, -3.5, 12.5, 0.25, 9, 0xc77dff);
@@ -208,10 +209,10 @@ export class Services {
       mesh.receiveShadow = true;
       this.scene.add(mesh);
     };
-    mk(this.b.plain, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, flatShading: true }));
-    mk(this.b.pad, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), false);
-    mk(this.b.mark, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }), false);
-    mk(this.b.glass, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.1, metalness: 0.6 }), false);
+    mk(this.b.plain, worldMaterial());
+    mk(this.b.pad, worldMaterial({ polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), false);
+    mk(this.b.mark, markingMaterial({ polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }), false);
+    mk(this.b.glass, worldMaterial(), false);
   }
 
   /** Spin the wash brushes (rate 0..1). */

@@ -2,12 +2,12 @@ const KEY = 'project-cruise-settings-v1';
 
 /** Graphics quality presets: each sets the individual graphics options below. */
 export const GRAPHICS_PRESETS = {
-  low: { shadows: false, shadowQuality: 'low', renderScale: 0.75, viewDistance: 0.7 },
-  medium: { shadows: true, shadowQuality: 'low', renderScale: 0.9, viewDistance: 0.85 },
-  high: { shadows: true, shadowQuality: 'high', renderScale: 1, viewDistance: 1 },
-  ultra: { shadows: true, shadowQuality: 'ultra', renderScale: 1.25, viewDistance: 1.25 },
+  low: { shadows: false, shadowQuality: 'low', renderScale: 0.75, viewDistance: 0.7, surfaceDetail: 'low' },
+  medium: { shadows: true, shadowQuality: 'low', renderScale: 0.9, viewDistance: 0.85, surfaceDetail: 'medium' },
+  high: { shadows: true, shadowQuality: 'high', renderScale: 1, viewDistance: 1, surfaceDetail: 'high' },
+  ultra: { shadows: true, shadowQuality: 'ultra', renderScale: 1.25, viewDistance: 1.25, surfaceDetail: 'ultra' },
 };
-export const PRESET_KEYS = ['shadows', 'shadowQuality', 'renderScale', 'viewDistance'];
+export const PRESET_KEYS = ['shadows', 'shadowQuality', 'renderScale', 'viewDistance', 'surfaceDetail'];
 
 export const DEFAULTS = {
   // Driving
@@ -28,6 +28,9 @@ export const DEFAULTS = {
   // Graphics
   graphics: 'high',
   ...GRAPHICS_PRESETS.high,
+  surfaceDetail: 'high',
+  timeOfDay: 'cycle', // cycle / day / sunset / night (src/gfx/Atmosphere.js); looks only
+  wetRoads: 'auto', // auto / dry / wet; looks only
   // Audio
   volume: 0.6,
   volumeEngine: 1,
@@ -43,6 +46,7 @@ export const DEFAULTS = {
   car: 'starter',
   carColors: {},
   carWheels: {},
+  carFinishes: {},
   favorites: [],
   parked: null, // { place, bay, car, x, z, yaw }: where the car was left in a parking bay
 };
@@ -85,7 +89,7 @@ export class Settings {
 
   /** Put the given keys (default: everything except garage choices) back to their defaults. */
   reset(keys) {
-    const ks = keys || Object.keys(DEFAULTS).filter((k) => !['car', 'carColors', 'carWheels', 'favorites', 'parked'].includes(k));
+    const ks = keys || Object.keys(DEFAULTS).filter((k) => !['car', 'carColors', 'carWheels', 'carFinishes', 'favorites', 'parked'].includes(k));
     const obj = {};
     for (const k of ks) obj[k] = structuredClone(DEFAULTS[k]);
     this.setMany(obj);

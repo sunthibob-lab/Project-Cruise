@@ -56,7 +56,7 @@ const drift = await page.evaluate(() => { const g = window.__cruise, v = g.vehic
 check('handbrake + throttle starts a slide (> 8 deg peak) that leaves skid marks and smoke', drift.slip > 8 && drift.seg > segBefore + 10 && drift.smoke > 20, JSON.stringify({ slip: +drift.slip.toFixed(0), marks: drift.seg - segBefore, smoke: drift.smoke }));
 await page.screenshot({ path: 'tests/tmp/handling-drift.png' });
 await axes({ brake: 1 });
-await page.waitForTimeout(1500);
+await simWait(0.6);
 const brk = await page.evaluate(() => { const g = window.__cruise; return { longG: g.cameraRig.longG, kmh: g.vehicle.kmh }; });
 check('camera reacts to braking (longitudinal g state goes negative)', brk.longG < -0.2, `longG=${brk.longG.toFixed(2)}`);
 await axes({ brake: 1 });
@@ -80,7 +80,7 @@ const surf = await page.evaluate(() => {
 for (const [name, x, z] of [['dirt', -175, 1380], ['grass', -175, 1310]]) {
   await page.evaluate(([x, z]) => { const g = window.__cruise, v = g.vehicle; v.reset(new v.position.constructor(x, 0.9, z), 0); }, [x, z]);
   await axes({});
-  await page.waitForTimeout(700);
+  await simWait(0.7);
   const s = await page.evaluate(() => window.__cruise.vehicle.wheels.map((w) => w.surface?.name));
   check(`${name} pad has the right surface under all four wheels`, s.every((n) => n === name), s.join(','));
 }

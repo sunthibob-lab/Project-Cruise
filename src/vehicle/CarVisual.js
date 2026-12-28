@@ -10,10 +10,12 @@ import { circle, rrect, BodyShape, S_BELT, buildShell, buildGreenhouse, buildSub
 import { doorJamb, doorCard, engine, bay, crashStructure } from './CarPanels.js';
 import {
   makeMaterials, wheelGeometry, caliperGeometry, seatGeometry, steeringWheelGeometry, rbox, gaugeTexture, screenTexture,
-  WHEEL_STYLES, WHEEL_FINISHES, initCarEnvironment, mergeParts, PAINT,
+  WHEEL_STYLES, WHEEL_FINISHES, initCarEnvironment, mergeParts,
 } from './CarParts.js';
 
-export { WHEEL_STYLES, WHEEL_FINISHES, initCarEnvironment };
+import { carSurface, carUniforms, finishLook, PAINT_FINISHES } from './CarSurface.js';
+
+export { PAINT_FINISHES, WHEEL_STYLES, WHEEL_FINISHES, initCarEnvironment };
 
 const DIRT_COLOR = new THREE.Color(0x6b5a44);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -114,7 +116,7 @@ class ExhaustFlames {
  * detail (0..1) scales the mesh density (race rivals use a lighter version).
  */
 export class CarVisual {
-  constructor(vehicle, color = 0xd8342c, cfgOverride = null, { detail = 1 } = {}) {
+  constructor(vehicle, color = 0xd8342c, cfgOverride = null, { detail = 1, env, finish } = {}) {
     this.vehicle = vehicle;
     this.detail = detail;
     const cfg = (this.cfg = cfgOverride || vehicle.cfg);
@@ -122,7 +124,7 @@ export class CarVisual {
     this.group = new THREE.Group();
     this.body = new THREE.Group();
     this.group.add(this.body);
-    const m = (this.materials = makeMaterials(color, D));
+    const m = (this.materials = makeMaterials(color, D, env, (this.surface = carUniforms()), (this.finish = finish || cfg.finish || 'metallic')));
     this.paint = m.paint;
     m.darkDS = m.dark.clone();
     m.darkDS.side = THREE.DoubleSide;
@@ -135,6 +137,9 @@ export class CarVisual {
     const wheels = [cfg.wheelMounts[0], cfg.wheelMounts[2]].map((mt, i) => ({ f: -mt[2], y: wheelY(mt), r: cfg.wheelRadius, x: Math.abs(mt[0]), w: cfg.wheelWidth * (i ? wd.rearWidthScale || 1 : 1) }));
     const shape = (this.shape = new BodyShape(D.body, wheels));
     const arches = wheels.map((w) => ({ f: w.f, y: w.y, R: w.r + (D.archGap ?? 0.05), xIn: w.x - w.w / 2 - 0.07 }));
+    arches.forEach((a, i) => this.surface.uArch.value[i].set(-a.f, a.y, a.R));
+    this.surface.uGround.value = -restHeight(cfg);
+    this.surface.uTire.value.set(cfg.wheelRadius, cfg.wheelRadius * (1 - (wd.profile ?? 0.32)), cfg.wheelWidth / 2);
     const cab = D.cabin;
     const sOpen = S_BELT;
     // ---- Panel cuts ----
@@ -301,6 +306,15 @@ export class CarVisual {
         for (let i = 0, wp = wall.attributes.position; i < wp.count; i++) under(wp, i, a.xIn);
         mesh(wall, 'darkDS');
         mesh(archLip(shape, a, sx, D.archLip), D.archLip?.mat || 'paint', { shadow: !!D.archLip });
+        if (D.archLip?.mat === 'dark' && D.archLip.width > 0.06) {
+          // Bolted-on flares: a row of bolt heads
+          const { width, out } = D.archLip, bolts = [];
+          for (let k = 0; k < 11; k++) {
+            const t = lerp(0.05, Math.PI - 0.05, k / 10), rb = a.R + width * 0.48, f = a.f + Math.cos(t) * rb, y = a.y + Math.sin(t) * rb;
+            bolts.push(new THREE.SphereGeometry(0.0085, 6, 4).scale(0.6, 1, 1).translate(sx * (shape.onSide(f, Math.max(y, shape.bottom(f) + 0.005)).p[0] + out), y, -f));
+          }
+          mesh(mergeParts(bolts), 'metal').userData.arch = true;
+        }
       }
     }
     this.arches = arches;
@@ -469,16 +483,17 @@ export class CarVisual {
           const f = shape.endF(sx * x, y, -1);
           const tube = new THREE.CylinderGeometry(r, r * 0.95, len, 22, 1, true).rotateX(Math.PI / 2).scale(oval, 1, 1);
           tube.translate(sx * x, y, -f + 0.02);
-          mesh(tube, 'chrome', { list: 'exhaust' }).userData.fixed = true;
+          mesh(tube, 'exhaust', { list: 'exhaust' }).userData.fixed = true;
           const lip = new THREE.TorusGeometry(r, 0.006, 6, 22).scale(oval, 1, 1);
           lip.translate(sx * x, y, -f + 0.02 + len / 2);
-          mesh(lip, 'chrome', { list: 'exhaust' }).userData.fixed = true;
+          mesh(lip, 'exhaust', { list: 'exhaust' }).userData.fixed = true;
           const inner = new THREE.CircleGeometry(r * 0.92, 18).scale(oval, 1, 1);
           inner.translate(sx * x, y, -f + 0.02 + len / 2 - 0.05);
           mesh(inner, 'trim', { list: 'exhaust' }).userData.fixed = true;
           self.exhausts.push([sx * x, y, -f + 0.02 + len / 2]);
         }
         self.exhaustRadius = r;
+        self.surface.uExh.value.set(Math.abs(x), y, self.exhausts.at(-1)[2]);
       },
       /** Rounded box at a body-space position: rot = [rx, ry, rz]. */
       box(w, h, d, mat, x, y, z, { r = 0.012, rot = [0, 0, 0], list = 'details', mirror = false, shadow = false } = {}) {
@@ -563,7 +578,7 @@ export class CarVisual {
       spareWheel(f, y, r, w) {
         const g = wheelGeometry('steel', r, w, { profile: 0.42, tread: 'offroad' });
         const grp = new THREE.Group();
-        for (const [k, mat] of [['tire', self.tireMat], ['rim', self.rimMat], ['dark', m.trim], ['disc', m.metal]]) grp.add(new THREE.Mesh(g[k], mat));
+        for (const [k, mat] of [['tire', self.tireMat], ['rim', self.rimMat], ['dark', self.hubMat], ['disc', self.hubMat]]) grp.add(new THREE.Mesh(g[k], mat));
         grp.rotation.y = -Math.PI / 2;
         grp.position.set(0, y, -f + w / 2);
         self.body.add(grp);
@@ -575,8 +590,10 @@ export class CarVisual {
     this.indicators = [];
     this.exhausts = [];
     this.exhaustRadius = 0.05;
-    this.tireMat = new THREE.MeshStandardMaterial({ color: 0x141416, roughness: 0.9, metalness: 0 });
-    this.rimMat = new THREE.MeshStandardMaterial({ color: wd.rim, roughness: 0.25, metalness: 0.85, envMap: m.paint.envMap });
+    const wheelMat = (kind, o) => carSurface(new THREE.MeshStandardMaterial({ envMap: m.paint.envMap, ...o }), kind, this.surface);
+    this.tireMat = wheelMat('tire', { color: 0x1b1b1d, roughness: 0.86, metalness: 0, envMapIntensity: 0.6 });
+    this.rimMat = wheelMat('rim', { color: wd.rim, roughness: 0.25, metalness: 0.85 });
+    this.hubMat = wheelMat('hub', { color: 0x0e0f11, roughness: 0.4, metalness: 0.3 }); // nuts, hub, shadowed barrel
 
     // Design-specific exterior (lights, bumpers, grille, trim, aero...).
     D.build(b);
@@ -636,8 +653,8 @@ export class CarVisual {
     this.wheelOpts = { profile: wd.profile ?? 0.32, tread: wd.tread };
     const geos = {};
     const getGeo = (w) => (geos[w] ||= wheelGeometry(wd.style, r, w, this.wheelOpts));
-    const caliperMat = new THREE.MeshStandardMaterial({ color: wd.caliper, roughness: 0.35, metalness: 0.2 });
-    this.discMat = new THREE.MeshStandardMaterial({ color: 0x80858c, roughness: 0.45, metalness: 0.9, envMap: m.paint.envMap });
+    const caliperMat = wheelMat('caliper', { color: wd.caliper, roughness: 0.38, metalness: 0.15 });
+    this.discMat = wheelMat('disc', { color: 0x8c9095, roughness: 0.38, metalness: 0.95 });
     this.wheelWidths = [];
     this.wheelPivots = cfg.wheelMounts.map((mount, i) => {
       const isFront = i < 2, isLeft = i % 2 === 0;
@@ -648,7 +665,7 @@ export class CarVisual {
       if (isLeft) spin.scale.x = -1; // the rim face points outwards on both sides
       const tire = new THREE.Mesh(g.tire, this.tireMat);
       tire.castShadow = true;
-      const rimMesh = new THREE.Mesh(g.rim, this.rimMat), darkMesh = new THREE.Mesh(g.dark, m.trim), disc = new THREE.Mesh(g.disc, this.discMat);
+      const rimMesh = new THREE.Mesh(g.rim, this.rimMat), darkMesh = new THREE.Mesh(g.dark, this.hubMat), disc = new THREE.Mesh(g.disc, this.discMat);
       rimMesh.castShadow = true;
       spin.add(tire, rimMesh, darkMesh, disc);
       pivot.add(spin);
@@ -670,6 +687,7 @@ export class CarVisual {
     for (const o of keep) { const old = o.geometry; o.geometry = weld(old); old.dispose(); }
     mergeByMaterial(this.interior, (o) => o.parent === this.interior && o !== this.steeringWheel && !o.material.map);
     this.staticPose();
+    this.setDirt(0);
     
     this.blinkT = 0;
     this.damage = new DamageVisual(this, parts);
@@ -772,7 +790,7 @@ export class CarVisual {
     const cy0 = floorY + 0.1;
     add(rbox(0.2, 0.2, 0.75, 0.04).translate(0, cy0, -(dashF - 0.45)), m.cabin, true);
     add(rbox(0.16, 0.06, 0.32, 0.03).translate(0, cy0 + 0.12, -(it.seatF - 0.05)), m.seat);
-    add(new THREE.CylinderGeometry(0.008, 0.01, 0.12, 8).translate(0, cy0 + 0.16, -(dashF - 0.38)), m.chrome);
+    add(new THREE.CylinderGeometry(0.008, 0.01, 0.12, 8).translate(0, cy0 + 0.16, -(dashF - 0.38)), m.alu);
     add(new THREE.SphereGeometry(0.025, 12, 8).translate(0, cy0 + 0.22, -(dashF - 0.38)), m.trim);
     // Front seats.
     const seat = seatGeometry(it.seatStyle || 'sport', it.seatW ?? 0.5);
@@ -798,7 +816,7 @@ export class CarVisual {
     // Steering column and wheel.
     const sw = steeringWheelGeometry(it.wheelR ?? 0.18, it.wheelStyle || 'round');
     this.steeringWheel = new THREE.Group();
-    this.steeringWheel.add(new THREE.Mesh(sw.rim, m.trim), new THREE.Mesh(sw.hub, m.cabin));
+    this.steeringWheel.add(new THREE.Mesh(sw.rim, m.seat), new THREE.Mesh(sw.hub, m.cabin));
     const mark = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.012, 0.04), new THREE.MeshBasicMaterial({ color: it.gaugeAccent ? new THREE.Color(it.gaugeAccent) : 0xff5522 }));
     mark.position.y = (it.wheelR ?? 0.18);
     this.steeringWheel.add(mark);
@@ -810,7 +828,10 @@ export class CarVisual {
     col.translate(dx, it.wheelY + Math.sin(0.32) * colLen * 0.5, -(it.wheelF + colLen / 2));
     add(col, m.cabin);
     // Pedals.
-    for (const k of [-1, 0, 1]) add(rbox(0.05, 0.08, 0.015, 0.005).translate(dx + k * 0.1, floorY + 0.12, -(dashF - 0.18)), m.metal);
+    for (const k of [-1, 0, 1]) add(rbox(0.05, 0.08, 0.015, 0.005).translate(dx + k * 0.1, floorY + 0.12, -(dashF - 0.18)), m.rubber);
+    // Rubber mats in the footwells and a brushed-metal plate round the gear lever.
+    for (const sx of [-1, 1]) add(rbox(0.42, 0.012, 0.5, 0.005).translate(sx * it.seatX, floorY + 0.008, -(dashF - 0.34)), m.rubber);
+    add(rbox(0.12, 0.008, 0.2, 0.003).translate(0, cy0 + 0.103, -(dashF - 0.38)), m.alu);
   }
 
   setColor(hex) {
@@ -818,6 +839,12 @@ export class CarVisual {
     this.materials.jamb.color.setHex(hex);
     this.baseColor = this.paint.color.clone();
     if (this.dirt) this.setDirt(this.dirt);
+  }
+
+  /** Paint finish: a PAINT_FINISHES id (gloss, metallic, satin, matte). Visual only. */
+  setFinish(id) {
+    this.finish = PAINT_FINISHES.some((f) => f[0] === id) ? id : 'metallic';
+    this.setDirt(this.dirt || 0);
   }
 
   /** Change the rims: style ('stock' or a WHEEL_STYLES id) and finish ('stock' or a WHEEL_FINISHES id). Visual only. */
@@ -844,15 +871,18 @@ export class CarVisual {
     for (const geo of old) geo.dispose();
   }
 
-  /** Road grime, 0 (clean) .. 1 (filthy): dulls and browns the paint. */
+  /** Road grime, 0 (clean) .. 1 (filthy): drawn on the sills, arches and flanks by CarSurface, and a dull film all over. */
   setDirt(d) {
     this.dirt = d;
     this.baseColor ||= this.paint.color.clone();
-    const k = Math.min(1, d);
-    this.paint.color.copy(this.baseColor).lerp(DIRT_COLOR, k * 0.6);
-    this.paint.roughness = PAINT.roughness + 0.5 * k;
-    this.paint.metalness = PAINT.metalness * (1 - 0.8 * k);
-    this.paint.clearcoat = 1 - 0.85 * k;
+    const k = Math.min(1, d), look = finishLook(this.finish), p = this.paint;
+    this.surface.uGrime.value = 0.1 + 0.9 * k;
+    this.surface.uFlake.value = look.flake * (1 - 0.7 * k);
+    p.color.copy(this.baseColor).lerp(DIRT_COLOR, k * 0.3);
+    p.roughness = look.roughness + 0.3 * k;
+    p.metalness = look.metalness * (1 - 0.5 * k);
+    p.clearcoat = Math.max(0.02, look.coat * (1 - 0.6 * k));
+    p.clearcoatRoughness = look.coatRough + 0.2 * k;
   }
 
   /** Wheels at static ride height (for previews, or before the first physics step). */

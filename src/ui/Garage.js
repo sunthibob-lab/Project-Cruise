@@ -1,7 +1,9 @@
 import { snapshot } from './RepairCompare.js';
+import { withoutWorldLight } from '../gfx/WorldLight.js';
+import { studioEnvironment } from '../vehicle/CarParts.js';
 import * as THREE from 'three';
 import { conditionOf, repairSummary } from '../vehicle/Damage.js';
-import { CarVisual, WHEEL_STYLES, WHEEL_FINISHES } from '../vehicle/CarVisual.js';
+import { CarVisual, WHEEL_STYLES, WHEEL_FINISHES, PAINT_FINISHES } from '../vehicle/CarVisual.js';
 import { CARS, CAR_BY_ID, restHeight } from '../vehicle/Cars.js';
 import { carRatings } from '../vehicle/ratings.js';
 import { UPGRADE_KINDS, MAX_LEVEL } from '../vehicle/Upgrades.js';
@@ -101,7 +103,7 @@ export class Garage {
   visualFor(id) {
     if (!this.visuals.has(id)) {
       const cfg = CAR_BY_ID[id];
-      const v = new CarVisual(null, this.colorFor(id), cfg);
+      const v = new CarVisual(null, this.colorFor(id), cfg, { env: studioEnvironment(), finish: this.finishFor(id) });
       const wh = this.wheelsFor(id);
       v.setWheels(wh.style, wh.finish);
       v.group.position.y = PLATFORM_TOP + restHeight(cfg);
@@ -114,6 +116,10 @@ export class Garage {
   colorFor(id) {
     const saved = this.settings.get('carColors') || {};
     return saved[id] ?? CAR_BY_ID[id].colors[0];
+  }
+
+  finishFor(id) {
+    return (this.settings.get('carFinishes') || {})[id] ?? CAR_BY_ID[id].finish ?? 'metallic';
   }
 
   wheelsFor(id) {
@@ -139,7 +145,7 @@ export class Garage {
       name: q('.g-name'), tagline: q('.g-tagline'), count: q('.g-count'), stats: q('.g-stats'),
       colors: q('.g-colors'), info: q('.g-info'), drive: q('#g-drive'), dots: q('.g-dots'),
       cond: q('.g-cond'), condText: q('.g-cond-text'), repair: q('#g-repair'),
-      specs: q('.g-specs'), fav: q('#g-fav'), filter: q('#g-filter'), wheels: q('.g-wheels'), finishes: q('.g-finishes'), hint: q('.g-hint'),
+      specs: q('.g-specs'), fav: q('#g-fav'), filter: q('#g-filter'), wheels: q('.g-wheels'), coats: q('.g-coats'), finishes: q('.g-finishes'), hint: q('.g-hint'),
       price: q('.g-price'), ups: q('.g-ups'), career: q('.g-career'),
     };
     this.ui.ups.onclick = (e) => {
@@ -148,6 +154,10 @@ export class Garage {
     };
     this.ui.fav.onclick = () => this.toggleFavorite();
     this.ui.filter.onclick = () => this.toggleFilter();
+    this.ui.coats.onclick = (e) => {
+      const b = e.target.closest('[data-p]');
+      if (b) this.setCoat(b.dataset.p);
+    };
     this.ui.wheels.onclick = (e) => {
       const b = e.target.closest('[data-w]');
       if (b) this.setWheels({ style: b.dataset.w });
@@ -159,10 +169,10 @@ export class Garage {
     this.ui.repair.onclick = () => {
       const state = this.handlers.getDamage?.(this.car.id) || null;
       const fixed = repairSummary(state, (n) => this.visualFor(this.car.id).damage.hasPart(n));
-      const before = fixed.length && this.renderer ? snapshot(this.renderer, this.scene, this.camera) : null;
+      const before = fixed.length && this.renderer ? this.photo() : null;
       this.handlers.onRepair?.(this.car.id);
       this.renderInfo();
-      if (before) this.handlers.showRepairCompare?.(before, snapshot(this.renderer, this.scene, this.camera), fixed);
+      if (before) this.handlers.showRepairCompare?.(before, this.photo(), fixed);
     };
     q('#g-prev').onclick = () => this.browse(-1);
     q('#g-next').onclick = () => this.browse(1);
@@ -195,7 +205,7 @@ export class Garage {
         ArrowLeft: () => this.browse(-1), KeyA: () => this.browse(-1),
         ArrowRight: () => this.browse(1), KeyD: () => this.browse(1),
         ArrowUp: () => this.cyclePaint(-1), ArrowDown: () => this.cyclePaint(1),
-        KeyW: () => this.cycleWheels(1), KeyS: () => this.cycleWheels(-1), KeyE: () => this.cycleFinish(1),
+        KeyW: () => this.cycleWheels(1), KeyS: () => this.cycleWheels(-1), KeyE: () => this.cycleFinish(1), KeyQ: () => this.cycleCoat(1),
         KeyF: () => this.toggleFavorite(),
         KeyB: () => this.buyCar(),
         Digit1: () => this.buyUpgrade('engine'), Digit2: () => this.buyUpgrade('tires'),
@@ -241,13 +251,15 @@ export class Garage {
     ui.filter.textContent = this.favOnly ? '★ Favourites' : 'All cars';
     ui.filter.setAttribute('aria-pressed', String(!!this.favOnly));
     const wh = this.wheelsFor(car.id);
+    const coat = this.finishFor(car.id);
+    ui.coats.innerHTML = PAINT_FINISHES.map(([id, label]) => `<button class="g-wheel${id === coat ? ' on' : ''}" data-p="${id}">${label}</button>`).join('');
     ui.wheels.innerHTML = WHEEL_STYLES.map(([id, label]) => `<button class="g-wheel${id === wh.style ? ' on' : ''}" data-w="${id}">${label}</button>`).join('');
     ui.finishes.innerHTML = WHEEL_FINISHES.map(([id, label, c]) => `<button class="g-finish ${id}${id === wh.finish ? ' on' : ''}" data-f="${id}" title="${label}" aria-label="Rim finish: ${label}" style="--c:${c === null ? 'transparent' : hex(c)}"></button>`).join('');
     const pad = this.handlers.usingGamepad?.();
     ui.hint.innerHTML = pad
       ? 'D-pad ←→ car · LB RB paint · X wheels · D-pad ↑↓ rim · Y favourite · A drive · B back'
-      : 'Drag to rotate · <kbd>←</kbd><kbd>→</kbd> car · <kbd>↑</kbd><kbd>↓</kbd> paint · <kbd>W</kbd><kbd>S</kbd> wheels · <kbd>E</kbd> rim · <kbd>1</kbd>–<kbd>4</kbd> upgrade · <kbd>B</kbd> buy · <kbd>F</kbd> favourite · <kbd>Enter</kbd> drive · <kbd>Esc</kbd> back';
-    if (pad) ui.hint.innerHTML = 'D-pad ←→ car · LB RB paint · X wheels · D-pad ↑↓ rim · LT pick / RT buy upgrade · Y favourite · A drive / buy · B back';
+      : 'Drag to rotate · <kbd>←</kbd><kbd>→</kbd> car · <kbd>↑</kbd><kbd>↓</kbd> paint · <kbd>Q</kbd> finish · <kbd>W</kbd><kbd>S</kbd> wheels · <kbd>E</kbd> rim · <kbd>1</kbd>–<kbd>4</kbd> upgrade · <kbd>B</kbd> buy · <kbd>F</kbd> favourite · <kbd>Enter</kbd> drive · <kbd>Esc</kbd> back';
+    if (pad) ui.hint.innerHTML = 'D-pad ←→ car · LB RB paint · R3 finish · X wheels · D-pad ↑↓ rim · LT pick / RT buy upgrade · Y favourite · A drive / buy · B back';
     ui.stats.innerHTML = rows.map(([label, value, rating, was]) => {
       const gain = Math.max(0, rating - was), lo = Math.min(rating, was);
       return `
@@ -435,6 +447,7 @@ export class Garage {
     else if (ev === 'back') this.back();
     else if (ev === 'tabPrev' || ev === 'tabNext') this.cyclePaint(ev === 'tabNext' ? 1 : -1);
     else if (ev === 'alt') this.cycleWheels(1);
+    else if (ev === 'stick') this.cycleCoat(1);
     else if (ev === 'alt2') this.toggleFavorite();
     else if (ev === 'up' || ev === 'down') this.cycleFinish(ev === 'down' ? 1 : -1);
   }
@@ -447,6 +460,21 @@ export class Garage {
     this.handlers.onWheels?.(id, wh);
     for (const b of this.ui.wheels.children) b.classList.toggle('on', b.dataset.w === wh.style);
     for (const b of this.ui.finishes.children) b.classList.toggle('on', b.dataset.f === wh.finish);
+  }
+
+  /** Paint finish: gloss, metallic, satin or matte. */
+  setCoat(finish) {
+    const id = this.car.id;
+    this.settings.set('carFinishes', { ...(this.settings.get('carFinishes') || {}), [id]: finish });
+    this.visualFor(id).setFinish(finish);
+    for (const b of this.ui.coats.children) b.classList.toggle('on', b.dataset.p === finish);
+  }
+
+  cycleCoat(d) {
+    const ids = PAINT_FINISHES.map(([id]) => id);
+    const i = ids.indexOf(this.finishFor(this.car.id));
+    this.setCoat(ids[(i + d + ids.length) % ids.length]);
+    this.handlers.onSound?.('move');
   }
 
   cycleWheels(d) {
@@ -526,6 +554,10 @@ export class Garage {
     if (!this.owned(id)) { this.buyCar(); return; }
     this.close();
     this.handlers.onDrive(id, this.colorFor(id), this.mode);
+  }
+
+  photo() {
+    return withoutWorldLight(() => snapshot(this.renderer, this.scene, this.camera));
   }
 
   // ---------------------------------------------------------------- per frame

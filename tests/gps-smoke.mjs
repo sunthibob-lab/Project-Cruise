@@ -211,6 +211,8 @@ const r = await G(() => {
 check('route straight behind the car is a short drive, not a loop of the city', r.len < 400, `${r.len.toFixed(0)} m`);
 
 // ---- Layout ----
+// An undamaged car: the open damage panel is taller and does cover the GPS strip on a phone-sized screen.
+await G(() => { const g = window.__cruise; g.vehicle.damage.reset(); });
 await G(() => window.__cruise.nav.setDestination(window.__cruise.menu.mapScreen.places[0]));
 const overlaps = () => G(() => {
   const ids = ['#objective', '#topbar', '#wallet', '#condition', '#dash', '#keyhints', '#minimap', '#gps'];

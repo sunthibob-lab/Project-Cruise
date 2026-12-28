@@ -45,7 +45,7 @@ export function keyName(code) {
 }
 
 const PAD_EDGES = { 3: 'camera', 9: 'pause', 5: 'shiftUp', 4: 'shiftDown', 8: 'reset', 12: 'interact', 13: 'map', 14: 'minimap', 10: 'signalLeft', 11: 'signalRight', 15: 'hazard' };
-const NAV_BUTTONS = { 12: 'up', 13: 'down', 14: 'left', 15: 'right', 0: 'confirm', 1: 'back', 4: 'tabPrev', 5: 'tabNext', 2: 'alt', 3: 'alt2', 6: 'trigPrev', 7: 'trigNext' };
+const NAV_BUTTONS = { 12: 'up', 13: 'down', 14: 'left', 15: 'right', 0: 'confirm', 1: 'back', 4: 'tabPrev', 5: 'tabNext', 2: 'alt', 3: 'alt2', 6: 'trigPrev', 7: 'trigNext', 11: 'stick' };
 
 export class Input {
   constructor() {
@@ -216,7 +216,7 @@ export class Input {
 
   /**
    * Menu navigation from the controller (D-pad / left stick with key-repeat, A, B, LB, RB, X, Y).
-   * Returns a list of events: up, down, left, right, confirm, back, tabPrev, tabNext, alt, alt2.
+   * Returns a list of events: up, down, left, right, confirm, back, tabPrev, tabNext, alt, alt2, trigPrev, trigNext, stick (right stick pressed).
    */
   pollNav(dt) {
     const out = [];
@@ -229,7 +229,7 @@ export class Input {
     if (ay > 0.55) held.down = true;
     if (ax < -0.55) held.left = true;
     if (ax > 0.55) held.right = true;
-    for (const ev of ['up', 'down', 'left', 'right', 'confirm', 'back', 'tabPrev', 'tabNext', 'alt', 'alt2', 'trigPrev', 'trigNext']) {
+    for (const ev of ['up', 'down', 'left', 'right', 'confirm', 'back', 'tabPrev', 'tabNext', 'alt', 'alt2', 'trigPrev', 'trigNext', 'stick']) {
       if (held[ev]) {
         const repeat = ['up', 'down', 'left', 'right'].includes(ev);
         if (!this.navPrev[ev]) { out.push(ev); this.navRepeat[ev] = 0.42; }

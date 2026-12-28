@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SURFACES, GROUP, groups } from '../physics/PhysicsWorld.js';
-import { MeshBuilder } from './MeshBuilder.js';
+import { MeshBuilder, tinted } from './MeshBuilder.js';
+import { SURF, worldMaterial, roadMaterial, markingMaterial } from '../gfx/WorldMaterial.js';
 import { buildCourse, COURSE_ZONES } from './DrivingCourse.js';
 
 /**
@@ -85,16 +86,14 @@ export class ProvingGround {
     p.addStaticBox(O.x, -1.02, O.z + 30, 900, 1, 770, SURFACES.grass); // z 760..2300, clear of the coast and sea
     p.addStaticBox(O.x, -0.5, O.z - 320, 200, 0.5, 440, SURFACES.asphalt);
     // The field starts south of the world boundary (z ~ 690), so it never overlaps the coast or the sea.
-    const field = new THREE.Mesh(new THREE.PlaneGeometry(1800, 1540).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0x6fae4f, roughness: 1, polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 4 }));
-    field.position.set(O.x, -0.02, O.z + 30);
-    field.receiveShadow = true;
-    this.group.add(field);
-    const slab = new THREE.Mesh(new THREE.PlaneGeometry(400, 880).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0x7d8087, roughness: 0.92 }));
-    slab.position.set(O.x, 0.001, O.z - 320);
-    slab.receiveShadow = true;
-    this.group.add(slab);
+    const flat = (y, z, w, d, color, builder, mat) => {
+      builder.flat(O.x, y, z, w, d, color);
+      const m = new THREE.Mesh(builder.build(), mat);
+      m.receiveShadow = true;
+      this.group.add(m);
+    };
+    flat(-0.02, O.z + 30, 1800, 1540, tinted(0x5f7f36, SURF.grass), new MeshBuilder(), worldMaterial({ polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 4 }));
+    flat(0.001, O.z - 320, 400, 880, col(0xffffff), new MeshBuilder().use(2, 0), roadMaterial()); // 2 = open tarmac, no lanes
 
     // ---- A. measured straight at x = -120 ----
     const sx = O.x - 120;
@@ -155,11 +154,11 @@ export class ProvingGround {
     // ---- F. surface pads next to the tarmac (tops 1 cm up so they win the ray cast) ----
     const pad = (x, z, w, d, surface, color) => {
       p.addStaticBox(x, -0.49, z, w / 2, 0.5, d / 2, surface);
-      plain.box(x, 0.006, z, w, 0.012, d, col(color), { sides: false });
+      plain.box(x, 0.006, z, w, 0.012, d, color, { sides: false });
     };
-    pad(O.x - 175, O.z - 120, 40, 60, SURFACES.dirt, 0xa77b4f);
-    pad(O.x - 175, O.z - 190, 40, 60, SURFACES.grass, 0x6fae4f);
-    pad(O.x - 175, O.z - 260, 40, 60, SURFACES.concrete, 0xb9b9b4);
+    pad(O.x - 175, O.z - 120, 40, 60, SURFACES.dirt, tinted(0x8f6c49, SURF.dirt));
+    pad(O.x - 175, O.z - 190, 40, 60, SURFACES.grass, tinted(0x5f7f36, SURF.grass));
+    pad(O.x - 175, O.z - 260, 40, 60, SURFACES.concrete, tinted(0xb0b0aa, SURF.concrete));
     this.addSign(O.x - 175, O.z - 85, 'DIRT'); this.addSign(O.x - 175, O.z - 155, 'GRASS'); this.addSign(O.x - 175, O.z - 225, 'CONCRETE');
 
     // ---- G. driving course: parking, U-turn street, tight slalom, tight intersection, high-speed corner ----
@@ -177,8 +176,8 @@ export class ProvingGround {
       mesh.receiveShadow = true; mesh.castShadow = shadow;
       this.group.add(mesh);
     };
-    mk(plain, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true }));
-    mk(mark, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), false);
+    mk(plain, worldMaterial());
+    mk(mark, markingMaterial({ polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), false);
     this.buildConeMesh();
   }
 

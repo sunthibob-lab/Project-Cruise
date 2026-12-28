@@ -13,7 +13,7 @@ export class TrafficRenderer {
   constructor(scene, maxPerStyle = MAX_PER_STYLE) {
     this.max = maxPerStyle;
     this.scene = scene;
-    const paintMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.25, flatShading: true });
+    const paintMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.28, metalness: 0.3, flatShading: true });
     const detailMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.2, flatShading: true });
     const lightMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
     const wheelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, flatShading: true });

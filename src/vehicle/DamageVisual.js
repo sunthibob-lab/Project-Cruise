@@ -136,42 +136,6 @@ const WEAR_BUDGET = 2.5; // ms per frame for the parts that aren't near the hit
 const MAX_PUSH = 0.62; // m, deepest crumple
 const BARE = [0.24, 0.25, 0.27]; // scraped metal / primer
 
-/**
- * Worn paint, drawn per pixel: chips down to primer, fine scratches along the body and a duller coat, by the
- * `aWear` attribute (body position, 1 - wear). A mesh without it reads (0, 0, 0, 1): not worn, and skips the work.
- */
-function wearShader(sh) {
-  sh.vertexShader = sh.vertexShader
-    .replace('#include <common>', '#include <common>\nattribute vec4 aWear;\nvarying vec4 vWear;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWear = aWear;');
-  sh.fragmentShader = sh.fragmentShader
-    .replace('#include <common>', `#include <common>
-varying vec4 vWear;
-float wearBare = 0.0, wearDull = 0.0;
-float wHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
-float wNoise(vec3 p) {
-  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(wHash(i), wHash(i + vec3(1, 0, 0)), f.x), mix(wHash(i + vec3(0, 1, 0)), wHash(i + vec3(1, 1, 0)), f.x), f.y),
-             mix(mix(wHash(i + vec3(0, 0, 1)), wHash(i + vec3(1, 0, 1)), f.x), mix(wHash(i + vec3(0, 1, 1)), wHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
-}`)
-    .replace('#include <color_fragment>', `#include <color_fragment>
-{
-  float w = 1.0 - vWear.w;
-  if (w > 0.015) {
-    vec3 p = vWear.xyz + 20.0;
-    float k = sqrt(min(w, 1.0));
-    float big = wNoise(p * 4.0), chip = 0.62 * wNoise(p * 17.0) + 0.38 * wNoise(p * 47.0);
-    float edge = 0.86 - 0.24 * k - 0.16 * (big - 0.5);
-    float scr = wNoise(vec3(p.x * 70.0, p.y * 95.0 + p.z * 5.0, p.z * 2.2)) * (0.55 + 0.45 * wNoise(p * 2.7));
-    wearBare = max(smoothstep(edge, edge + 0.03, chip), 0.75 * smoothstep(0.86 - 0.24 * k, 0.92 - 0.24 * k, scr));
-    wearDull = k * (0.35 + 0.65 * big);
-    diffuseColor.rgb *= 1.0 - 0.3 * wearDull;
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.205, 0.215) * (0.7 + 0.6 * big), wearBare);
-  }
-}`)
-    .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.8, max(wearBare, 0.5 * wearDull));');
-}
-
 export class DamageVisual {
   /**
    * @param visual CarVisual (with its `panels`)
@@ -191,8 +155,6 @@ export class DamageVisual {
     const paintMats = new Set([visual.materials.paint, visual.materials.accent]);
     for (const m of paintMats) {
       m.vertexColors = true;
-      m.onBeforeCompile = wearShader;
-      m.customProgramCacheKey = () => 'wear';
       m.needsUpdate = true;
     }
 
@@ -209,6 +171,12 @@ export class DamageVisual {
         const painted = paintMats.has(o.material), n = o.geometry.attributes.position.count;
         if (painted) o.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(1), 3));
         const toBody = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
+        const wear = new Float32Array(n * 4), pos = o.geometry.attributes.position; // rest position on the car, 1 - wear (CarSurface.js)
+        for (let i = 0; i < n; i++) {
+          _p.fromBufferAttribute(pos, i).applyMatrix4(toBody);
+          wear.set([_p.x, _p.y, _p.z, 1], i * 4);
+        }
+        o.geometry.setAttribute('aWear', new THREE.BufferAttribute(wear, 4));
         o.geometry.computeBoundingSphere();
         const sphere = o.geometry.boundingSphere.clone().applyMatrix4(toBody);
         this.meshes.push({ mesh: o, panel, interior: o.parent === visual.interior, toBody, painted, sphere, key: '', moved: 0 });
@@ -565,11 +533,6 @@ export class DamageVisual {
       used.add(i0); used.add(i1); used.add(i2);
     }
     e.used = [...used];
-    if (e.painted) {
-      const a = new Float32Array(n * 4);
-      for (let i = 0; i < n; i++) a.set([e.bp[i * 3], e.bp[i * 3 + 1], e.bp[i * 3 + 2], 1], i * 4);
-      g.setAttribute('aWear', new THREE.BufferAttribute(a, 4));
-    }
   }
 
   /** Each dent's geometry: how deep, how far round it reaches (R) and how much metal behind it crumples (L). */

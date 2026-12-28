@@ -192,7 +192,7 @@ const cmp = await page.evaluate(() => ({ before: document.querySelector('.rc-bef
 check('repair shows the before / after comparison', s.compare && cmp.before.startsWith('data:image/jpeg') && cmp.after.startsWith('data:image/jpeg') && !cmp.sameImg, JSON.stringify(cmp).slice(0, 200));
 check('comparison lists what was fixed', cmp.fixed.length >= 3 && cmp.fixed.some((f) => /bumper/.test(f)), cmp.fixed.slice(0, 6).join(' | '));
 await shot('d7-repair-compare');
-if (await page.isVisible('.rc-close')) await page.click('.rc-close');
+await page.click('.rc-close', { timeout: 14000 }).catch(() => {}); // the card also closes by itself after a few seconds
 await page.waitForTimeout(200);
 s = await state();
 check('repair: 100%, dents, cracks, parts and debris restored', s.overall === 1 && s.dented === 0 && !s.crack && s.hidden === 0 && s.debris === 0 && !s.compare, JSON.stringify({ dented: s.dented, hidden: s.hidden, debris: s.debris }));
@@ -277,7 +277,7 @@ const gc3 = await page.textContent('.g-cond-text');
 const gcmp = await page.evaluate(() => document.querySelector('#repair-compare').classList.contains('show'));
 check('garage repair (with the before / after screen)', gc3.includes('100%') && gcmp, gc3);
 await shot('d11-garage-compare');
-if (await page.isVisible('.rc-close')) await page.click('.rc-close');
+await page.click('.rc-close', { timeout: 14000 }).catch(() => {}); // the card also closes by itself after a few seconds
 await page.click('#g-drive');
 await page.waitForTimeout(700);
 s = await state();

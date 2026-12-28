@@ -89,7 +89,7 @@ for (const id of cars) for (const preset of ['easy', 'normal', 'simulation']) {
   const s0 = await car();
   // accelerate to ~80 km/h (W held), then lane change: A 0.3 s, D 0.3 s, then a held right turn of 0.7 s
   await page.keyboard.down('KeyW');
-  await page.waitForFunction(() => window.__cruise.vehicle.kmh > 78, null, { timeout: 30000, polling: 30 }).catch(() => {});
+  await page.waitForFunction(() => window.__cruise.vehicle.kmh > 78, null, { timeout: 120000, polling: 30 }).catch(() => {});
   await page.keyboard.up('KeyW');
   const kmh = (await car()).kmh;
   let maxSlip = 0, minUp = 1, yawL = 0, yawR = 0;

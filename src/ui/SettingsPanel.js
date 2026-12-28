@@ -45,6 +45,10 @@ export const SCHEMA = [
       { k: 'shadowQuality', label: 'Shadow detail', type: 'choice', options: [['low', 'Low'], ['high', 'High'], ['ultra', 'Ultra']] },
       { k: 'renderScale', label: 'Render resolution', type: 'range', min: 0.5, max: 1.5, step: 0.05, fmt: pct },
       { k: 'viewDistance', label: 'View distance', type: 'range', min: 0.5, max: 1.5, step: 0.05, fmt: pct },
+      { k: 'surfaceDetail', label: 'Surface detail', type: 'choice', options: [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], help: 'How sharp roads and walls stay at a distance. Low also loads smaller textures (from the next start)' },
+      { h: 'Light and weather' },
+      { k: 'timeOfDay', label: 'Time of day', type: 'choice', options: [['cycle', 'Changes'], ['day', 'Day'], ['sunset', 'Sunset'], ['night', 'Night']], help: 'Changes: the sun moves and a whole day takes 30 minutes' },
+      { k: 'wetRoads', label: 'Road surface', type: 'choice', options: [['auto', 'Auto'], ['dry', 'Dry'], ['wet', 'Wet']], help: 'Looks only: the grip is the same. Auto: damp at night, dry by day' },
     ],
   },
   {
