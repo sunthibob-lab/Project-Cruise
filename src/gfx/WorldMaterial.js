@@ -17,20 +17,40 @@ export const FACADE = { none: 0, curtain: 32, office: 64, sash: 96, shop: 128, r
 const float = (x) => (Number.isInteger(x) ? `${x}.0` : String(x));
 
 /** Shared shader set-up: world position and normal, the surface library, and the hooks for colour, roughness and normal. */
+/** How far away city blocks are drawn (world/CityParts.js); the last stretch melts into the haze. */
+export const BLOCK_VIEW = { value: 460 };
+export const BLOCK_FADE_PARS = 'uniform float uBlockView;';
+/** Thin out a fragment d metres away in the last 6 % of the block view distance. */
+export const blockFade = (d) => `{ float bk = smoothstep(uBlockView * 0.94, uBlockView, ${d}); if (bk > 0.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) < bk) discard; }`;
+
+/**
+ * attribute: true = the surface is a vertex attribute; 'parts' = instanced building parts, with surface, seed and window
+ * grid per copy (iSurf) and, per vertex, an own surface or -1 for the copy's, and how far it takes the copy's colour (aPart).
+ */
 function patch(mat, key, { attribute = true, pars = '', main }) {
+  const parts = attribute === 'parts';
   mat.onBeforeCompile = (sh) => {
     applyWorldLight(sh);
     Object.assign(sh.uniforms, SURF_UNIFORMS);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', `#include <common>\n${attribute ? 'attribute vec2 aSurf; flat varying vec2 vSurf;' : ''} varying vec3 vGfxN; varying vec2 vGfxUv;`)
+      .replace('#include <common>', `#include <common>\n${parts ? 'attribute vec2 aPart; attribute vec4 iSurf; flat varying vec2 vSurf;' : attribute ? 'attribute vec2 aSurf; flat varying vec2 vSurf;' : ''} varying vec3 vGfxN; varying vec2 vGfxUv;`)
       .replace('#include <project_vertex>', `#include <project_vertex>
-${attribute ? 'vSurf = aSurf;' : ''} vGfxUv = uv; vec3 gn0 = objectNormal;
+${parts ? 'vSurf = vec2(aPart.x < 0.0 ? iSurf.x : aPart.x, iSurf.y);' : attribute ? 'vSurf = aSurf;' : ''} vGfxUv = uv${parts ? ' * iSurf.zw' : ''}; vec3 gn0 = objectNormal;
 #ifdef USE_INSTANCING
-  gn0 = mat3(instanceMatrix) * gn0;
+  mat3 gm = mat3(instanceMatrix); // stretched copies: undo the scale
+  gn0 = gm * (gn0 / vec3(dot(gm[0], gm[0]), dot(gm[1], gm[1]), dot(gm[2], gm[2])));
 #endif
 vGfxN = normalize(mat3(modelMatrix) * gn0);`);
+    if (parts) {
+      sh.uniforms.uBlockView = BLOCK_VIEW;
+      sh.vertexShader = sh.vertexShader.replace('#include <color_vertex>', '#include <color_vertex>\nvColor.rgb = color * mix(vec3(1.0), instanceColor.rgb, aPart.y);');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <map_fragment>', `float bd = length(vGfxW.xz - cameraPosition.xz); ${blockFade('bd')}\n#include <map_fragment>`)
+        .replace('float hz = smoothstep(fogNear, fogFar, vFogDepth);', 'float hz = max(smoothstep(fogNear, fogFar, vFogDepth), 0.95 * smoothstep(uBlockView * 0.55, uBlockView * 0.95, bd));');
+    }
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <dithering_pars_fragment>', `#include <dithering_pars_fragment>
+${parts ? BLOCK_FADE_PARS : ''}
 ${attribute ? 'flat varying vec2 vSurf;' : ''} varying vec3 vGfxN; varying vec2 vGfxUv;
 ${SURF_GLSL}
 float gRough, gMetal, gAO; vec3 gNormal, gEmit;
@@ -105,7 +125,16 @@ void facade(int style, float seed, vec3 T, vec3 Bt, vec3 N, vec3 tint, inout vec
 
 /** Buildings, pavements, walls and props: the surface named by each quad, stained and weathered. */
 export function worldMaterial(opts = {}) {
-  return patch(new THREE.MeshStandardMaterial({ vertexColors: true, ...opts }), 'gfx-world', {
+  return solidMaterial('gfx-world', true, opts);
+}
+/** The same for the instanced building parts (world/CityParts.js). */
+export function partMaterial(opts = {}) {
+  return solidMaterial('gfx-parts', 'parts', opts);
+}
+
+function solidMaterial(key, attribute, opts) {
+  return patch(new THREE.MeshStandardMaterial({ vertexColors: true, ...opts }), key, {
+    attribute,
     pars: FACADES,
     main: /* glsl */`
       int code = int(vSurf.x + 0.5), layer = code % 32, style = code / 32;

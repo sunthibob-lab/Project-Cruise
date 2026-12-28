@@ -1,30 +1,22 @@
 import * as THREE from 'three';
 import { MeshBuilder, tinted } from './MeshBuilder.js';
 import { SURFACES } from '../physics/PhysicsWorld.js';
-import { SURF, FACADE, worldMaterial, roadMaterial, markingMaterial, waterMaterial } from '../gfx/WorldMaterial.js';
+import { SURF, worldMaterial, roadMaterial, markingMaterial, waterMaterial } from '../gfx/WorldMaterial.js';
 import { GFX } from '../gfx/WorldLight.js';
 import { foliageMaterial, treeGeometry, palmGeometry } from './Foliage.js';
 import { TrafficLights } from './TrafficLights.js';
 import { LANE_OFFSETS } from '../traffic/Route.js';
 import { RoadProps } from './RoadProps.js';
 import { computeLayBys, slabPieces, ParkedCars, BAY_DEPTH, SLOT_LEN, BAY_SLOTS } from './Parking.js';
-import { signMaterial, signUV, SIGN_NAMES } from './Signs.js';
+import { SIGN_NAMES } from './Signs.js';
+import { CityParts } from './CityParts.js';
+import { Buildings, rng } from './Buildings.js';
 import { Coast } from './Coast.js';
 
 // ---- Layout ----
 import { ROAD, BLOCK, PITCH, SIDEWALK, CURB, GRID, HALF, EDGE, lineAt, CANAL_X, CANAL_W, CANAL_DEPTH, SEA_Y } from './Layout.js';
 import { blockType, districtOf } from './Districts.js';
 export { ROAD, BLOCK, PITCH, SIDEWALK, CURB, GRID };
-
-function rng(seed) {
-  return () => {
-    seed |= 0;
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 const col = (hex) => new THREE.Color(hex);
 const pick = (r, arr) => arr[Math.floor(r() * arr.length)];
@@ -33,7 +25,6 @@ const pick = (r, arr) => arr[Math.floor(r() * arr.length)];
 // renderer can skip the ones behind the camera (frustum culling) instead of drawing the whole city.
 const CHUNK = 2 * PITCH;
 const NCHUNK = Math.ceil((2 * EDGE) / CHUNK);
-const CHUNK_KINDS = ['plain', 'sign']; // everything solid shares one material (gfx/WorldMaterial.js)
 const CW = CANAL_W / 2; // half width of the canal channel
 
 const SIGN_LIGHT = [0xff3d9a, 0x3df2ff, 0xffe03d, 0x5dff7a, 0xff8a3d, 0xb77dff].map(col); // same order as the sign colours
@@ -53,7 +44,10 @@ function benchGeometry() {
   return b.build();
 }
 
-/** Procedurally builds the city: visuals (merged meshes per chunk) + static colliders. */
+/**
+ * Procedurally builds the city: static colliders, buildings made of instanced parts (Buildings.js, CityParts.js),
+ * and pavements, canal walls and the like as merged meshes per chunk.
+ */
 export class City {
   constructor(scene, physics, seed = 1337) {
     this.scene = scene;
@@ -70,11 +64,15 @@ export class City {
       water: new MeshBuilder(),
       asphalt: new MeshBuilder(),
     };
-    // ... and per-chunk builders for the buildings and sidewalks.
+    // ... and per-chunk builders for the sidewalks, canal walls, containers.
     this.chunks = new Map();
     this.cur = null; // chunk of the block being built
-    this.deco = rng(seed ^ 0x51f15e); // looks only: its own sequence, so the layout and colliders never depend on it
     this.signSpots = []; // for the light the signs throw at night
+    this.parts = new CityParts(scene);
+    // Looks only: every building has its own random sequence, so the layout and colliders never depend on them.
+    this.buildings = new Buildings(this.parts, seed, (x, z, k) => this.signSpots.push({ x, z, color: SIGN_LIGHT[k % SIGN_LIGHT.length] }));
+    this.props = new THREE.Group(); // trees, lamps, benches
+    scene.add(this.props);
     this.treePositions = [];
     this.palmPositions = [];
     this.lods = [];
@@ -90,6 +88,7 @@ export class City {
     this.parked = new ParkedCars(scene, physics, this.layBys);
     this.roadProps = new RoadProps(scene, physics, this.roadLines, ROAD, CURB, this.half, this.b.marking);
     this.buildBlocks();
+    this.buildStreetParts();
     this.coast = new Coast(scene, physics, this);
     this.buildInstances();
     this.buildMeshes();
@@ -102,8 +101,7 @@ export class City {
     const key = ci * NCHUNK + cj;
     let c = this.chunks.get(key);
     if (!c) {
-      c = {};
-      for (const k of CHUNK_KINDS) c[k] = new MeshBuilder();
+      c = { plain: new MeshBuilder() };
       this.chunks.set(key, c);
     }
     return c;
@@ -270,6 +268,7 @@ export class City {
         const type = blockType(i, j);
         this.blockTypes[`${i},${j}`] = type; // for the map
         this.cur = this.chunk(cx, cz);
+        this.site = { cx, cz };
         this.district = districtOf(i, j);
         this.walkColor = col(SIDEWALK_COLOR[this.district] ?? 0xd9d6cf);
         if (type === 'lot') this.buildLot(cx, cz);
@@ -325,7 +324,7 @@ export class City {
     if (type === 'plaza') {
       // Open plaza with a fountain and a single landmark tower.
       B.plain.box(cx, CURB + 0.01, cz, inner, 0.02, inner, tinted(0xb5a587, SURF.paving), { sides: false });
-      this.addBuilding(cx + 18, cz - 18, 20, 20, 110, 'glass', col(0x7fc4d8), 'landmark');
+      this.addBuilding(cx + 18, cz - 18, 20, 20, 110, col(0x7fc4d8), 'landmark');
       B.plain.box(cx - 8, CURB + 0.4, cz + 8, 10, 0.8, 10, tinted(0xbdb6a8, SURF.stone));
       this.b.water.box(cx - 8, CURB + 0.82, cz + 8, 8.6, 0.02, 8.6, col(0x4ab3d8), { sides: false });
       B.plain.box(cx - 8, CURB + 2, cz + 8, 1, 3, 1, tinted(0xe8e0d0, SURF.stone));
@@ -356,27 +355,28 @@ export class City {
       if (type === 'downtown') {
         const h = 50 + r() * 85;
         const tint = pick(r, [0x7fb8d0, 0x5f9fc0, 0x8fc8c0, 0xa9c0d8, 0x6fa8b8, 0xc0d0dc]);
-        this.addBuilding(lx, lz, w, d, h, 'glass', col(tint), r() < 0.4 ? 'stepped' : 'glasstower');
+        this.addBuilding(lx, lz, w, d, h, col(tint), r() < 0.4 ? 'stepped' : 'glasstower');
       } else if (type === 'midrise') {
         const h = 14 + r() * 22;
         const tint = pick(r, [0xd8a47a, 0xc9805d, 0xe6d2ae, 0xb98f78, 0xa9b78c, 0xe0b45a]);
-        this.addBuilding(lx, lz, w, d, h, r() < 0.6 ? 'resid' : 'office', col(tint), 'block');
+        r(); // (keeps the order of the layout's random numbers)
+        this.addBuilding(lx, lz, w, d, h, col(tint), 'block', face);
       } else if (type === 'shops') {
         const h = 8 + r() * 9;
         const tint = pick(r, [0x2fb3a8, 0xe2493b, 0xf27aa8, 0xf2c14e, 0x8f6bd6, 0xf08a3c, 0xf4e3c1, 0x3f8fd8]);
-        this.addBuilding(lx, lz, w, d, h, 'resid', col(tint), 'neon', face);
+        this.addBuilding(lx, lz, w, d, h, col(tint), 'neon', face);
       } else if (type === 'beachfront') {
         const h = 12 + r() * 18;
         const tint = pick(r, [0xf7c6c7, 0xa8e0d8, 0xfde3a7, 0xc7d8f7, 0xfaf3e8, 0xf6b48f]);
-        this.addBuilding(lx, lz, w, d, h, 'resid', col(tint), 'hotel', face);
+        this.addBuilding(lx, lz, w, d, h, col(tint), 'hotel', face);
       } else if (type === 'industrial') {
         const h = 8 + r() * 5;
         const tint = pick(r, [0x8a9aa6, 0xb5a58c, 0x9c6b52, 0x6f8a7a, 0xa8a49a]);
-        this.addBuilding(lx, lz, w, d, h, 'plain', col(tint), 'warehouse', face);
+        this.addBuilding(lx, lz, w, d, h, col(tint), 'warehouse', face);
       } else {
         const h = 5.5 + r() * 3.5;
         const tint = pick(r, [0xf3e9d2, 0xc6dabf, 0xe8c4a0, 0xbfd7ea, 0xf2d0a9, 0xf2b8b0]);
-        this.addBuilding(lx, lz, w * 0.8, d * 0.7, h, 'resid', col(tint), 'house');
+        this.addBuilding(lx, lz, w * 0.8, d * 0.7, h, col(tint), 'house');
         this.treePositions.push([lx + w * 0.45, lz + d * 0.45, 0.8 + r() * 0.4]);
       }
     }
@@ -386,7 +386,11 @@ export class City {
     } else if (type === 'shops' || type === 'beachfront' || type === 'midrise') {
       // Courtyard: a few palms and a pool or a garden.
       if (type === 'beachfront') this.b.water.box(cx, CURB + 0.03, cz, 12, 0.02, 7, col(0x4fd0e8), { sides: false });
-      for (let k = 0; k < 3; k++) this.palmPositions.push([cx + (r() - 0.5) * 14, cz + (r() - 0.5) * 14, 0.8 + r() * 0.3, CURB]);
+      const tower = type !== 'beachfront' && this.addCourtTower(cx, cz, type);
+      for (let k = 0; k < 3; k++) {
+        const palm = [cx + (r() - 0.5) * 14, cz + (r() - 0.5) * 14, 0.8 + r() * 0.3, CURB];
+        if (!tower) this.palmPositions.push(palm);
+      }
     } else if (type === 'industrial') {
       // Yard between the sheds: a stack of containers.
       this.containerStack(cx + (r() - 0.5) * 6, cz + (r() - 0.5) * 6, r() < 0.5 ? 0 : Math.PI / 2, 1 + Math.floor(r() * 3));
@@ -394,170 +398,61 @@ export class City {
   }
 
   /**
-   * One building: a collider box plus its visuals. style picks the shape; face is the street-facing
-   * direction [x, z] (used for shop signs, doors and balconies). The wall material, window pattern and roof
-   * fittings are picked from `deco`, so neighbours never match.
+   * One building: a collider box, and its visuals from the parts kit. style picks the generator; face is the
+   * street-facing direction [x, z]. The draws from `rand` are part of the layout's sequence: keep their order.
    */
-  addBuilding(x, z, w, d, h, facade, tint, style, face = [0, 1]) {
-    const base = CURB;
-    const P = this.cur.plain;
-    const r = this.rand, q = this.deco;
-    P.seed = q();
-    const roofColor = tint.clone().multiplyScalar(0.7);
-    this.physics.addStaticBox(x, base + h / 2, z, w / 2, h / 2, d / 2, SURFACES.concrete, 0, 0.5);
-    const roofC = col(pick(q, [0x6f6b66, 0x7d7a74, 0x565a5e, 0x8c857a]));
-    const roofS = pick(q, [SURF.roofing, SURF.roofing, SURF.gravel, SURF.concrete]);
-    const top = { topColor: roofC, topSurf: roofS };
-    /** Walls: a surface with windows of about `cell` metres. */
-    const walls = (surf, cell, color = tint) => ({ ...top, surf, cell, color });
-    const box = (y, bw, bh, bd, o) => P.box(x, y, z, bw, bh, bd, o.color, o);
-    const lobby = (hgt, color = 0x3a3d40, cell = 2.6) => P.box(x, base + hgt / 2, z, w + 0.4, hgt, d + 0.4, col(color), { top: false, surf: SURF.paint + FACADE.shop, cell: [cell, hgt] });
-
-    if (style === 'stepped' || style === 'glasstower' || style === 'landmark') {
-      // Towers: glass curtain walls, or stone and concrete frames with set-back windows.
-      const kind = style === 'landmark' ? 0 : q();
-      const o = kind < 0.55 ? walls(SURF.steel + FACADE.curtain, [pick(q, [1.6, 2.2, 3]), 3.6])
-        : kind < 0.8 ? walls(SURF.stone + FACADE.office, [pick(q, [2.6, 3.2]), 3.6], col(pick(q, [0xc4b8a2, 0xa39c90, 0x8a6f5c, 0xd3cbbd])))
-          : walls(SURF.concrete + FACADE.office, [pick(q, [3.2, 4]), 3.6], col(pick(q, [0xa7a5a0, 0xc2beb6, 0x83868a])));
-      if (style === 'stepped') {
-        const h1 = h * 0.55, h2 = h * 0.3, h3 = h * 0.15;
-        box(base + h1 / 2, w, h1, d, o);
-        box(base + h1 + h2 / 2, w * 0.75, h2, d * 0.75, o);
-        box(base + h1 + h2 + h3 / 2, w * 0.5, h3, d * 0.5, o);
-        this.parapet(x, z, w, d, base + h1, roofC);
-        this.parapet(x, z, w * 0.75, d * 0.75, base + h1 + h2, roofC);
-        P.box(x, base + h + 3, z, 0.3, 6, 0.3, tinted(0x888888, SURF.steel));
-        this.roofKit(x, z, w * 0.5, d * 0.5, base + h, 1);
-      } else {
-        box(base + h / 2, w, h, d, o);
-        const fin = kind < 0.55 ? tinted(0xb4bcc2, SURF.steel) : Object.assign(o.color.clone(), { surf: SURF.stone });
-        for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) P.box(x + (sx * w) / 2, base + h / 2, z + (sz * d) / 2, 0.7, h, 0.7, fin, { top: false });
-        P.box(x, base + h + 1.5, z, w * 0.8, 3, d * 0.8, tint.clone().multiplyScalar(0.6), { surf: SURF.corrugated, topColor: roofC, topSurf: roofS });
-        this.parapet(x, z, w, d, base + h, roofC);
-        this.roofKit(x, z, w * 0.75, d * 0.75, base + h + 3, 2);
-        if (style === 'landmark') {
-          P.box(x, base + h + 6, z, w * 0.45, 6, d * 0.45, col(0xe8eef2), { surf: SURF.steel + FACADE.curtain, cell: [2.2, 3], topSurf: roofS });
-          P.box(x, base + h + 18, z, 0.5, 18, 0.5, tinted(0xd0d4d8, SURF.steel));
-        }
-      }
-      lobby(4.4, 0x50555a, 3);
-    } else if (style === 'neon') {
-      // Colourful shop: lit shop windows, an awning and a neon sign over the door.
-      box(base + h / 2, w, h, d, walls(pick(q, [SURF.plaster, SURF.plaster, SURF.brick, SURF.wood]) + FACADE.sash, [pick(q, [2.4, 3]), 3.2]));
-      lobby(3.2, pick(q, [0x2a2d30, 0x4a3a2c, 0x7a7468]));
-      const aw = tinted(pick(r, [0xe74c3c, 0x2e86c1, 0x27ae60, 0xf39c12, 0xff5fa2, 0x16a085]), SURF.fabric);
-      P.box(x + face[0] * (w / 2 + 0.8), base + 3.4, z + face[1] * (d / 2 + 0.8), face[0] ? 1.6 : w * 0.9, 0.18, face[1] ? 1.6 : d * 0.9, aw);
-      P.box(x, base + h + 0.4, z, w + 0.3, 0.8, d + 0.3, roofColor.clone().multiplyScalar(0.9), { surf: SURF.concrete, ...top });
-      const sw = Math.min((face[0] ? d : w) * 0.75, 9);
-      this.addSign(x + face[0] * (w / 2 + 0.26), base + 5.2, z + face[1] * (d / 2 + 0.26), face, sw, sw / 4, Math.floor(r() * SIGN_NAMES.length));
-      if (r() < 0.4) this.acUnit(x - face[1] * w * 0.2, base + h + 0.8, z + face[0] * d * 0.2);
-      this.roofKit(x, z, w, d, base + h + 0.8, 1);
-    } else if (style === 'hotel') {
-      // Pastel beach hotel: white balcony bands every floor, a roof parapet and sometimes a roof sign.
-      box(base + h / 2, w, h, d, walls(SURF.plaster + FACADE.office, [3, 3.2]));
-      const white = tinted(0xe6e2d8, SURF.plaster);
-      for (let y = 3.2; y < h - 1; y += 3.2) P.box(x, base + y, z, w + 0.9, 0.2, d + 0.9, white);
-      this.parapet(x, z, w + 0.3, d + 0.3, base + h, white, 1);
-      lobby(3, 0x6b7f86);
-      if (r() < 0.35) {
-        const sw = Math.min((face[0] ? d : w) * 0.8, 12);
-        this.addSign(x + face[0] * (w / 2 - 1), base + h + 1.2 + sw / 8, z + face[1] * (d / 2 - 1), face, sw, sw / 4, Math.floor(r() * SIGN_NAMES.length));
-      }
-      this.roofKit(x, z, w - 5, d - 5, base + h, 1);
-    } else if (style === 'warehouse') {
-      // Corrugated or brick shed with a sawtooth roof and roller doors to the street.
-      const brick = q() < 0.35;
-      P.box(x, base + h / 2, z, w, h, d, brick ? col(0x8a5542) : tint, { top: false, surf: brick ? SURF.brick + FACADE.sash : SURF.corrugated, cell: brick ? [4, 4] : null });
-      const along = w > d;
-      const teeth = Math.max(2, Math.round((along ? w : d) / 7));
-      const tl = (along ? w : d) / teeth;
-      roofColor.surf = SURF.corrugated;
-      for (let k = 0; k < teeth; k++) {
-        const o = -((along ? w : d) / 2) + tl * (k + 0.5);
-        P.gable(x + (along ? o : 0), base + h, z + (along ? 0 : o), along ? d + 0.4 : w + 0.4, tl, 2.2, roofColor, along ? Math.PI / 2 : 0);
-      }
-      P.box(x, base + h - 0.05, z, w, 0.1, d, roofColor, { sides: false });
-      const doorW = Math.min(6, (face[0] ? d : w) * 0.3);
-      for (const o of [-1, 1]) {
-        const off = o * (face[0] ? d : w) * 0.22;
-        P.box(x + face[0] * (w / 2 + 0.05) + (face[1] ? off : 0), base + 2.4, z + face[1] * (d / 2 + 0.05) + (face[0] ? off : 0),
-          face[0] ? 0.12 : doorW, 4.8, face[1] ? 0.12 : doorW, col(pick(q, [0x6a7076, 0x7d3b30, 0x35546b, 0x9aa09c])), { surf: SURF.paint + FACADE.roller });
-      }
-    } else if (style === 'house') {
-      box(base + h / 2, w, h, d, { ...walls(pick(q, [SURF.plaster, SURF.wood, SURF.brick]) + FACADE.sash, [2.8, 3]), top: false });
-      const tile = tinted(pick(r, [0x8e3b2f, 0x5b5b66, 0x6d4c3d, 0x3f5d73, 0xb5523b]), SURF.tiles);
-      const rot = w > d ? 0 : Math.PI / 2;
-      const [rw, rd] = w > d ? [w + 0.8, d + 0.8] : [d + 0.8, w + 0.8];
-      P.gable(x, base + h, z, rw, rd, 2.6, tile, rot);
-      P.box(x, base + h - 0.05, z, w, 0.1, d, tile, { sides: false });
-      P.box(x + w * 0.22, base + h + 1.9, z + d * 0.18, 0.7, 2.2, 0.7, tinted(0x8a5a48, SURF.brick)); // chimney
-    } else if (style === 'canalhouse') {
-      // Tall narrow house with a steep gable facing the canal.
-      box(base + h / 2, w, h, d, { ...walls(pick(q, [SURF.plaster, SURF.brick, SURF.brick]) + FACADE.sash, [2.2, 3.1]), top: false });
-      const tile = tinted(pick(r, [0x3f3f48, 0x7a3b2f, 0x2f4f5a]), SURF.tiles);
-      P.gable(x, base + h, z, w + 0.4, d + 0.4, 4.2, tile, 0);
-      P.box(x, base + h - 0.05, z, w, 0.1, d, tile, { sides: false });
-      P.box(x, base + 0.6, z, w + 0.08, 1.2, d + 0.08, tinted(0xb9b2a4, SURF.stone), { top: false });
-    } else {
-      // Mid-rise: brick, concrete or plaster over a row of shop fronts.
-      const kind = q();
-      const o = kind < 0.45 ? walls(SURF.brick + FACADE.sash, [pick(q, [2.6, 3.2]), 3.2], col(pick(q, [0x9c5a44, 0x7f4a3b, 0xb58463, 0xb9a78c, 0x6d4a44])))
-        : kind < 0.65 ? walls(SURF.concrete + FACADE.office, [3.4, 3.4], col(pick(q, [0xb0aca4, 0x8f9091, 0xc9c1b2])))
-          : walls(SURF.plaster + (facade === 'office' ? FACADE.office : FACADE.sash), [3, 3.2]);
-      box(base + h / 2, w, h, d, o);
-      P.box(x, base + h + 0.3, z, w + 0.3, 0.6, d + 0.3, o.color.clone().multiplyScalar(0.75), { surf: o.surf & 31, ...top });
-      lobby(3.2, pick(q, [0x2a2d30, 0x5a4a3a, 0x6f6a60]));
-      if (r() < 0.5) this.acUnit(x + w * 0.2, base + h + 0.6, z);
-      this.roofKit(x, z, w, d, base + h + 0.6, 1);
-      if (r() < 0.3) {
-        const sw = Math.min((face[0] ? d : w) * 0.6, 7);
-        this.addSign(x + face[0] * (w / 2 + 0.26), base + 4.6, z + face[1] * (d / 2 + 0.26), face, sw, sw / 4, Math.floor(r() * SIGN_NAMES.length));
-      }
-    }
-    P.seed = 0;
-  }
-
-  /** Low wall around a flat roof. */
-  parapet(x, z, w, d, y, color, h = 0.9) {
-    const P = this.cur.plain, t = 0.25;
-    for (const s of [-1, 1]) {
-      P.box(x, y + h / 2, z + s * (d / 2 - t / 2), w, h, t, color, { surf: color.surf ?? SURF.concrete });
-      P.box(x + s * (w / 2 - t / 2), y + h / 2, z, t, h, d - 2 * t, color, { surf: color.surf ?? SURF.concrete });
+  addBuilding(x, z, w, d, h, tint, style, face = [0, 1]) {
+    const r = this.rand, G = this.buildings, { cx, cz } = this.site;
+    this.physics.addStaticBox(x, CURB + h / 2, z, w / 2, h / 2, d / 2, SURFACES.concrete, 0, 0.5);
+    const v = { x0: x - w / 2, x1: x + w / 2, z0: z - d / 2, z1: z + d / 2 }, e = BLOCK / 2 - 9;
+    const sides = [v.z1 - cz > e, v.x1 - cx > e, cz - v.z0 > e, cx - v.x0 > e].map((s) => (s ? 'street' : 'alley'));
+    G.begin(v);
+    const signIndex = () => Math.floor(r() * SIGN_NAMES.length);
+    if (style === 'landmark') G.tower(v, h, { tint, steps: 2, crown: true, streets: [true, true, true, true] });
+    else if (style === 'stepped' || style === 'glasstower') G.towerLot(v, h, sides, { tint, stepped: style === 'stepped' });
+    else if (style === 'neon') {
+      const awning = col(pick(r, [0xb03a30, 0x2e6f9e, 0x2f8550, 0xc9851e, 0xc04a7c, 0x1f8574])), sign = signIndex();
+      r();
+      G.streetLot(v, h, sides, 'shops', { tint, face, awning, sign, shops: 1, signs: 0.8 });
+    } else if (style === 'hotel') G.hotel(v, h, sides, { tint, sign: r() < 0.35 ? signIndex() : undefined });
+    else if (style === 'warehouse') G.warehouse(v, h, sides, { tint, face });
+    else if (style === 'house') G.house(v, h, sides, { tint, face, tile: col(pick(r, [0x8e3b2f, 0x5b5b66, 0x6d4c3d, 0x3f5d73, 0xb5523b])) });
+    else if (style === 'canalhouse') G.canalHouse(v, h, sides, { tint, tile: col(pick(r, [0x3f3f48, 0x7a3b2f, 0x2f4f5a])) });
+    else {
+      r();
+      G.streetLot(v, h, sides, 'midrise', { face, sign: r() < 0.3 ? signIndex() : undefined, shops: 0.75, signs: 0.3 });
     }
   }
 
-  acUnit(x, y, z, s = 1) {
-    const P = this.cur.plain;
-    P.box(x, y + 0.75 * s, z, 2.4 * s, 1.5 * s, 1.8 * s, tinted(0xa9adaf, SURF.corrugated), { topSurf: SURF.steel });
-    P.box(x, y + 1.56 * s, z, 1.3 * s, 0.14 * s, 1.3 * s, tinted(0x2c2f32, SURF.steel));
+  /** A tower in the middle of a block, standing over the front row. Returns false where the courtyard stays open. */
+  addCourtTower(cx, cz, type) {
+    const q = this.buildings.begin({ x0: cx - 7, x1: cx + 7, z0: cz - 7, z1: cz + 7 });
+    if (q() > (type === 'midrise' ? 0.8 : 0.65)) return false;
+    const w = 12 + q() * 2, d = 12 + q() * 2, h = 42 + q() * 34;
+    this.physics.addStaticBox(cx, CURB + h / 2, cz, w / 2, h / 2, d / 2, SURFACES.concrete, 0, 0.5);
+    this.buildings.tower({ x0: cx - w / 2, x1: cx + w / 2, z0: cz - d / 2, z1: cz + d / 2 }, h, { steps: q() < 0.5 ? 2 : 1 });
+    return true;
   }
 
-  /** Things on a flat roof: stair head, plant, ducts, vents, solar panels, a water tank. Looks only. */
-  roofKit(x, z, w, d, y, amount = 1) {
-    const P = this.cur.plain, q = this.deco;
-    if (w < 6 || d < 6) return;
-    const at = () => [x + (q() - 0.5) * (w - 4.5), z + (q() - 0.5) * (d - 4.5)];
-    const [sx, sz] = [x + (w / 2 - 2.6) * (q() < 0.5 ? -1 : 1), z + (d / 2 - 2.6) * (q() < 0.5 ? -1 : 1)];
-    P.box(sx, y + 1.2, sz, 2.6, 2.4, 3, tinted(0x9a958c, SURF.concrete), { topSurf: SURF.roofing });
-    for (let k = 0; k < amount + 1; k++) if (q() < 0.75) this.acUnit(...((p) => [p[0], y, p[1]])(at()), 0.7 + q() * 0.6);
-    const [dx, dz] = at();
-    if (q() < 0.6) P.box(dx, y + 0.45, dz, q() < 0.5 ? w * 0.35 : 0.6, 0.5, 0.6, tinted(0xb6babd, SURF.steel));
-    for (let k = 0; k < 3; k++) { const [vx, vz] = at(); P.box(vx, y + 0.45, vz, 0.35, 0.9, 0.35, tinted(0x85898c, SURF.steel)); }
-    if (q() < 0.3) for (let k = 0; k < 4; k++) P.box(x - w * 0.2 + k * 1.3, y + 0.5, z + d * 0.18, 1.15, 0.08, 2.2, tinted(0x0c1730, SURF.steel));
-    else if (q() < 0.3) { const [tx, tz] = at(); P.box(tx, y + 2.6, tz, 2.2, 2.2, 2.2, tinted(0x7a5a40, SURF.wood)); for (const a of [-1, 1]) for (const b of [-1, 1]) P.box(tx + a * 0.9, y + 0.75, tz + b * 0.9, 0.14, 1.5, 0.14, tinted(0x55585c, SURF.steel)); }
-  }
-
-  /** A neon sign quad on a facade facing `face`, centred at (x, y, z). */
-  addSign(x, y, z, face, w, h, k) {
-    const [nx, nz] = face;
-    const rx = nz, rz = -nx; // viewer's right when looking at the face
-    const hw = w / 2, hh = h / 2;
-    const [u0, v0, u1, v1] = signUV(k);
-    const P = (a, b) => [x + rx * a, y + b, z + rz * a];
-    this.cur.sign.quad(P(-hw, -hh), P(hw, -hh), P(hw, hh), P(-hw, hh), [nx, 0, nz], [u0, v0, u1, v0, u1, v1, u0, v1], col(0xffffff));
-    this.signSpots.push({ x: x + nx * 3, z: z + nz * 3, color: SIGN_LIGHT[k % SIGN_LIGHT.length] });
-    // Dark backing board so the sign reads as a box from the side.
-    this.cur.plain.box(x - nx * 0.1, y, z - nz * 0.1, nx ? 0.18 : w + 0.2, h + 0.2, nz ? 0.18 : w + 0.2, tinted(0x1a1420, SURF.paint));
+  /** Bins beside the street lamps and cables between the houses across the road. Looks only. */
+  buildStreetParts() {
+    const q = rng(0xb1b5), colors = [0x2f4a3c, 0x33383c, 0x2b4560, 0x4a3f38].map(col);
+    const blockAt = (x, z) => {
+      const n = (v) => Math.min(GRID - 1, Math.max(0, Math.floor((v + HALF) / PITCH))), i = n(x), j = n(z);
+      return this.parts.block(`${i},${j}`, (this.roadLines[i] + this.roadLines[i + 1]) / 2, (this.roadLines[j] + this.roadLines[j + 1]) / 2);
+    };
+    const clear = (x, z) => !this.layBys.some((b) => x > b.x0 - 0.8 && x < b.x1 + 0.8 && z > b.z0 - 0.8 && z < b.z1 + 0.8)
+      && !this.roadProps.shelterSpots.some((p) => Math.hypot(p.x - x, p.z - z) < 4);
+    this.binPositions = [];
+    for (const [x, z, rot] of this.lampPositions) {
+      if (q() < 0.5) continue;
+      const s = q() < 0.5 ? 0.75 : -0.75, bx = x + Math.cos(rot) * s, bz = z - Math.sin(rot) * s;
+      if (!clear(bx, bz)) continue;
+      blockAt(bx, bz).add('bin', bx, CURB, bz, q() * 6.28, 1, 1, 1, pick(q, colors));
+      this.binPositions.push([bx, bz]);
+    }
+    const spans = this.roadLines.slice(0, -1).map((l, i) => [l + ROAD / 2, this.roadLines[i + 1] - ROAD / 2]);
+    this.buildings.cables(blockAt, this.roadLines.slice(1, -1), spans);
   }
 
   /** A stack of shipping containers (one collider per stack). */
@@ -649,7 +544,7 @@ export class City {
       for (let k = 0; k < n; k++) {
         const hz = z0 + SIDEWALK + 2 + step * (k + 0.5);
         const hgt = 10 + r() * 8;
-        this.addBuilding((hx0 + hx1) / 2, hz, hx1 - hx0, step - 0.6, hgt, 'resid', col(pick(r, tints)), 'canalhouse');
+        this.addBuilding((hx0 + hx1) / 2, hz, hx1 - hx0, step - 0.6, hgt, col(pick(r, tints)), 'canalhouse');
       }
     }
     // Trees and benches on the promenades.
@@ -770,8 +665,9 @@ export class City {
           if (c) m.setColorAt(k, c);
         });
       });
-      for (const m of meshes) { m.computeBoundingSphere(); this.scene.add(m); }
-      if (farParts) this.lods.push({ c: meshes[0].boundingSphere.center, r: meshes[0].boundingSphere.radius, near: meshes.slice(0, parts.length), far: meshes.slice(parts.length) });
+      for (const m of meshes) { m.computeBoundingSphere(); this.props.add(m); }
+      const s = meshes[0].boundingSphere, near = meshes.slice(0, parts.length);
+      this.lods.push({ c: s.center, r: s.radius, near, far: farParts ? meshes.slice(parts.length) : near });
     }
   }
 
@@ -825,15 +721,14 @@ export class City {
       this.scene.add(mesh);
       return mesh;
     };
-    const mats = (this.materials = { plain: worldMaterial(), sign: signMaterial() });
+    const plain = worldMaterial();
     this.chunkMeshes = [];
     for (const c of this.chunks.values()) {
-      for (const k of CHUNK_KINDS) {
-        const m = mk(c[k], mats[k], k !== 'sign');
-        if (m) this.chunkMeshes.push(m);
-      }
+      const m = mk(c.plain, plain);
+      if (m) this.chunkMeshes.push(m);
     }
-    mk(this.b.plain, mats.plain);
+    this.parts.finish();
+    mk(this.b.plain, plain);
     mk(this.b.asphalt, roadMaterial(), false);
     mk(this.b.water, waterMaterial({ vertexColors: true }), false);
     mk(this.b.marking, markingMaterial({ polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), false);
@@ -846,22 +741,26 @@ export class City {
     return { position: new THREE.Vector3(x, 0.8, z), yaw: 0 };
   }
 
-  /** Per frame, with the camera: swap planted areas between their full and light versions. */
+  /** Distance at which blocks stop being drawn, from the View distance setting. */
+  setView(k) { this.parts.setView(k); }
+
+  /** Per frame, with the camera: draw the buildings near it, and plants and lamps in a full, a light or no version. */
   updateLod(camera) {
     const p = camera.position;
+    this.parts.update(camera);
     for (const l of this.lods) {
-      const near = Math.hypot(p.x - l.c.x, p.z - l.c.z) - l.r < 75;
-      if (near === l.isNear) continue;
-      l.isNear = near;
-      for (const m of l.near) m.visible = near;
-      for (const m of l.far) m.visible = !near;
+      const d = Math.hypot(p.x - l.c.x, p.z - l.c.z) - l.r, state = d < 75 ? 'near' : d < this.parts.view ? 'far' : 'none';
+      if (state === l.state) continue;
+      l.state = state;
+      for (const m of l.far) m.visible = state === 'far';
+      if (state === 'near' || l.far !== l.near) for (const m of l.near) m.visible = state === 'near';
     }
   }
 
   update(dt) {
     const night = GFX.uNight.value;
     this.lampGlow.emissiveIntensity = 0.05 + 7 * night;
-    this.materials.sign.color.setScalar(0.72 + 0.5 * night);
+    this.parts.signMat.color.setScalar(0.72 + 0.5 * night);
     this.trafficLights.update(dt);
     this.coast?.update?.(dt);
   }

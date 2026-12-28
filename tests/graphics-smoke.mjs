@@ -59,7 +59,7 @@ check('"Changes" lets the clock run', clock[1] > clock[0], clock.map((h) => h.to
 
 const lod = await G(() => {
   const g = window.__cruise, L = g.city.lods;
-  return { n: L.length, near: L.filter((l) => l.isNear).length, ok: L.every((l) => l.near.every((m) => m.visible === l.isNear) && l.far.every((m) => m.visible !== l.isNear)) };
+  return { n: L.length, near: L.filter((l) => l.state === 'near').length, ok: L.filter((l) => l.far !== l.near).every((l) => l.near.every((m) => m.visible === (l.state === 'near')) && l.far.every((m) => m.visible === (l.state === 'far'))) };
 });
 check('trees: full models nearby, light ones in the distance', lod.ok && lod.near > 0 && lod.near < lod.n, JSON.stringify(lod));
 

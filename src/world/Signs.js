@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BLOCK_VIEW, BLOCK_FADE_PARS, blockFade } from '../gfx/WorldMaterial.js';
 
 /**
  * Neon shop signs: one canvas atlas (drawn once at start-up) holding every sign, so all the signs in
@@ -51,7 +52,20 @@ export function signUV(k) {
   return [cx / COLS, 1 - (cy + 1) / ROWS, (cx + 1) / COLS, 1 - cy / ROWS];
 }
 
-/** Material for the signs: unlit and outside tone mapping, so they glow against the sunset. */
-export function signMaterial() {
-  return new THREE.MeshBasicMaterial({ map: signAtlas(), vertexColors: true, toneMapped: false, fog: true });
+/**
+ * Material for the signs: unlit and outside tone mapping, so they glow against the sunset.
+ * parts: for the instanced sign boards, whose copies carry their atlas cell in iSurf (u0, v0, width, height).
+ */
+export function signMaterial({ parts = false } = {}) {
+  const mat = new THREE.MeshBasicMaterial({ map: signAtlas(), vertexColors: !parts, toneMapped: false, fog: true });
+  if (!parts) return mat;
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uBlockView = BLOCK_VIEW;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 iSurf;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = iSurf.xy + uv * iSurf.zw;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${BLOCK_FADE_PARS}`)
+      .replace('#include <map_fragment>', `${blockFade('vFogDepth')}\n#include <map_fragment>`);
+  };
+  mat.customProgramCacheKey = () => 'gfx-sign-parts';
+  return mat;
 }

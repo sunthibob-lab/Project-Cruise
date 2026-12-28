@@ -557,6 +557,7 @@ export class Game {
     const vd = s.viewDistance ?? 1;
     this.scene.fog.near = 220 * vd;
     this.scene.fog.far = 1100 * vd;
+    this.city.setView(vd);
     // Nothing past the fog is visible, so the far plane follows it (the sky dome is scaled to fit inside).
     const far = 1100 * vd + 80;
     if (this.camera.far !== far) {

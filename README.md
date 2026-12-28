@@ -34,6 +34,7 @@ npm run test:course         # every car x every handling preset through the cour
 npm run test:presets        # Easy / Normal / Simulation: every car in the handling lab, keyboard countersteer without the assist
 npm run test:collision      # kerbs, wall hits (no bounce, spin or tunnelling), reversing away, freeing a car stuck in a building
 npm run test:signals        # turn signals: on / switch / off, hazards, blink rate, self-cancel after a turn
+npm run test:city           # generated buildings: same street every run, all parts instanced, towers behind the front row, bins and cables clear of traffic, only near buildings drawn
 npm run test:world          # open-world layout: districts, coast, highway + links, no overlaps, traffic follows the player
 npm run test:skills         # skill combos (slide, air, top speed, near-miss geometry), multiplier, crash, wallet saving
 npm run test:highway        # Coast Highway traffic: lanes, 90 s circulation, passing, wrong-way player, spawning, police scope, reactions, beach walkers
@@ -143,11 +144,21 @@ The city is a 10 × 10 grid of blocks (88 m pitch, about 900 m across) inside a 
 
 Outside the city: **Coral Beach** (sand surface: less grip, more rolling drag) with palms, umbrellas and lifeguard towers; the canal flowing across it into the sea; a **pier** with food stalls and a turning **Ferris wheel**; **Ironworks Port** with container stacks, ship-to-shore cranes and a moored cargo ship; the **Coast Highway** (three lanes each way, median barrier with gaps at the junctions, guard rails, lamps), joined to the ring road by four link roads, its south leg running over the water past a cable-stayed bridge at the canal mouth. A car that ends up in the canal or the sea is towed back to the nearest street after about a second. The minimap shows the district name.
 
-Buildings, sidewalks and ground are merged into one mesh per 2 × 2-block chunk (all solid surfaces share one material, see Graphics), and trees, palms, lamps and benches are instanced per area with a light version for the distance, so whole chunks are skipped when they're off screen (also in the shadow pass). The camera's far plane follows the fog distance. Neon signs share one texture atlas and are drawn unlit. The hills inland, beyond the boundary wall, are scenery: you can't reach them.
+### Generated buildings
+
+Every building is put together from a small kit of parts: wall, ledge (cornices, sills, floor bands, roofs), pillar, balcony, fire escape, shop front, awning, sign, air conditioner and roof tank, plus gabled roofs for houses and sheds. Bins and overhead cables come from the same kit.
+
+- **Same street every run**: `City.js` draws each building's outline and height from the city seed; its style, colours and fittings come from a random sequence of its own, seeded by the city seed and its position. Changing one building never changes another.
+- **Styles**: brick, stone, plaster, concrete and glass fronts in the shopping and downtown streets (long lots are split into two buildings), beach hotels with a balcony per room, canal houses, suburban houses, brick and corrugated sheds.
+- **Towers behind the front row**: downtown lots have a row of low shop buildings on the street with the tower behind it; most shopping and old-town blocks have a tower in the middle of the block.
+- **Drawing**: each part has one `InstancedMesh` for the whole city (two for parts with a light version for the distance), about 20 draw calls for some 56,000 copies. When the camera has moved 9 m or turned about 10 degrees, the copies of the buildings near it and in view are packed into the buffers, nearest first. Buildings further than 460 m (times the View distance setting, never less than 280 m) are not drawn; they melt into the haze before that. Small parts (sills, air conditioners, bins, cables) are drawn within 75 m, and shadows within 110 m.
+- **Solid things**: one collider per building, as before. Bins and cables have none.
+
+Sidewalks, canal walls and ground are merged into one mesh per 2 × 2-block chunk (all solid surfaces share one material, see Graphics), and trees, palms, lamps and benches are instanced per area with a light version for the distance, so whole chunks are skipped when they're off screen (also in the shadow pass). The camera's far plane follows the fog distance. Neon signs share one texture atlas and are drawn unlit. The hills inland, beyond the boundary wall, are scenery: you can't reach them.
 
 **Activity limits, honestly:** the drift medal targets (800 / 1,800 / 3,200 points) are estimates from the scoring rate and the headless drift lab, not measured from real players. The speed-trap gold (510 km/h over three cameras) needs a car faster than the starter car. The browser test drives the player's car along each course with the AI driver (real physics), because the software-rendered test page runs at a few frames per second; it shortens Downtown Dash to one lap. AI rivals race through junctions where traffic keeps moving, so crashes can happen; a stuck rival is put back on the line after a few seconds.
 
-**Limits, honestly:** AI traffic uses the city grid and the Coast Highway loop, but not the four link roads, so cars never move between the two: the traffic pool follows the player instead (see Traffic AI). Pedestrians walk the city sidewalks, the beach promenade and the pier; the port and the countryside have nobody on foot. In the downtown spawn view the software-rendered test page draws about 480 calls and 0.75 M triangles (shadow pass included); real-GPU frame rates weren't measured here.
+**Limits, honestly:** AI traffic uses the city grid and the Coast Highway loop, but not the four link roads, so cars never move between the two: the traffic pool follows the player instead (see Traffic AI). Pedestrians walk the city sidewalks, the beach promenade and the pier; the port and the countryside have nobody on foot. In the downtown spawn view the software-rendered test page draws about 495 calls and 1.5 M triangles (shadow pass included); real-GPU frame rates weren't measured here.
 
 
 ## Graphics
@@ -226,7 +237,9 @@ src/
   world/Services.js       builds the service places: forecourts, buildings, colliders, zones
   world/Interactions.js   refuel / repair / wash / park / garage actions and prompts
   camera/CameraRig.js     chase / close / far chase, cockpit and hood cameras; distance setting; keeps out of walls
-  world/City.js           procedural city: per-district buildings, canal blocks, palms (meshes merged per 2x2-block chunk)
+  world/City.js           procedural city: layout, colliders, sidewalks, canal blocks, palms, bins
+  world/Buildings.js      generates each building from parts: heights, styles and colours from the seed; cables
+  world/CityParts.js      the parts and their instanced renderer: only the buildings near the camera are drawn
   world/TrafficLights.js  signal cycle, read by the traffic AI
   traffic/Route.js        lane-level route planner (turns, lane changes, stop lines)
   traffic/HighwayRoute.js Coast Highway geometry (lanes by centreline distance) and its route for the same driver
