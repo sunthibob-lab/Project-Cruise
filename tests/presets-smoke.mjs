@@ -72,6 +72,9 @@ await page.click('#btn-start');
 await page.waitForTimeout(800);
 
 // ---- 2. every car x every preset, real keys on the measured straight, then the uneven road ----
+// A small window: this part checks how the cars drive, not the picture, and software rendering of the full-size
+// frame is so slow that the physics falls far behind the keys.
+await page.setViewportSize({ width: 480, height: 270 });
 await page.keyboard.press('KeyT');
 await page.waitForTimeout(1200);
 const hold = async (key, ms) => { await page.keyboard.down(key); await page.waitForTimeout(ms); await page.keyboard.up(key); };
@@ -123,8 +126,8 @@ for (const id of cars) for (const preset of ['easy', 'normal', 'simulation']) {
   if (preset === 'normal' && id === 'suv') await page.screenshot({ path: `${out}/presets-rough.png` });
   await hold('KeyS', 2000);
   results[`${preset}:${id}`].rough = { up: +up.toFixed(3), offM: +off.toFixed(2), dist: Math.round(r0.z - (await car()).z) };
+  console.log(`${preset}:${id}`.padEnd(18), JSON.stringify(results[`${preset}:${id}`])); // as it goes: a run that is cut short still shows how far it got
 }
-for (const [k, r] of Object.entries(results)) console.log(k.padEnd(18), JSON.stringify(r));
 const R = Object.values(results);
 check('every car x preset reaches ~80 km/h on the keys', R.every((r) => r.kmh >= 70), R.map((r) => r.kmh).join(' '));
 check('keyboard lane change and held turn at speed: the car answers A and D both ways and never spins (slip < 12 deg), upright', R.every((r) => r.yawL > 0.05 && r.yawR < -0.05 && r.slipDeg < 12 && r.up > 0.95), R.map((r) => r.slipDeg).join(' '));
@@ -132,6 +135,7 @@ check('letting go of the key: the car straightens up within 1.2 s (yaw < 6 deg/s
 check('uneven road at ~60 km/h on the keys, all 330 m incl. the crests: upright, runs straight (< 1.5 m drift with no steering)', R.every((r) => r.rough.up > 0.97 && r.rough.offM < 1.5 && r.rough.dist > 320), R.map((r) => `${r.rough.offM}`).join(' '));
 
 // ---- 3. recovery in the city ----
+await page.setViewportSize({ width: 1280, height: 720 });
 await page.keyboard.press('KeyT');
 await page.waitForTimeout(1500);
 const freed = await page.evaluate(async () => {
