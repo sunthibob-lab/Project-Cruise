@@ -43,6 +43,10 @@ export class Menu {
     on('#btn-help', () => this.push('controls'));
     on('#btn-reset', () => { handlers.onReset(); this.close(); });
     on('#btn-lab', () => { handlers.onTestArea(); this.close(); });
+    const rec = root.querySelector('#btn-record');
+    rec.disabled = !handlers.onRecord;
+    if (rec.disabled) rec.querySelector('.btn-sub').textContent = '· not in this browser';
+    on('#btn-record', () => { this.close(); handlers.onRecord(); });
     on('#btn-quit', () => handlers.onQuitToTitle());
     on('#btn-map', () => this.openMap());
     on('#btn-map-back', () => this.back());

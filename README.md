@@ -56,6 +56,7 @@ npm run test:damage-browser   # front / side crashes into a building: HUD, dents
 npm run test:traffic-browser  # everything together: traffic, peds, parked cars, buses, pursuit, mode switches
 npm run test:handling-browser # handling test area, skid marks, camera reaction, surfaces
 npm run test:night          # the city's own light: every lamp, sign and lit shop window is a light, at most eight per pixel, a third of the windows lit, car lamps, night by default
+npm run test:film        # film finish: street blurs and the car stays sharp in every camera, tone curve, settings, a recorded clip that plays back
 npm run test:graphics-browser # day / sunset / night / wet, lamps light the road, signs tint their wall, bloom only on bright things, tree detail levels, paint finishes, dirt, no shader errors
 npm run test:menus            # main menu, settings (saved), presets, key remapping, controller navigation, layouts
 npm run test:hud              # fuel bar and warnings, gear box, condition panel, HUD size, layouts
@@ -173,6 +174,11 @@ Everything solid uses physically based materials (`MeshStandardMaterial` / `Mesh
 - **Night light** (`src/gfx/LightGrid.js`): about 1,280 street lamps, 700 signs and 2,000 lit shop windows are real lights with a position, a reach and a colour. The ground is divided into 4 m cells, and each cell lists its eight strongest lights once at load; a pixel looks up its cell and works out only those (four in the distance, three on Low). Headlights and tail lights of cars near the camera go into a second grid that follows it, four per cell. Lamps light the road under them, signs tint their wall and pavement. These lights cast no shadows. A third of the flat windows are lit; they glow but light nothing around them.
 - **Lamps that shine** (`src/gfx/Glow.js`): signs, lamp heads and car lamps are emissive materials that get brighter at night.
 - **Bloom** (`src/gfx/Bloom.js`, setting *Glow around lights*, off on Low): only surfaces that give off far more light than the picture can show (lamp heads, neon, head and tail lights) are blurred over their surroundings. It runs at night only.
+- **Film finish** (`src/gfx/Film.js`, settings *Film look* and *Motion blur*, both off on Low): the last step, on the whole 3D picture and never on the HUD.
+  - *Motion blur while playing*: `src/gfx/Velocity.js` works out how far each pixel moved from the depth buffer and the camera of the frame before; the 12 nearest cars move with themselves, and the player's car never blurs (a box round it, plus the parts that stick out, such as an open door). The smear is 1/60 s of movement whatever the frame rate. Camera changes and resets are cuts; a paused game has none. Pedestrians and wheels of other cars count as street.
+  - *Motion blur in a clip*: 8 pictures per video frame, averaged in linear light, with the camera fixed to the car while the shutter is open.
+  - Tone curve with deep blacks and soft highlights, warm highlights, slightly cool shadows, light vignette, thin horizontal streaks on lamps (night only), fine grain.
+- **Record a clip** (pause menu; `src/core/Recorder.js`): 30 fps WebM up to a minute, no sound and no HUD. The game waits for the pictures, so it runs in slow motion while filming on a slower machine; the clip plays at the right speed. The pause menu or the REC button ends it, then it asks to save or discard. Needs a browser with WebCodecs (`VideoEncoder`).
 - **Handling test area**: floodlit at night, so the courses stay readable.
 - **Quality presets** also set *Surface detail* (texture filtering; Low loads half-size textures and skips bumps, cracks and flakes) next to shadows, resolution and view distance.
 - **Cost**: the big surfaces are drawn near-to-far (`src/gfx/DrawOrder.js`) and shaders only read the layers that show. With software rendering at 1280 × 720 a street frame takes about 1.8 times as long as before the material upgrade on High (540 ms against 300 ms) and 1.6 times on Low, with slightly fewer draw calls (527 against 544). Loading takes about 3 to 4 s longer there, mostly shader compiling. None of this has been measured on a real graphics card.
@@ -190,6 +196,9 @@ src/
   gfx/LightGrid.js        thousands of small lights, the strongest few per pixel
   gfx/Glow.js             emissive lamps that follow the night
   gfx/Bloom.js            glow around the brightest things, at night
+  gfx/Film.js             the last step: motion blur, tone curve, streaks, vignette, grain
+  gfx/Velocity.js         how far every pixel moved since the last frame, for the motion blur
+  core/Recorder.js        films a clip: 8 pictures per video frame (core/WebM.js packs it, core/SaveFile.js saves it)
   gfx/CarLights.js        lists the city's lights, player beams, lamps of nearby cars, contact shadows
   gfx/Surfaces.js         the surface library (generated texture arrays)
   gfx/DrawOrder.js        draws the big surfaces near-to-far, so hidden ground is never shaded

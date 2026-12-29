@@ -43,6 +43,9 @@ import { CarLights, buildCityLights } from '../gfx/CarLights.js';
 import { buildSurfaces, setSurfaceDetail } from '../gfx/Surfaces.js';
 import { GFX, withoutWorldLight } from '../gfx/WorldLight.js';
 import { Bloom } from '../gfx/Bloom.js';
+import { Film } from '../gfx/Film.js';
+import { Recorder } from './Recorder.js';
+import { saveFile } from './SaveFile.js';
 import { Services } from '../world/Services.js';
 import { Interactions } from '../world/Interactions.js';
 import { EventManager } from '../game/EventManager.js';
@@ -106,6 +109,7 @@ export class Game {
     this.services = new Services(this.scene, this.physics, PLACES);
     buildCityLights(this.city, PLACES);
     this.bloom = new Bloom(this.renderer);
+    this.film = new Film(this.renderer, this.bloom); // motion blur, tone curve, vignette, streaks, grain
     this.lightUniforms = GFX;
     this.carLights = new CarLights(this.scene);
     this.spawn = this.city.spawnPoint();
@@ -174,6 +178,7 @@ export class Game {
       },
       onRepair: () => this.repairVehicle(),
       onReset: () => this.resetToSpawn(),
+      onRecord: Recorder.supported ? () => this.recordClip() : null,
       onGarage: () => this.garage.open('pause'),
       onTestArea: () => this.toggleTestArea(true),
       onQuitToTitle: () => this.quitToTitle(),
@@ -181,6 +186,10 @@ export class Game {
       onSound: (k) => this.audio.uiSound(k),
       isGarageOpen: () => this.garage?.isOpen,
       canPause: () => this.started && !this.garage.isOpen,
+    });
+    this.recorder = new Recorder(this, this.ui.querySelector('#rec'), (clip, problem) => {
+      this.clip = clip;
+      if (!clip) this.hud.showToast(`No clip: ${problem}`);
     });
     // ---- GPS: road graph, minimap, full map ----
     this.roadGraph = new RoadGraph(this.city.roadLines);
@@ -556,6 +565,8 @@ export class Game {
     }
     setSurfaceDetail(s.surfaceDetail);
     this.bloom.enabled = s.bloom;
+    this.film.look = s.filmLook;
+    this.film.blur = s.motionBlur;
     GFX.uLightMax.value = s.surfaceDetail === 'low' ? 3 : 8;
     this.atmosphere.setMode(s.timeOfDay ?? 'cycle');
     this.atmosphere.setWetness(s.wetRoads ?? 'auto');
@@ -705,7 +716,13 @@ export class Game {
     if (!(frameDt > 0)) frameDt = 1 / 60;
     frameDt = Math.min(frameDt, 0.1);
     this.fps += (1 / frameDt - this.fps) * 0.05;
+    if (this.recorder.active) this.recorder.run(now);
+    else this.frame(frameDt);
+    if (this.clip) this.offerClip();
+  }
 
+  /** Advance the game by frameDt seconds and draw it (a clip being filmed calls this several times per picture). */
+  frame(frameDt) {
     this.input.menuMode = this.menu.active || this.garage.isOpen;
     const axes = this.input.poll();
     if (this.menu.active || this.garage.isOpen) {
@@ -785,7 +802,8 @@ export class Game {
     this.carVisual.update(alpha, frameDt);
     this.trafficRenderer.update(this.traffic.cars, alpha, frameDt);
     GFX.uFlood.value = this.inTestArea ? 1 : 0;
-    this.carLights.update({ visual: this.carVisual, vehicle: this.vehicle }, this.events.run?.racers.length ? [...this.traffic.cars, ...this.events.run.racers.map((r) => ({ vehicle: r.veh }))] : this.traffic.cars, alpha, this.camera.position);
+    const cars = this.events.run?.racers.length ? [...this.traffic.cars, ...this.events.run.racers.map((r) => ({ vehicle: r.veh }))] : this.traffic.cars;
+    this.carLights.update({ visual: this.carVisual, vehicle: this.vehicle }, cars, alpha, this.camera.position);
     this.events.render(alpha, frameDt);
     this.peds.render(this.vehicle.position);
     const titleView = !this.started || (this.menu.current === 'title');
@@ -818,7 +836,44 @@ export class Game {
     }
     this.screenFX.update(frameDt, this.vehicle.kmh, this.paused ? 0 : this.vehicle.nitro.level, this.started && !this.paused);
     if (!this.paused) this.audio.update(this.vehicle);
-    this.bloom.render(this.scene, this.camera);
+    this.drawFrame(alpha, this.paused ? 0 : Math.min(frameDt, MAX_STEPS_PER_FRAME * this.physics.dt), cars);
+  }
+
+  /** The picture of this frame, with the film finish. dt: how far the game moved on; cars: everyone but the player. */
+  drawFrame(alpha, dt, cars) {
+    const { camera, film, recorder } = this, shot = recorder.shot, car = this.carVisual, seat = this.cameraRig.isFirstPerson;
+    recorder.hold(camera, car.group, seat);
+    film.track(camera, cars, alpha, dt);
+    if (!shot) film.render(this.scene, camera, car, seat);
+    else if (shot.open) film.expose(this.scene, camera, car, seat, shot.i, shot.n);
+    recorder.release(camera);
+  }
+
+  /** Film a clip of the drive (pause menu). It ends with the pause menu, the REC button or after a minute. */
+  async recordClip() {
+    if (!(await this.recorder.start())) this.hud.showToast('This browser cannot record video');
+  }
+
+  /** A clip is finished: ask what to do with it, once no other dialog (a race result, the garage) is in the way. */
+  offerClip() {
+    const { clip, menu } = this;
+    if (!clip || this.garage.isOpen || menu.current === 'dialog') return;
+    const leave = () => { this.clip = null; if (menu.stack.length > 1) menu.pop(); else menu.close(); };
+    const mb = clip.blob.size / 1e6;
+    menu.showDialog({
+      title: 'YOUR CLIP',
+      text: `${clip.seconds.toFixed(1)} s · ${clip.width} × ${clip.height} · ${mb < 1 ? '< 1' : Math.round(mb)} MB`,
+      back: false,
+      items: [
+        { id: 'btn-clip-save', label: 'Save clip', primary: true, fn: async () => {
+          const problem = await saveFile(clip.name, clip.blob);
+          if (problem) { this.hud.showToast(problem); return; }
+          this.hud.showToast(`Clip saved: ${clip.name}`);
+          leave();
+        } },
+        { id: 'btn-clip-discard', label: 'Discard clip', fn: leave },
+      ],
+    });
   }
 
   /** Road grime builds up slowly on tarmac and quickly off-road (grass, dirt). */

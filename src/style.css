@@ -852,3 +852,10 @@ kbd {
 .rc-fixed { list-style: none; padding: 0; margin: 12px auto 14px; display: flex; flex-wrap: wrap; gap: 6px 10px; justify-content: center; max-width: 840px; font-size: 12px; color: rgba(255,255,255,0.8); }
 .rc-fixed li { background: rgba(255,255,255,0.06); border-radius: 6px; padding: 3px 9px; }
 .rc-close { padding: 10px 30px; font-weight: 800; letter-spacing: 2px; }
+
+/* Filming a clip */
+#rec { position: absolute; right: 16px; top: 42%; z-index: 20; pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 6px 14px; border: 1px solid rgba(255, 80, 80, 0.5); border-radius: 999px; background: rgba(20, 8, 10, 0.78); color: #fff; font: inherit; font-size: 13px; cursor: pointer; }
+#rec[hidden], #ui.in-menu #rec { display: none; }
+#rec b::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 7px; border-radius: 50%; background: #ff4040; animation: recOn 1s steps(2, jump-none) infinite; }
+#rec small { color: rgba(255, 255, 255, 0.65); }
+@keyframes recOn { from { opacity: 1; } to { opacity: 0.25; } }

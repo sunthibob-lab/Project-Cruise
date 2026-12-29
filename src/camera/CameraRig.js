@@ -123,7 +123,7 @@ export class CameraRig {
     if (tr > 0.001 || judder > 0.001) {
       const k = tr * tr;
       const amp = (this.isFirstPerson ? 0.05 : 0.22) * k + judder * 0.012;
-      const t = performance.now() / 1000;
+      const t = (this.shakeClock = (this.shakeClock || 0) + dt);
       const n = (f, o) => Math.sin(t * f + o) * 0.6 + Math.sin(t * f * 2.3 + o * 1.7) * 0.4;
       this.camera.position.x += n(37, 0) * amp;
       this.camera.position.y += n(41, 2) * amp;

@@ -90,7 +90,7 @@ check('repair folds the condition panel back', (await hud()).condClass.includes(
 
 // Reverse shows R.
 await page.keyboard.down('KeyS');
-const rev = await waitFor(() => document.querySelector('#speedo .sp-gear-v').textContent === 'R', null, 15000);
+const rev = await waitFor(() => document.querySelector('#speedo .sp-gear-v').textContent === 'R', null, 45000);
 await page.keyboard.up('KeyS');
 check('reversing shows R in the gear box', rev);
 

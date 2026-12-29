@@ -98,7 +98,7 @@ export class Navigator {
     if (!this.dest) return;
     const p = vehicle.position;
     // Beacon pulse.
-    const t = performance.now() / 1000;
+    const t = (this.clock = (this.clock || 0) + dt);
     this.ring.scale.setScalar(1 + 0.08 * Math.sin(t * 3));
     const far = Math.hypot(p.x - this.dest.x, p.z - this.dest.z);
     this.beamMat.opacity = Math.min(0.32, 0.08 + far / 400);

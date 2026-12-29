@@ -67,6 +67,8 @@
         <div class="gps-text"><div><b class="gps-instr">Continue</b> <span class="gps-dist"></span></div><small class="gps-dest"></small></div>
       </div>
 
+      <!-- A clip is being filmed -->
+      <button id="rec" hidden aria-label="Stop filming and save the clip"><b>REC 0:00</b><small>Pause or click to save</small></button>
       <!-- Service prompt (fuel, repair, wash, parking, garage) -->
       <div id="prompt" aria-live="polite"><span class="pr-key">F</span><span class="pr-text"></span><span class="pr-bar"><i></i></span></div>
 
@@ -183,6 +185,7 @@
           <button id="btn-help" class="btn">Controls</button>
           <button id="btn-repair" class="btn">Repair vehicle <span class="btn-sub"></span></button>
           <button id="btn-lab" class="btn">Handling test area</button>
+          <button id="btn-record" class="btn">Record a clip <span class="btn-sub">· slow while filming, no sound</span></button>
           <button id="btn-reset" class="btn">Reset to start</button>
           <button id="btn-quit" class="btn subtle">Quit to title</button>
         </div>
