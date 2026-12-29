@@ -284,6 +284,7 @@ export class HUD {
     });
     this.gDot = this.telemetry.querySelector('.gdot');
     this.telText = this.telemetry.querySelector('.ttext');
+    this.telTimes = this.telemetry.querySelector('.ttimes');
   }
 
   /** Police pursuit panel: { active, escape (0-1), busted (0-1), cars: Set, stars (1-5), seen } */
@@ -408,8 +409,17 @@ export class HUD {
       this.telText.innerHTML =
         `${fps.toFixed(0)} fps · ${Math.round(rpm)} rpm · thr ${(vehicle.throttle * 100).toFixed(0)}% · brk ${(vehicle.brake * 100).toFixed(0)}%<br>` +
         `steer ${((vehicle.steerAngle * 180) / Math.PI).toFixed(1)}° · body slip ${((vehicle.bodySlipAngle * 180) / Math.PI).toFixed(1)}° · lat ${(la.x / 9.81).toFixed(2)}g · long ${(-la.z / 9.81).toFixed(2)}g`;
+      if (this.times && this.frame % 30 === 0) this.showTimes(this.times);
     } else if (!this.settings.get('telemetry')) {
       this.telemetry.classList.remove('show');
     }
+  }
+
+  /** What one frame costs, effect by effect (FrameTimes.js). 60 fps leaves 16.7 ms for each of the two sums. */
+  showTimes(t) {
+    const row = (name, ms, cls = '') => `<div class="${cls}"><span>${name}</span><span>${ms.toFixed(2)} ms</span></div>`;
+    this.telTimes.innerHTML = row('Processor, whole frame', t.cpu, 'sum') + (t.ext
+      ? row('Graphics card, whole frame', t.total, 'sum') + t.list().map(([n, ms]) => row(n, ms)).join('')
+      : '<div>This browser does not time the graphics card</div>');
   }
 }

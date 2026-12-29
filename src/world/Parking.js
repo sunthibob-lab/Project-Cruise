@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SURFACES } from '../physics/PhysicsWorld.js';
 import { restHeight } from '../vehicle/Cars.js';
 import { TYPES } from '../traffic/TrafficTypes.js';
+import { viewChanged } from '../gfx/NearCopies.js';
 import { TrafficRenderer } from '../traffic/TrafficRenderer.js';
 import { noLayBys } from './Districts.js';
 
@@ -146,8 +147,15 @@ export class ParkedCars {
         this.cars.push({ vehicle, style: type, color: t.paints[Math.floor(r() * t.paints.length)], signal: null, hazard: false, siren: false, braking: false, collider, bay, x, z, yaw });
       }
     }
-    // Static: draw once with a private renderer (no per-frame cost).
+    // A private renderer, refilled only when the camera has moved or turned (see update).
     this.renderer = new TrafficRenderer(scene, Math.max(64, this.cars.length), true);
     this.renderer.update(this.cars, 1, 0);
+    this.last = {};
+  }
+
+  /** Keep the cars near the camera, and those in view up to `range` metres (where the city blocks end). */
+  update(camera, range) {
+    if (!viewChanged(this.last, camera, range)) return;
+    this.renderer.update(this.cars, 1, 0, camera, range);
   }
 }

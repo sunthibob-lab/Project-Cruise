@@ -596,6 +596,6 @@ export class Garage {
     if (w > 900) cam.setViewOffset(w, h, -Math.min(260, w * 0.17), h * 0.03, w, h);
     else cam.setViewOffset(w, h, 0, h * 0.2, w, h);
     cam.updateProjectionMatrix();
-    renderer.render(this.scene, cam);
+    renderer.toScreen(this.scene, cam);
   }
 }

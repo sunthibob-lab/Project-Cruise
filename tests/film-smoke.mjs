@@ -215,6 +215,34 @@ r = await page.evaluate(() => {
   return { kmh: v.speed * 3.6, car: at(0.5, 0.5), road: at(0.5, 0.12) };
 });
 check('a car you drive beside is not smeared like the road', r && r.road > 3 && r.car < r.road * 0.15, r ? `at ${r.kmh.toFixed(0)} km/h: road ${r.road.toFixed(1)} px, car ${r.car.toFixed(1)} px` : 'no moving car found');
+
+// ---- the list of what each effect costs (F3) ----
+r = await page.evaluate(() => {
+  const g = window.__cruise, t = g.film.times, gl = t.gl;
+  // This machine may have no graphics card: a stand-in timer that says 2 ms for every question, one frame late.
+  const keep = t.ext, fns = ['beginQuery', 'endQuery', 'createQuery', 'getQueryParameter', 'getParameter'];
+  let open = 0, wrong = 0;
+  const ask = gl.getParameter.bind(gl);
+  t.ext = { TIME_ELAPSED_EXT: 1, GPU_DISJOINT_EXT: 2 };
+  gl.beginQuery = () => { if (open++) wrong++; };
+  gl.endQuery = () => { if (--open) wrong++; };
+  gl.createQuery = () => ({});
+  gl.getQueryParameter = (q, k) => (k === gl.QUERY_RESULT ? 2e6 : true);
+  gl.getParameter = (k) => (k === 2 ? false : ask(k));
+  g.settings.set('telemetry', true);
+  t.on = true;
+  g.film.look = g.film.blur = true;
+  window.T.push(70);
+  for (let i = 0; i < 4; i++) g.frame(1 / 60);
+  g.hud.showTimes(t);
+  const out = { wrong, open, names: t.list().map((x) => x[0]), total: t.total, rows: document.querySelectorAll('.ttimes div').length };
+  for (const f of fns) delete gl[f];
+  t.ext = keep; t.on = false;
+  g.settings.set('telemetry', false);
+  return out;
+});
+check('F3 lists the time of every effect', r.wrong === 0 && r.open === 0 && r.names.length === 6 && r.rows === 8 && Math.abs(r.total - 14) < 0.1, JSON.stringify(r)); // the city is asked twice: before and after the shadows
+
 check('no errors', errors.length === 0, errors.slice(0, 3).join(' | '));
 await browser.close();
 process.exit(failed ? 1 : 0);

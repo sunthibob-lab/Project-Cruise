@@ -62,7 +62,8 @@ vec3 gridLight(highp sampler2D list, uint i, vec3 P, out vec3 L) {
 export const GRID_LIGHTS = /* glsl */`
   if (uLampOn > 0.003 && vGfxW.y < uLightTop) {
     ivec2 cell = ivec2(floor((vGfxW.xz + ${(SPAN / 2).toFixed(1)}) / ${CELL.toFixed(1)}));
-    int most = length(vGfxW - cameraPosition) > 150.0 ? min(uLightMax, 4) : uLightMax;
+    float away = length(vGfxW - cameraPosition);
+    int most = min(uLightMax, away > 110.0 ? 4 : away > 70.0 ? 6 : 8);
     if (cell.x >= 0 && cell.y >= 0 && cell.x < ${N} && cell.y < ${N}) {
       uvec4 list = texelFetch(uLightCells, ivec2(cell.x * 2, cell.y), 0);
       for (int k = 0; k < most; k++) {

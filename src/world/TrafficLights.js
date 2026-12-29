@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { NearCopies } from '../gfx/NearCopies.js';
 import { SURFACES } from '../physics/PhysicsWorld.js';
 
 const PHASES = [
@@ -75,6 +76,8 @@ export class TrafficLights {
       physics.addStaticCylinder(it.x, 2.95, it.z, 2.8, 0.13, SURFACES.default);
     });
     scene.add(poles, arms, housings);
+    this.copies = new NearCopies();
+    for (const m of [poles, arms, housings]) this.copies.add(m);
 
     for (const g of ['ns', 'ew']) {
       for (const c of Object.keys(lampOffsets)) {
@@ -82,6 +85,7 @@ export class TrafficLights {
         const mesh = new THREE.InstancedMesh(lampGeo, this.mats[g][c], list.length);
         list.forEach((m, k) => mesh.setMatrixAt(k, m));
         scene.add(mesh);
+        this.copies.add(mesh, 1100); // the lit lamps are seen from far away
       }
     }
     this.apply();

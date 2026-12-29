@@ -92,7 +92,7 @@ export class Velocity {
       if (!pose) this.poses.set(v, (pose = { m: new THREE.Matrix4(), prev: new THREE.Matrix4(), tick: -1 }));
       pose.prev.copy(pose.m);
       pose.m.compose(this._p.lerpVectors(v.prevPosition, v.position, alpha), this._q.slerpQuaternions(v.prevQuaternion, v.quaternion, alpha), this._one);
-      if (pose.tick === this.tick - 1) this.near.push({ v, pose, d });
+      if (pose.tick === this.tick - 1 && this._d.dot(this._p.subVectors(v.position, camera.position)) > -8) this.near.push({ v, pose, d }); // not those behind the camera
       pose.tick = this.tick;
     }
     this.near.sort((a, b) => a.d - b.d);

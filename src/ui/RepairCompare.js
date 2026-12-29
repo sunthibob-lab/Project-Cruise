@@ -14,8 +14,7 @@ export function snapshot(renderer, scene, camera, width = 420) {
     camera.aspect = size.x / size.y;
     camera.updateProjectionMatrix();
   }
-  renderer.setRenderTarget(null);
-  renderer.render(scene, camera);
+  renderer.toScreen(scene, camera);
   const c = document.createElement('canvas');
   c.width = width;
   c.height = Math.round((width * src.height) / src.width);

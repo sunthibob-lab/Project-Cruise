@@ -211,8 +211,12 @@ const POLICE = () => {
 
 export const MODELS = { sedan: SEDAN, suv: SUV, pickup: PICKUP, sports: SPORTS, van: VAN, bus: BUS, police: POLICE };
 
-export function wheelModel() {
+/** plain: for wheels far away, a few pixels across. */
+export function wheelModel(plain = false) {
   const r = 0.34, w = 0.24;
+  if (plain) {
+    return mergeGeometries([part(new THREE.CylinderGeometry(r, r, w, 9).rotateZ(Math.PI / 2), 0x18181a), part(new THREE.CylinderGeometry(r * 0.62, r * 0.62, w + 0.03, 5).rotateZ(Math.PI / 2), 0xa3a8af)]);
+  }
   const tire = new THREE.CylinderGeometry(r, r, w, 16).rotateZ(Math.PI / 2);
   const rim = new THREE.CylinderGeometry(r * 0.62, r * 0.62, w + 0.012, 8).rotateZ(Math.PI / 2);
   const spoke = new THREE.BoxGeometry(w + 0.02, r * 1.15, 0.06);

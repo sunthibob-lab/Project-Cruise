@@ -73,7 +73,7 @@ export class Game {
 
   async init() {
     // ---- Renderer ----
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' }));
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: false, powerPreference: 'high-performance' })); // smoothed off-screen, see Bloom.js
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.NeutralToneMapping; // keeps paint, signs and markings their true colour (filmic curves greyed them)
     r.toneMappingExposure = 1.05;
@@ -109,6 +109,7 @@ export class Game {
     this.services = new Services(this.scene, this.physics, PLACES);
     buildCityLights(this.city, PLACES);
     this.bloom = new Bloom(this.renderer);
+    this.renderer.toScreen = (scene, camera) => this.bloom.plain(scene, camera);
     this.film = new Film(this.renderer, this.bloom); // motion blur, tone curve, vignette, streaks, grain
     this.lightUniforms = GFX;
     this.carLights = new CarLights(this.scene);
@@ -154,6 +155,7 @@ export class Game {
     this.audio = new EngineAudio();
     this.hud = new HUD(this.ui, this.settings, this.vehicle.cfg.redlineRpm);
     this.hud.setRedline(this.vehicle.cfg.redlineRpm, this.vehicle.cfg.limiterRpm);
+    this.hud.times = this.film.times;
     // Money and skill combos (power slides, near misses, air, top speed).
     this.wallet = new Wallet();
     this.career.wallet = this.wallet;
@@ -717,7 +719,12 @@ export class Game {
     frameDt = Math.min(frameDt, 0.1);
     this.fps += (1 / frameDt - this.fps) * 0.05;
     if (this.recorder.active) this.recorder.run(now);
-    else this.frame(frameDt);
+    else {
+      const times = this.film.times, t0 = performance.now();
+      times.on = this.settings.get('telemetry');
+      this.frame(frameDt);
+      if (times.on) times.cpu += (performance.now() - t0 - times.cpu) * 0.05;
+    }
     if (this.clip) this.offerClip();
   }
 
@@ -800,7 +807,6 @@ export class Game {
     v0.indicatorLit = this.signals.update(frameDt, v0.steerAngle / v0.cfg.maxSteerAngle);
     v0.indicator = this.signals.state;
     this.carVisual.update(alpha, frameDt);
-    this.trafficRenderer.update(this.traffic.cars, alpha, frameDt);
     GFX.uFlood.value = this.inTestArea ? 1 : 0;
     const cars = this.events.run?.racers.length ? [...this.traffic.cars, ...this.events.run.racers.map((r) => ({ vehicle: r.veh }))] : this.traffic.cars;
     this.carLights.update({ visual: this.carVisual, vehicle: this.vehicle }, cars, alpha, this.camera.position);
@@ -818,6 +824,8 @@ export class Game {
       this.cameraRig.update(frameDt, this.vehicle, this.carVisual);
     }
     this.city.updateLod(this.camera);
+    this.camera.updateMatrixWorld();
+    this.trafficRenderer.update(this.traffic.cars, alpha, frameDt, this.camera); // after the camera: only what it can see
     this.drawOrder.update(this.camera);
     this.atmosphere.update(frameDt, this.camera, this.carVisual.group.position, !this.paused);
 

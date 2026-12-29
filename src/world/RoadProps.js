@@ -1,5 +1,6 @@
 import { CANAL_I } from './Layout.js';
 import * as THREE from 'three';
+import { NearCopies } from '../gfx/NearCopies.js';
 import { SURFACES } from '../physics/PhysicsWorld.js';
 
 /**
@@ -67,6 +68,7 @@ export class RoadProps {
   constructor(scene, physics, roadLines, roadWidth, curb, half, marking = null) {
     const bayColor = new THREE.Color(0xf2c418);
     this.mesh = [];
+    this.copies = new NearCopies();
     const L = roadLines, R = roadWidth / 2;
     const pole = new THREE.MeshStandardMaterial({ color: 0x8a9096, roughness: 0.5, metalness: 0.5 });
     const poleGeo = new THREE.CylinderGeometry(0.05, 0.05, 2.4, 6).translate(0, 1.2 + curb, 0);
@@ -135,6 +137,7 @@ export class RoadProps {
       m.count = list.length;
       m.castShadow = true;
       scene.add(m);
+      if (list.length) this.copies.add(m);
       return m;
     };
     mk(poleGeo, pole, poles);

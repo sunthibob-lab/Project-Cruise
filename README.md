@@ -56,6 +56,7 @@ npm run test:damage-browser   # front / side crashes into a building: HUD, dents
 npm run test:traffic-browser  # everything together: traffic, peds, parked cars, buses, pursuit, mode switches
 npm run test:handling-browser # handling test area, skid marks, camera reaction, surfaces
 npm run test:night          # the city's own light: every lamp, sign and lit shop window is a light, at most eight per pixel, a third of the windows lit, car lamps, night by default
+npm run test:near        # nothing in view (or throwing a shadow into it) is left out of the picture
 npm run test:film        # film finish: street blurs and the car stays sharp in every camera, tone curve, settings, a recorded clip that plays back
 npm run test:graphics-browser # day / sunset / night / wet, lamps light the road, signs tint their wall, bloom only on bright things, tree detail levels, paint finishes, dirt, no shader errors
 npm run test:menus            # main menu, settings (saved), presets, key remapping, controller navigation, layouts
@@ -103,7 +104,7 @@ Every keyboard key can be changed in **Settings → Interface → Keyboard keys 
 | Recover car | R | Back |
 | Pause menu | Esc / P | Start |
 | Controls overlay | H | |
-| Telemetry | F3 | |
+| Telemetry and frame times | F3 | |
 
 In menus: arrow keys / D-pad / left stick move, Enter / A select, Esc / B back, LB / RB switch tabs, ← → change a setting.
 
@@ -171,7 +172,7 @@ Everything solid uses physically based materials (`MeshStandardMaterial` / `Mesh
 - **Surface library** (`src/gfx/Surfaces.js`): 20 tiling materials (concrete, brick, asphalt, rock, leather ...) generated at start-up in about 0.4 s into two texture arrays (colour + roughness; normal + cavity + metalness). No image files are downloaded. The city, ground and cars all read from it.
 - **World** (`src/gfx/WorldMaterial.js`): walls with four window styles, asphalt in several scales (grain, cracks, repairs, wheel tracks, oil, gutters, puddles), worn markings, triplanar rock on steep ground with grass on flat ground, wet sand at the shore, water.
 - **Cars** (`src/vehicle/CarSurface.js`): flakes under a clear coat, four paint finishes (garage: gloss, metallic, satin, matte), tyre tread, drilled discs, brake dust, heat-coloured exhaust tips, leather, fabric and grained plastic. Road grime gathers on sills, arches and flanks, soot at the exhaust, and chips and scratches go through primer to bare metal where the car is damaged.
-- **Night light** (`src/gfx/LightGrid.js`): about 1,280 street lamps, 700 signs and 2,000 lit shop windows are real lights with a position, a reach and a colour. The ground is divided into 4 m cells, and each cell lists its eight strongest lights once at load; a pixel looks up its cell and works out only those (four in the distance, three on Low). Headlights and tail lights of cars near the camera go into a second grid that follows it, four per cell. Lamps light the road under them, signs tint their wall and pavement. These lights cast no shadows. A third of the flat windows are lit; they glow but light nothing around them.
+- **Night light** (`src/gfx/LightGrid.js`): about 1,280 street lamps, 700 signs and 2,000 lit shop windows are real lights with a position, a reach and a colour. The ground is divided into 4 m cells, and each cell lists its eight strongest lights once at load; a pixel looks up its cell and works out only those (six from 70 m, four from 110 m, three on Low). Headlights and tail lights of cars near the camera go into a second grid that follows it, four per cell. Lamps light the road under them, signs tint their wall and pavement. These lights cast no shadows. A third of the flat windows are lit; they glow but light nothing around them.
 - **Lamps that shine** (`src/gfx/Glow.js`): signs, lamp heads and car lamps are emissive materials that get brighter at night.
 - **Bloom** (`src/gfx/Bloom.js`, setting *Glow around lights*, off on Low): only surfaces that give off far more light than the picture can show (lamp heads, neon, head and tail lights) are blurred over their surroundings. It runs at night only.
 - **Film finish** (`src/gfx/Film.js`, settings *Film look* and *Motion blur*, both off on Low): the last step, on the whole 3D picture and never on the HUD.
@@ -182,6 +183,24 @@ Everything solid uses physically based materials (`MeshStandardMaterial` / `Mesh
 - **Handling test area**: floodlit at night, so the courses stay readable.
 - **Quality presets** also set *Surface detail* (texture filtering; Low loads half-size textures and skips bumps, cracks and flakes) next to shadows, resolution and view distance.
 - **Cost**: the big surfaces are drawn near-to-far (`src/gfx/DrawOrder.js`) and shaders only read the layers that show. With software rendering at 1280 × 720 a street frame takes about 1.8 times as long as before the material upgrade on High (540 ms against 300 ms) and 1.6 times on Low, with slightly fewer draw calls (527 against 544). Loading takes about 3 to 4 s longer there, mostly shader compiling. None of this has been measured on a real graphics card.
+- **Frame time per effect**: the telemetry overlay (F3) lists the processor time of a frame and, in browsers that offer a graphics card timer (`EXT_disjoint_timer_query_webgl2`, mostly Chrome and Edge on a computer), the time of the city, shadows, motion blur, glow, streaks and tone curve (`src/gfx/FrameTimes.js`). 60 fps leaves 16.7 ms for each of the two sums.
+- **What was made cheaper**, checked by comparing pictures of the very same moment before and after (standing still: 99 % of the pixels exactly equal; at speed only the noise inside the blur differs):
+  - Parked cars, road signs and traffic lights that are neither in view nor able to throw a shadow into it are no longer drawn (`src/gfx/NearCopies.js`); wheels of cars more than 40 m away are plainer. A street frame went from 1.47 to 1.03 million triangles, the shadow map from 469,000 to 253,000.
+  - City lights per pixel: eight up to 70 m, six up to 110 m, four beyond (it was eight up to 150 m). Headlights skip what they don't reach.
+  - Motion blur: two steps of four samples instead of up to fourteen. Half resolution was tried and dropped: it softened thin lines visibly.
+  - The canvas has no anti-aliasing of its own any more: every picture is smoothed once, in the off-screen frame, and was smoothed twice before.
+
+  | Software rendering, 800 × 450, wet street at night | Before | After |
+  |---|---|---|
+  | Whole frame | 773 ms | 718 ms |
+  | Triangles alone (almost no pixels) | 200 ms | 183 ms |
+  | 4× edge smoothing | 245 ms | 192 ms |
+  | City lights | 191 ms | 98 ms |
+  | Shadow map | 102 ms | 66 ms |
+  | Smear pass / velocity pass | 46 / 31 ms | 38 / 22 ms |
+  | Tone curve, vignette, grain / streaks / glow passes | 17 / 15 / 11 ms | 16 / 14 / 10 ms |
+
+  Single effects are measured by switching them off and vary by about ± 25 ms from run to run, so they don't add up; the passes are steadier. The game's own processor time is 5 to 6 ms a frame there (physics, traffic, HUD and sending the picture to the graphics card, without the drawing itself). **These figures only rank the effects: no real graphics card was available, so 60 fps has not been confirmed.** Press F3 on the machine you play on.
 
 ## Architecture
 
@@ -201,6 +220,8 @@ src/
   core/Recorder.js        films a clip: 8 pictures per video frame (core/WebM.js packs it, core/SaveFile.js saves it)
   gfx/CarLights.js        lists the city's lights, player beams, lamps of nearby cars, contact shadows
   gfx/Surfaces.js         the surface library (generated texture arrays)
+  gfx/NearCopies.js       leaves out parked cars, signs and signals nobody can see
+  gfx/FrameTimes.js       graphics card time per effect, for the F3 overlay
   gfx/DrawOrder.js        draws the big surfaces near-to-far, so hidden ground is never shaded
   gfx/WorldMaterial.js    walls and windows, roads, markings, terrain, water
   world/Foliage.js        tree and palm models (full and light) and their leaf / bark materials

@@ -749,6 +749,7 @@ export class City {
   updateLod(camera) {
     const p = camera.position;
     this.parts.update(camera);
+    for (const c of [this.parked, this.roadProps.copies, this.trafficLights.copies]) c.update(camera, this.parts.view);
     for (const l of this.lods) {
       const d = Math.hypot(p.x - l.c.x, p.z - l.c.z) - l.r, state = d < 75 ? 'near' : d < this.parts.view ? 'far' : 'none';
       if (state === l.state) continue;

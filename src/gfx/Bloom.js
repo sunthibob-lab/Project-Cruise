@@ -47,22 +47,32 @@ export class Bloom {
     this.on = false;
   }
 
+  /** A picture without glow (garage, photos), smoothed like the others: the canvas itself has no anti-aliasing. */
+  plain(scene, camera) {
+    const keep = this.enabled;
+    this.enabled = false;
+    this.render(scene, camera);
+    this.enabled = keep;
+  }
+
   render(scene, camera) {
     const r = this.renderer, night = GFX.uNight.value;
     this.on = this.enabled && night > 0.02;
-    if (!this.on) { r.render(scene, camera); return; }
     r.getDrawingBufferSize(this.size);
     const { x: w, y: h } = this.size;
     if (this.frame.width !== w || this.frame.height !== h) this.frame.setSize(w, h);
-    GFX.uGlare.value = r.toneMappingExposure;
+    GFX.uGlare.value = this.on ? r.toneMappingExposure : 0;
     r.setRenderTarget(this.frame);
     r.render(scene, camera);
     GFX.uGlare.value = 0;
     const count = r.info.autoReset, clear = r.autoClear;
     r.info.autoReset = false; // the figures stay those of the scene, plus these few passes
     r.autoClear = false;
-    this.final.uniforms.tGlow.value = this.pyramid(this.frame);
-    this.final.uniforms.uStrength.value = this.strength * night;
+    if (this.on) {
+      this.times?.mark('Glow around lights');
+      this.final.uniforms.tGlow.value = this.pyramid(this.frame);
+    }
+    this.final.uniforms.uStrength.value = this.on ? this.strength * night : 0;
     this.draw(this.final, this.frame, null);
     r.info.autoReset = count;
     r.autoClear = clear;

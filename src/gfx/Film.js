@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { pass } from './Bloom.js';
 import { Velocity } from './Velocity.js';
 import { GFX } from './WorldLight.js';
+import { FrameTimes } from './FrameTimes.js';
 
 /**
  * The film finish, the last thing done to the picture:
@@ -15,7 +16,7 @@ import { GFX } from './WorldLight.js';
  * With "Film look" and "Motion blur" both off the frame goes through Bloom.js alone, as before.
  */
 export const SHUTTER = 1 / 60; // seconds: half of a 30 fps video frame, the classic 180 degree shutter
-const TAPS = 14;
+const SHARP = 0.75, SHORT = 6; // pixels of movement: below the first a pixel is left alone, below the second four samples do
 
 const LINEAR = /* glsl */`
 uniform float uFilm;
@@ -31,6 +32,7 @@ export class Film {
     this.renderer = renderer;
     this.bloom = bloom;
     this.velocity = new Velocity(renderer);
+    this.times = bloom.times = new FrameTimes(renderer);
     this.look = true; // "Film look"
     this.blur = true; // "Motion blur"
     const half = (o = {}) => new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false, ...o });
@@ -39,34 +41,47 @@ export class Film {
     this.frame.isXRRenderTarget = true;
     this.frame.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType);
     this.linear = half();
+    this.smeared = half();
     this.sum = half();
     this.streaks = [half(), half()];
 
     const film = (this.filmOn = { value: 1 });
-    this.motion = pass(`${LINEAR}
-      uniform sampler2D tVel; uniform float uSeed, uBlur;
-      void main() {
-        vec4 c = light(texture2D(tMap, vUv)); gl_FragColor = c;
-        if (uBlur < 0.5) return;
-        vec4 v = texture2D(tVel, vUv);
-        float car = v.z; // with its smoothed edge
-        car = max(car, max(texture2D(tVel, vUv + vec2(uPx.x, 0.0)).z, texture2D(tVel, vUv - vec2(uPx.x, 0.0)).z));
-        car = max(car, max(texture2D(tVel, vUv + vec2(0.0, uPx.y)).z, texture2D(tVel, vUv - vec2(0.0, uPx.y)).z));
-        float len = length(v.xy / uPx);
-        if (car > 0.01 || len < 0.75) return;
-        float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uSeed * 5.588, vec2(0.06711056, 0.00583715)))), n = 1.0;
-        float taps = clamp(ceil(len * 0.6), 4.0, ${TAPS.toFixed(1)}); // short smears need few
-        for (int i = 0; i < ${TAPS}; i++) {
-          if (float(i) >= taps) break;
-          float t = (float(i) + j) / taps - 0.5;
+    // A smear is made in two steps of four samples: first over a quarter of its length, then four of those side by
+    // side. That is as smooth as sixteen samples. at: the colour of a sample; part: share of the smear this step covers.
+    const SMEAR = (at, part) => `
+      uniform sampler2D tVel;
+      vec4 smear(vec4 c, vec4 v, float len, float j) {
+        float n = 0.02; c *= n;
+        for (int i = 0; i < 4; i++) {
+          float t = ((float(i) + j) * 0.25 - 0.5) * ${part};
           vec2 uv = vUv + v.xy * t;
           vec4 o = texture2D(tVel, uv);
           // Not the player's car, and nothing in front that itself moves too little to reach this pixel.
           float w = o.z > 0.0 ? 0.0 : o.w < v.w * 0.95 ? clamp(length(o.xy / uPx) / (2.0 * abs(t) * len + 0.5), 0.0, 1.0) : 1.0;
-          c += w * light(texture2D(tMap, uv)); n += w;
+          c += w * ${at}; n += w;
         }
-        gl_FragColor = c / n;
-      }`, { uFilm: film, tVel: { value: this.velocity.target.texture }, uSeed: { value: 0 }, uBlur: { value: 0 } });
+        return c / n;
+      }`;
+    this.smear = pass(`${LINEAR}${SMEAR('light(texture2D(tMap, uv))', '0.25')}
+      uniform float uSeed;
+      void main() {
+        vec4 c = light(texture2D(tMap, vUv)); gl_FragColor = c;
+        vec4 v = texture2D(tVel, vUv);
+        float len = length(v.xy / uPx);
+        if (v.z > 0.01 || len < ${SHORT.toFixed(1)}) return;
+        gl_FragColor = smear(c, v, len, fract(52.9829189 * fract(dot(gl_FragCoord.xy + uSeed * 5.588, vec2(0.06711056, 0.00583715)))));
+      }`, { uFilm: film, tVel: { value: this.velocity.target.texture }, uSeed: { value: 0 } });
+    this.motion = pass(`${SMEAR('texture2D(tMap, uv)', '1.0')}
+      void main() {
+        vec4 c = texture2D(tMap, vUv); gl_FragColor = c;
+        vec4 v = texture2D(tVel, vUv);
+        float len = length(v.xy / uPx);
+        if (v.z > 0.01 || len < ${SHARP.toFixed(2)}) return;
+        // the edge of the car, one pixel wide, stays as it was drawn
+        if (max(max(texture2D(tVel, vUv + vec2(uPx.x, 0.0)).z, texture2D(tVel, vUv - vec2(uPx.x, 0.0)).z), max(texture2D(tVel, vUv + vec2(0.0, uPx.y)).z, texture2D(tVel, vUv - vec2(0.0, uPx.y)).z)) > 0.01) return;
+        gl_FragColor = smear(c, v, len, 0.5);
+      }`, { tVel: { value: this.velocity.target.texture } });
+    this.lit = pass(`${LINEAR} void main() { gl_FragColor = light(texture2D(tMap, vUv)); }`, { uFilm: film });
     this.add = pass('uniform float uWeight; void main() { gl_FragColor = texture2D(tMap, vUv) * uWeight; }', { uWeight: { value: 1 } },
       { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor, transparent: true });
     this.streakPick = pass(`void main() { vec3 s = vec3(0.0);
@@ -114,11 +129,13 @@ export class Film {
   /** One picture to the screen. car: the player's CarVisual, kept sharp. */
   render(scene, camera, car, firstPerson) {
     const moving = this.blur && this.velocity.moving;
-    if (!this.look && !moving) { this.bloom.render(scene, camera); return; }
+    this.times.begin();
+    if (!this.look && !moving) { this.bloom.render(scene, camera); this.times.end(); return; }
     this.quietly(() => {
       this.shoot(scene, camera, car, firstPerson, moving ? SHUTTER : 0);
       this.finish(this.linear, camera);
     });
+    this.times.end();
   }
 
   /** Recording: picture `i` of `n` taken with the shutter open. The last one puts the finished frame on the screen. */
@@ -148,7 +165,7 @@ export class Film {
   shoot(scene, camera, car, firstPerson, shutter) {
     const r = this.renderer, { x: w, y: h } = r.getDrawingBufferSize(this.size);
     if (this.frame.width !== w || this.frame.height !== h) {
-      for (const t of [this.frame, this.linear, this.sum]) t.setSize(w, h);
+      for (const t of [this.frame, this.linear, this.smeared, this.sum]) t.setSize(w, h);
       for (const t of this.streaks) t.setSize(Math.max(2, w >> 2), Math.max(2, Math.min(h, 900)));
     }
     const lamps = GFX.uNight.value > 0.02;
@@ -158,22 +175,26 @@ export class Film {
     r.clear();
     r.render(scene, camera);
     GFX.uGlare.value = 0;
-    if (shutter) this.velocity.render(this.draw, this.frame, camera, shutter, car, firstPerson);
-    const u = this.motion.uniforms;
-    u.uBlur.value = shutter ? 1 : 0;
-    u.uSeed.value = this.seed = (this.seed + (this.velocity.dt > 0 ? 1 : 0)) % 64; // a paused picture holds still
-    this.draw(this.motion, this.frame, this.linear);
+    this.times.mark('Motion blur');
+    this.seed = (this.seed + (this.velocity.dt > 0 ? 1 : 0)) % 64; // a paused picture holds still
+    if (!shutter) { this.draw(this.lit, this.frame, this.linear); return; }
+    this.velocity.render(this.draw, this.frame, camera, shutter, car, firstPerson);
+    this.smear.uniforms.uSeed.value = this.seed;
+    this.draw(this.smear, this.frame, this.smeared);
+    this.draw(this.motion, this.smeared, this.linear);
   }
 
   /** Light -> screen: glow, streaks, tone curve, vignette, grain. */
   finish(from, camera) {
     const u = this.grade.uniforms, night = GFX.uNight.value, lamps = night > 0.02;
     this.bloom.on = this.bloom.enabled && lamps;
+    if (this.bloom.on) this.times.mark('Glow around lights');
     u.uGlow.value = this.bloom.on ? this.bloom.strength * night : 0;
     u.tGlow.value = this.bloom.on ? this.bloom.pyramid(from, true) : from.texture;
     u.uStreak.value = this.look && lamps ? this.streak * night : 0;
     if (u.uStreak.value) {
       const [a, b] = this.streaks;
+      this.times.mark('Light streaks');
       this.draw(this.streakPick, from, a);
       [0.002, 0.007, 0.022].forEach((step, i) => {
         this.streakBlur.uniforms.uStep.value = step;
@@ -181,6 +202,7 @@ export class Film {
       });
       u.tStreak.value = b.texture;
     }
+    this.times.mark('Tone curve, vignette and grain');
     u.uSeed.value = this.seed;
     u.uAspect.value = camera.aspect;
     u.uGrain.value = Math.max(1, Math.round(from.height / 1080));

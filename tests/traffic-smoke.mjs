@@ -77,7 +77,7 @@ const city = await page.evaluate(() => {
 });
 console.log('city:', JSON.stringify(city));
 check('lay-bys carved into the sidewalks', city.bays >= 50, `${city.bays}`);
-check('parked cars placed and drawn', city.parked >= 60 && city.drawn === city.parked, `${city.parked} cars, ${city.drawn} drawn`);
+check('parked cars placed, the ones near or in view drawn', city.parked >= 60 && city.drawn > 5 && city.drawn < city.parked, `${city.parked} cars, ${city.drawn} drawn`);
 check('bus stops with shelters and signs', city.shelters >= 15 && city.props > 100, `${city.shelters} stops, ${city.props} sign poles`);
 await shot('smoke-1-city');
 

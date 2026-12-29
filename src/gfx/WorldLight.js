@@ -101,10 +101,12 @@ ${GRID_LIGHTS}
         float beam = exp(-a * a * 5.0) * (1.0 - smoothstep(-0.03, 0.03, e)) * exp(-max(0.0, -e - 0.05) * 3.0) + 0.05 * exp(-a * a * 1.5 - e * e * 3.0);
         directLight.direction = (viewMatrix * vec4(normalize(-L), 0.0)).xyz;
         directLight.color = vec3(1.0, 0.95, 0.86) * on * beam * 950.0 / (9.0 + d2) * (1.0 - smoothstep(6000.0, 14000.0, d2));
-        directLight.visible = true;
-        // lift the grazing angle a little: a road is rougher than a flat plane at this scale
-        irradiance += directLight.color * 0.16;
-        RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
+        if (directLight.color.r > 0.002) { // most of what is above the beam gets nothing
+          directLight.visible = true;
+          // lift the grazing angle a little: a road is rougher than a flat plane at this scale
+          irradiance += directLight.color * 0.16;
+          RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
+        }
       }
     }
   }
